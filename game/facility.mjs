@@ -2,8 +2,8 @@ import {at, pen, ink, steel, mint, gold} from './ink.mjs';
 
 export const stations = [
   {name:'Crew entrance', u:-435, v:-125, detail:'PPE lockers, badge reader and dispatch cart.'},
-  {name:'Cooling plant', u:-417, v:205, detail:'Buffer tank, filters and return manifold.'},
-  {name:'Perimeter', u:65, v:-324, detail:'Switchboards, wash station and suppression bank.'},
+  {name:'Cooling plant', u:-422, v:263, detail:'Buffer tank, filters and return manifold.'},
+  {name:'Perimeter', u:108, v:-384, detail:'Switchboards, wash station and suppression bank.'},
 ];
 
 const white='#f2f5f6', dark='#2c3b49', red='#cd3627';
@@ -40,6 +40,11 @@ function wall(c,from,to) {
     rect(from,y+1,to-from,2,'#97a8b2');
     rect(from,y+9,to-from,2,gold);
     for(let i=from;i<to;i+=12) rect(i,y,2,14,ink);
+    for(let i=from;i<to;i+=84) {
+      rect(i,y-3,6,20,steel,ink);
+      rect(i+1,y-2,1,19,'#96a8b7');
+      rect(i+2,y+4,2,2,white);
+    }
   }
   for(let i=from;i<to;i+=132) {
     rect(i,-255,6,62,steel,ink);
@@ -81,10 +86,17 @@ function entry(c) {
     for(const x of [-8,8]) oval(x,82,4,6,dark,ink);
   });
   for(const y of [-136,-16]) rect(84,y,125,6,steel,ink);
+  for(const x of [90,189]) rect(x,-24,5,24,steel,ink);
+  shape([82,-23,207,-23,192,-12,67,-12],'#eff5fa');
+  rect(67,-12,125,5,steel,ink);
+  for (const x of [69,184]) rect(x,-7,4,16,dark,ink);
+  for(let x=94;x<199;x+=18) rect(x,-12,6,2,white);
   for(let i=0;i<5;i++) {
     rect(-191,-9-i*9,72,8,'#bf8123',ink);
     for(let j=0;j<4;j++) rect(-185+j*18,-8-i*9,9,5,'#694623');
   }
+  shape([-191,-45,-119,-45,-96,-66,-168,-66],'#fac74b');
+  for(let i=-185;i<-119;i+=12) line([i,-46,i+20,-64],'#996424',4);
 }
 
 function plant(c) {
@@ -158,6 +170,87 @@ function perimeter(c) {
   rect(75,-98,20,16,'#128b54',ink);
   rect(83,-96,4,12,white);
   rect(79,-92,12,4,white);
+  rect(54,-82,13,46,red,ink);
+  rect(55,-75,10,16,white);
+  line([60,-83,60,-91,70,-91],ink,4);
+  line([51,-62,51,-79,60,-88],dark,2);
+  for (const x of [-283,-238,-172,-130]) {
+    pipe(c,[x,-155,x,-187,x+12,-202,x+12,-212],5);
+    rect(x-4,-161,8,6,steel,ink);
+  }
+  for (const x of [84,162,231]) {
+    pipe(c,[x,-213,x,-183,x-9,-172,x-9,-136],4);
+    rect(x-12,-137,7,10,steel,ink);
+  }
+  for (const x of [-310,-266,-210,-166,-113]) {
+    rect(x,-49,15,12,white,steel,.6);
+    rect(x+2,-47,11,3,gold);
+    for (let y=-42;y<-37;y+=2) rect(x+3,y,8,1,steel);
+  }
+}
+
+function bufferTank(c) {
+  const {rect,oval,line,shape}=pen(c);
+  shape([-46,6,5,37,59,3,9,-29],'#647787',ink);
+  shape([-46,-4,5,27,59,-7,9,-39],'#a8bac6',ink);
+  shape([-46,-4,5,27,5,37,-46,6],'#708494',ink);
+  shape([5,27,59,-7,59,3,5,37],'#8c9ca8',ink);
+  for(const x of [-22,21]) rect(x,-23,5,26,steel,ink);
+  const enamel=c.createLinearGradient(-32,0,32,0);
+  for(const [stop,color] of [[0,'#a5b3bf'],[.36,'#e8e9e3'],[.7,'#fffef6'],[1,'#bcc6cc']]) enamel.addColorStop(stop,color);
+  oval(0,-22,34,15,enamel,ink,1.6);
+  rect(-34,-163,68,141,enamel);
+  for(const x of [-34,34]) line([x,-163,x,-22],ink,1.6);
+  oval(0,-163,34,17,white,ink,1.6);
+  for(let a=0;a<6;a++) {
+    const x=Math.sin(a*Math.PI/3)*26,y=-163+Math.cos(a*Math.PI/3)*12;
+    rect(x-1.5,y-4,3,5,steel,ink,.8);
+    oval(x,y-4,2,1,white);
+  }
+  rect(7,-130,9,82,steel,ink);
+  rect(9,-127,5,75,gold,ink);
+  for(let y=-124;y<-51;y+=7) rect(9,y,3,1,ink);
+  oval(11,-35,5,5,dark);
+  line([11,-35,15,-32,16,-26],steel,4);
+  rect(-23,-95,14,21,white,steel);
+  rect(-21,-91,10,4,mint);
+}
+
+function serviceCabinet(c,open) {
+  const {shape,rect,line,oval}=pen(c);
+  shape([-32,0,2,22,86,-19,54,-42],'#26374848',null);
+  shape([-32,0,-32,-146,3,-124,3,22],'#bac8d5');
+  shape([-32,-146,17,-176,52,-154,3,-124],white);
+  for(const x of [-7,7]) {
+    oval(x,-147,5,3,dark);
+    pipe(c,[x,-148,x,-170,x-8,-177],6);
+  }
+  c.save();
+  c.transform(1,-.63,0,1,3,22);
+  rect(0,-146,49,146,white,ink,1.6);
+  rect(4,-140,35,134,'#142737',steel);
+  for (let x=10;x<36;x+=10) {
+    pipe(c,[x,-129,x,-96,x-2,-88,x-2,-19],5);
+    for(const y of [-121,-53,-25]) {
+      rect(x-4,y,7,8,'#b98536',ink);
+      rect(x-4,y+1,7,2,gold);
+    }
+  }
+  for(const y of [-82,-38]) {
+    rect(7,y,30,8,'#169887',ink);
+    for(const x of [12,25]) rect(x,y-2,5,12,steel,ink);
+  }
+  if(!open) {
+    rect(4,-140,35,134,'#a9cfe155',ink);
+    shape([5,-118,37,-80,37,-60,5,-96],'#ffffff33',null);
+  }
+  for(let y=-136;y<-93;y+=7) rect(41,y,5,4,mint,ink,.7);
+  rect(40,-84,7,14,gold,steel);
+  c.restore();
+  if(open) {
+    shape([51,-89,89,-111,116,-5,78,19],'#f2f4f1',ink,1.5);
+    for(const [x,y] of [[55,-86],[86,-104],[81,13],[111,-6]]) oval(x,y,1.5,1.5,steel);
+  }
 }
 
 export function facility(c,project) {
@@ -184,5 +277,26 @@ export function facility(c,project) {
       rect(x,455,22,235,steel,ink);
       for(let y=457;y<688;y+=5) line([x+1,y,x+21,y],ink,2.5);
     }
+    for(const [u,v] of [[80,220],[80,334],[514,61],[654,61]]) {
+      for(let i=0;i<3;i++) line([u+i*15,v,u+7+i*15,v+7,u+i*15,v+14],white,4);
+    }
+    for(let x=607;x<780;x+=13) line([x,36,x+6,36],ink,4);
+    rect(0,216,68,138,'#7e909d',ink);
+    for(let x=4;x<68;x+=6) line([x,218,x,351],steel,2);
+    for(const y of [216,350]) rect(0,y,69,4,gold);
   });
+  at(c,...project(-446,172),()=>serviceCabinet(c,false));
+  at(c,...project(-446,256),()=>serviceCabinet(c,true));
+  at(c,...project(-446,365),()=>bufferTank(c));
+  for(const [u,v] of [[-438,-218],[-438,-66],[142,-384],[211,-384],[314,-384],[-352,164],[-352,398]]) {
+    at(c,...project(u,v),()=>{
+      const {oval}=pen(c);
+      oval(7,1,14,4,'#26426540',null);
+      rect(-6,-4,13,6,steel,ink);
+      rect(-4,-46,8,43,gold,ink);
+      rect(-3,-45,2,41,'#fff7a3');
+      for(const y of [-41,-31]) rect(-4,y,8,5,ink);
+      oval(0,-46,4,2,gold);
+    });
+  }
 }

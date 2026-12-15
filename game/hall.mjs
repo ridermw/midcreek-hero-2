@@ -275,7 +275,7 @@ export function hall(c) {
   facility(c,project);
   for(const row of [-225,0,330,660,990]) {
     if (row===330) {
-      for (const v of [275,305]) at(c,...project(-1000,v),()=>pipe(c,2000));
+      for (const v of [275,305]) at(c,...project(-305,v),()=>pipe(c,1305));
       for (let i=-1;i<5;i++) at(c,...project(i*250,310),()=>{
         cooler(c);
         at(c,...project(71,0),()=>cooler(c));
@@ -289,7 +289,7 @@ export function hall(c) {
       });
     } else {
       for(const start of [-6,4,14,24]) {
-        if(row===-225 && start===-6) continue;
+        if(row===-225 && (start===-6 || start===4)) continue;
         at(c,...project(start*48,row),()=>bank(c,start,9,row!==0));
       }
     }

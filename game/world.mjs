@@ -2,6 +2,7 @@ import { at, pen, ink, mint, gold, steel } from './ink.mjs';
 import { hall, project, bays } from './hall.mjs';
 import { cart, stool, drawCrew, consoleStand } from './crew.mjs';
 import { pose } from './motion.mjs';
+import { stations } from './facility.mjs';
 import { fault, lighting } from './effects.mjs';
 import { incident, readings } from './shift.mjs';
 
@@ -96,14 +97,16 @@ export function createWorld(canvas, map) {
     const [tx,ty] = project(bay*48+24,0);
     const fixed = phase==='done' || phase==='clear';
     const working=phase==='work';
+    const station=stations[state.station];
     const closeUp=phase==='repair' || working;
     const scale = Math.max(width/1650,height/940,Math.min(1.12,height/735,width/480))*zoom*
-      (closeUp && state.inspect==null && height>540?1.28:1);
+      (station?1.2:closeUp && state.inspect==null && height>540?1.28:1);
     const focus = ['ready','walk','route'].includes(phase) ? .48 : .22;
     const inspecting=state.inspect!=null;
     const [sx,sy]=project((state.inspect??bay)*48+24,0);
-    const cx = inspecting?sx:x+(tx-x)*focus;
-    const cy = inspecting?sy-80:y+(ty-y)*focus-85;
+    const [fx,fy]=station?project(station.u,station.v):[0,0];
+    const cx = station?fx:inspecting?sx:x+(tx-x)*focus;
+    const cy = station?fy-107:inspecting?sy-80:y+(ty-y)*focus-85;
     const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
     const left = clamp(width/2-cx*scale,width-extent*scale,extent*scale);
     const top = clamp(height*(width<620?.46:.48)-cy*scale,height-800*scale,800*scale);
@@ -116,6 +119,12 @@ export function createWorld(canvas, map) {
     c.setTransform(ratio*scale,0,0,ratio*scale,left*ratio,top*ratio);
     c.lineCap=c.lineJoin='round';
     c.drawImage(background,-extent,-800,extent*2,1600);
+    if(station) {
+      at(c,...project(-430,-78),()=>cart(c));
+      at(c,...project(-361,239),()=>stool(c));
+      overview(map,player,bay,fixed,null);
+      return;
+    }
     if (!fixed) {
       lighting(c,type,time);
       at(c,tx,ty,()=> type==='coolant' ? leak(c,time,step) : fault(c,type,time,step));
