@@ -80,11 +80,12 @@ export function createWorld(canvas, map) {
     ratio=Math.min(devicePixelRatio,2);
     canvas.width=width*ratio;
     canvas.height=height*ratio;
-    safeTop=Math.max(...['systems','overview'].map(id=>document.getElementById(id).getBoundingClientRect().bottom));
+    safeTop=undefined;
   }
   resize();
 
   function draw(state, time) {
+    safeTop??=Math.max(...['systems','overview'].map(id=>document.getElementById(id).getBoundingClientRect().bottom));
     const { player, facing, stride, phase, ponytail, zoom, step }=state;
     const { type,bay }=incident(state);
     const [x,y] = project(player,64);
