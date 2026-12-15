@@ -50,12 +50,12 @@ export function cart(c, rotation=0, fieldKit=false) {
 
 export function drawCrew(c,p) {
   if (p.push) {
+    const [dx,dy]=p.offset;
+    at(c,dx,dy,()=>cart(c,p.distance/5,true));
     c.save();
     c.scale(p.facing,1);
-    const dy=p.back?-26:23;
-    at(c,56,dy,()=>cart(c,p.distance/5,true));
     const [far,near]=p.hands;
-    const bar=[23,dy-70,...near,...far,54,dy-86];
+    const bar=[Math.abs(dx)-33,dy-70,...near,...far,Math.abs(dx)-2,dy-86];
     const {line}=pen(c);
     line(bar,ink,5);
     line(bar,'#758896',2);

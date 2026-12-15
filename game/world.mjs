@@ -1,7 +1,7 @@
 import { at, pen, ink, mint, gold, steel } from './ink.mjs';
 import { hall, project, bays } from './hall.mjs';
 import { cart, stool, drawCrew, consoleStand } from './crew.mjs';
-import { pose } from './motion.mjs';
+import { dock, pose } from './motion.mjs';
 import { fault, lighting } from './effects.mjs';
 import { incident, readings } from './shift.mjs';
 
@@ -142,7 +142,9 @@ export function createWorld(canvas, map) {
         const {line}=pen(c);
         for(const lane of [64,130]) {
           if(state.route && lane!==(state.route==='cart'?130:64)) continue;
-          const path=[x,y,...project(player,lane),...project(target,lane),...project(target,64)];
+          const collect=lane===130 && (phase==='route'||state.collecting);
+          const pickup=collect?state.parked??player:player;
+          const path=[x,y,...(collect?project(pickup,64):[]),...project(pickup,lane),...project(target,lane),...project(target,64)];
           line(path,ink,6);
           line(path,lane===64?mint:gold,3.5);
         }
@@ -158,7 +160,7 @@ export function createWorld(canvas, map) {
     else at(c,tx+46,ty+87,()=>stool(c));
     if (!character.push) {
       const [cx,cy]=project(state.parked??player,64);
-      at(c,cx-74,cy-15,()=>cart(c,0,true));
+      at(c,cx+dock[0],cy+dock[1],()=>cart(c,0,true));
     }
     at(c,x,y,()=>drawCrew(c,character));
     if (inspecting || ((phase==='repair' || working) && width>=800 && height>540)) {

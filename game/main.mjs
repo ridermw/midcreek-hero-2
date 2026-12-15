@@ -75,7 +75,7 @@ function act(choice) {
     const { target }=incident(state);
     cue(state.hint?'wrong':choice==='dispatch'?choice:state.phase);
     if (state.phase==='walk') {
-      const path=journey(state.player,target,state.route==='cart');
+      const path=journey(state.player,target,state.route==='cart',state.parked);
       animation={ start:performance.now(), path, duration:path.duration };
     } else if (state.phase==='work') {
       animation={ start:performance.now(), duration:1450 };
