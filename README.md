@@ -1,11 +1,21 @@
-# midcreek-hero-2
-The hero evolved
+# Midcreek Hero 2: Cel Shift
+
+Dispatch Jo or Max through an isometric data hall. Inspect racks, pick a route and restore four systems in practice. In the six-call challenge, plan around two cart charges and 32 energy.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open the local `/midcreek-hero-2/` URL printed by the dev server. See [the field guide](game/README.md) for controls and a static-server option. Run `npm test` for both game and renderer comparison tests.
+
+For an offline copy run `npm run build:offline` and open `dist/Cel-Shift.html` directly. The **Validate Cel Shift** workflow also attaches `cel-shift-offline` to successful PR and main builds for seven days. Unzip it before opening the game.
 
 ## Cel Shift renderer shootout
 
 A touch-first, one-incident technology comparison for a small isometric data-hall repair game. It uses one simulation, scene description, HUD and control layout with separately loaded native Canvas 2D and PixiJS/WebGL renderers.
 
-The renderer shootout is **off by default**. The default build contains a disabled notice, not a playable prototype. To run it locally:
+The renderer shootout is **off by default**. To run the comparison instead of the game:
 
 ```sh
 npm ci
@@ -16,7 +26,7 @@ The Pixi renderer is loaded only after selecting it. The game has touch controls
 
 ## Static build
 
-`npm run build` writes a GitHub Pages-compatible site rooted at `/midcreek-hero-2/`. Pull requests validate both the disabled build and the enabled preview build without publishing either. The repository owner can run **Validate renderer shootout** with `enable_preview` checked to create a downloadable static preview artifact that expires after seven days.
+`npm run build` writes the game to `dist/` for `/midcreek-hero-2/`. `npm run build:preview` writes the opt-in renderer comparison instead. Both replace the contents of `dist/`, so build the offline copy last. Pull requests validate both builds without publishing either. The repository owner can run **Validate Cel Shift** with `enable_preview` checked to create a downloadable comparison artifact that expires after seven days.
 
 ## Comparison notes
 

@@ -10,6 +10,8 @@ Open http://127.0.0.1:4176/. Switch crew with the name button. Tap the red alarm
 
 Use the menu or Escape to pause, resume or switch modes. Use the speaker to enable audio cues and the percentage between the zoom controls to reset the view. Tab and Enter operate every action. The game follows the system reduced-motion setting.
 
+The magnifier enters inspection mode. Tap a rack face or use Previous and Next (left/right arrows) to move along the row. The outlined cabinet and pop-up meters show the selected rack. Read the four gauges from top to bottom: power, coolant, thermal margin and network. Return or Escape goes back to the current call.
+
 ## Challenge
 
 Finish six shuffled calls with 32 energy. Walking costs 2 for a light kit and 6 for a heavy kit. Taking the cart costs 3 for either load, but you can only use it twice. Each correct tool costs 1 and each mistake costs 2. The final action can use the last unit. The menu remembers your best remaining energy on this browser when storage is available.

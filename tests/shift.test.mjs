@@ -1,6 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createShift, incident, respond, arrive } from '../game/shift.mjs';
+import { createShift, incident, respond, arrive, readings } from '../game/shift.mjs';
+
+test('inspection distinguishes a live rack, a partial repair and a healthy neighbor',()=>{
+  const state=createShift();
+  const normal=readings(state,1);
+  assert.equal(readings(state,0)[1],30);
+  respond(state,'dispatch');
+  respond(state,'foot');
+  arrive(state);
+  respond(state,'Close valve');
+  arrive(state);
+  assert.equal(readings(state,0)[1],60);
+  assert.deepEqual(readings(state,1),normal);
+  respond(state,'Fit seal');
+  arrive(state);
+  assert.deepEqual(readings(state,0),normal);
+});
 
 test('rushing an action cannot skip the walk or a repair animation',()=>{
   const state=createShift();

@@ -41,7 +41,7 @@ function rack(c, index, back) {
   const { line, rect, oval, fade } = pen(c);
   cabinet(c,48,62,166,(w,h) => {
     rect(3,4,w-6,h-11,null,steel,0.7);
-    if (back || index === 2 || index === -4) {
+    if (back || index%7===5) {
       rect(5,6,1,h-16,'white');
       rect(w-11,73,3,13,ink);
       rect(w-10,74,1,7,'#828f99');
@@ -69,6 +69,20 @@ function rack(c, index, back) {
     rect(7,10,1,h-24,'#c5fffa77');
     rect(8,h-11,32,2,'#25998b');
     line([8,12,39,50,39,71,8,32],'#ffffff11',3);
+    if (index%3===0) {
+      for (let i=0;i<5;i++) {
+        const y=20+i*20;
+        c.beginPath();
+        c.moveTo(14+i*2,y);
+        c.bezierCurveTo(9,115-i*12,39,53+i*15,34,y+29);
+        c.lineWidth=2.4;
+        c.strokeStyle=ink;
+        c.stroke();
+        c.lineWidth=1;
+        c.strokeStyle=i%2?gold:'#c5dfe3';
+        c.stroke();
+      }
+    }
     rect(17,4,14,3,steel);
   },(w,h) => {
     rect(4,h-17,w-9,7,'#268d94',steel);
@@ -113,6 +127,12 @@ function tray(c, count, rear) {
     shape([x,0,x+4,0,x+4,30,x,30],steel,ink);
     line([x+2,1,x+2,29],paper,0.75);
   }
+  rect(0,0,length,2,ink);
+  rect(0,28,length,2,ink);
+  for(let x=7;x<length;x+=8) rect(x,0,1.4,30,ink);
+  rect(0,12,length,3,gold,ink,.55);
+  rect(0,16,length,1.5,'#ffe379');
+  for(let x=0;x<length;x+=72) rect(x,1,3,28,steel,ink);
   c.restore();
 }
 
@@ -125,7 +145,21 @@ function bank(c,start,count,back) {
   rect(count*48+5,-8,5,80,gold,'#9b6919');
   c.restore();
   for (let i=0;i<count;i++) at(c,...project(48*i,0),()=>rack(c,start+i,back));
+  if (back || start===-6 || start===4) at(c,...project(48*count,0),()=>{
+    rect(-3,-168,7,169,'#26b8ac',ink);
+    rect(-2,-167,2,167,'#8ce5d9');
+    rect(-2,-186,5,18,ink,ink);
+    for(let i=0;i<3;i++) rect(-1.5,-184+i*5,4,4,['#c3412f',gold,mint][i]);
+  });
   tray(c,count,back);
+  if (!back) {
+    c.save();
+    c.translate(0,-13);
+    c.transform(1,pitch,1,-pitch,0,-166);
+    rect(0,-10,count*48,13,'#c5d2d6',ink);
+    for(let u=0;u<count*48;u+=7) rect(u,-10,2,13,ink);
+    c.restore();
+  }
 }
 
 function cooler(c) {
@@ -141,9 +175,18 @@ function cooler(c) {
     for (const x of [1,w-9]) for (const y of [0,h-16]) rect(x,y,8,8,gold,steel);
   },(w)=>{
     rect(9,9,w-18,79,'#1e4450',ink);
-    for (let x=13;x<w-8;x+=6) rect(x,12,2,62,'#358d90');
+    for (let x=16;x<w-8;x+=10) {
+      rect(x,16,5,45,'#35a999',ink);
+      rect(x+1,16,1,42,'#82f0df');
+      rect(x-1,38,7,8,steel,ink);
+      rect(x+1,42,3,10,gold,ink);
+      line([x+2,61,x+2,71,x-4,84],ink,6);
+      line([x+2,61,x+2,71,x-4,84],steel,2);
+    }
+    rect(12,13,38,5,'#35ad9a',ink);
   },()=>{
     oval(35,31,27,27,'#1d2a39',steel,2);
+    for(let a=0;a<Math.PI*2;a+=Math.PI/4) line([35,31,35+Math.sin(a)*21,31+Math.cos(a)*21],'#576879',6);
     for(let a=0;a<Math.PI*2;a+=Math.PI/8) line([35,31,35+Math.sin(a)*26,31+Math.cos(a)*26],'#a8b6bb',1);
     for(let r=10;r<28;r+=4) oval(35,31,r,r,null,'#778995',0.7);
     oval(35,31,7,7,paper);
@@ -193,7 +236,13 @@ export function hall(c) {
       for (let i=-4;i<5;i++) at(c,...project(i*250,310),()=>{
         cooler(c);
         at(c,...project(71,0),()=>cooler(c));
-        for (const y of [12,46]) at(c,...project(163,-23),()=>at(c,0,-y,()=>pipe(c,94)));
+        for (const y of [12,46]) at(c,...project(143,-23),()=>at(c,0,-y,()=>pipe(c,111)));
+        for (const x of [147,233]) at(c,...project(x,4),()=>{
+          rect(-5,-2,12,5,steel,ink);
+          rect(-2,-39,6,40,gold,ink);
+          rect(-1,-38,2,36,paper);
+          rect(-2,-33,6,5,ink);
+        });
       });
     } else {
       for(const start of [-26,-16,-6,4,14,24]) {

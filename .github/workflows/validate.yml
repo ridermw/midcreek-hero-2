@@ -1,4 +1,4 @@
-name: Validate renderer shootout
+name: Validate Cel Shift
 
 on:
   pull_request:
@@ -27,8 +27,15 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: npm run build
       - run: npm run build:preview
+      - run: npm run build
+      - run: npm run build:offline
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cel-shift-offline
+          path: dist/Cel-Shift.html
+          if-no-files-found: error
+          retention-days: 7
 
   owner-preview:
     if: github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && inputs.enable_preview

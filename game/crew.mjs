@@ -73,9 +73,10 @@ export function technician(c, { facing, stride, work, ponytail, remote }) {
   c.save();
   c.scale(facing,1);
   for (const side of [1,-1]) {
-    const x = side*(9+stride*18);
-    const y = side*-3 - Math.max(0,side*stride*6);
-    const knee = side*6 + 3 + stride*side*8;
+    const step=work?0:stride;
+    const x = side*(9+step*18);
+    const y = side*-3 - Math.max(0,side*step*6);
+    const knee = side*6 + 3 + step*side*8;
     limb([side*6,-55,knee,-29,x,y-7],side===1 ? navy : '#38618a',12);
     line([side*6-4,-48,knee-4,-30,x-4,y-8],'#6084a4',1.5);
     shape([x-7,y-9,x+5,y-9,x+12,y-4,x+12,y,x-7,y],boot);

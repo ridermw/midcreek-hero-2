@@ -55,6 +55,16 @@ export function routes(state) {
   return { foot:heavy?6:2, cart:3, load:heavy?'Heavy kit':'Light kit' };
 }
 
+export function readings(state,bay) {
+  const job=incident(state);
+  if (bay!==job.bay || ['done','clear'].includes(state.phase)) return [100,100,90,100];
+  if (!state.step) return job.readings;
+  return {
+    coolant:[100,60,70,90], thermal:[90,90,50,80],
+    power:[90,90,90,30], fire:[10,80,30,10],
+  }[job.type];
+}
+
 function spend(state,cost,final=false) {
   if (!state.challenge) return true;
   state.energy-=cost;

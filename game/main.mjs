@@ -1,5 +1,7 @@
 import { createWorld } from './world.mjs';
-import { createShift, incident, respond, arrive, routes } from './shift.mjs';
+import { createShift, incident, respond, arrive, routes, readings } from './shift.mjs';
+import { bays } from './hall.mjs';
+import { toolIcon } from './tools.mjs';
 import { toggleSound, cue } from './audio.mjs';
 
 const el = id => document.getElementById(id);
@@ -50,11 +52,19 @@ function frame(time) {
     world.draw(state,reduced.matches?0:time);
     lastPaint=time;
   }
-  if (animation || (!reduced.matches && !['done','clear','lost'].includes(state.phase))) scheduled=requestAnimationFrame(frame);
+  if (animation || (!reduced.matches && !['done','clear','lost'].includes(state.phase) &&
+      (state.inspect==null || state.inspect===incident(state).bay))) scheduled=requestAnimationFrame(frame);
 }
 
 function act(choice) {
   if (animation) return;
+  if (state.inspect!=null) {
+    const i=bays.indexOf(state.inspect);
+    if (choice==='previous' || choice==='next') state.inspect=bays[(i+(choice==='next'?1:-1)+bays.length)%bays.length];
+    else state.inspect=null;
+    controls();
+    return;
+  }
   if (choice==='again') {
     state = createShift(state.ponytail,state.challenge);
     zoom(1);
@@ -88,7 +98,15 @@ function controls() {
   const tasks=state.jobs.length;
   const path=routes(state);
   const cost=key=>state.challenge?` · ${path[key]}`:'';
-  const [title,description,buttons]={
+  const inspecting=state.inspect!=null;
+  const active=state.inspect===job.bay && !['clear','done'].includes(state.phase);
+  el('inspect').disabled=Boolean(animation);
+  el('inspect').setAttribute('aria-pressed',String(inspecting));
+  const [title,description,buttons]=inspecting?[
+    `B${String(state.inspect+7).padStart(2,'0')} · ${active?job.name:'Online'}`,
+    active?'Active call. Return to dispatch to respond.':'No active faults on this rack.',
+    [['previous','Previous'],['next','Next'],['return','Return']],
+  ]:{
     ready:[current,`Job ${state.index+1} of ${tasks} · ${job.type==='fire'?'Use remote suppression.':'Tap the alarm to dispatch.'}`,
       [['dispatch',job.type==='fire'?'Go to console':'Go to rack'],['crew',state.ponytail?'Crew: Jo':'Crew: Max']]],
     route:[`${job.rack} · ${path.load}`,state.challenge?`${state.cartCharges} cart charges left. Choose a route.`:'Walk directly or take the cart ramp.',
@@ -100,14 +118,15 @@ function controls() {
     lost:['Reserve depleted',`${state.index} of ${tasks} restored. Save the cart for heavy kits.`,[['again','Try again']]],
     done:['Hall stable',`${tasks} repairs · ${state.errors===0?'Perfect shift':`${state.errors} wrong choice${state.errors===1?'':'s'}`}`,[['again','Play again']]],
   }[state.phase];
-  const reserve=state.challenge?`<span>CHALLENGE · ${state.energy} energy · ${Math.min(state.index+1,tasks)}/${tasks}</span>`:'';
+  const reserve=state.challenge && !inspecting?`<span>CHALLENGE · ${state.energy} energy · ${state.index+1}/${tasks}</span>`:'';
   el('message').innerHTML=`${reserve}<strong>${title}</strong><small>${description}</small>`;
   const group=el('actions');
   const focused=group.contains(document.activeElement)?document.activeElement.value:null;
   const controls=buttons.map(([choice,label],index)=>{
     const button=document.createElement('button');
-    if (!index && state.phase!=='repair') button.className='primary';
-    button.textContent=label;
+    if (inspecting ? choice==='return' : !index && state.phase!=='repair') button.className='primary';
+    if (!inspecting) button.innerHTML=toolIcon(choice);
+    button.append(label);
     button.value=choice;
     button.disabled=choice==='cart' && state.challenge && !state.cartCharges;
     button.setAttribute('aria-disabled',String(button.disabled || Boolean(animation)));
@@ -116,14 +135,24 @@ function controls() {
   });
   group.replaceChildren(...controls);
   if (focused) (controls.find(button=>button.value===focused)??controls[0]).focus({preventScroll:true});
+  const meters=readings(state,state.inspect??job.bay);
   el('gauges').innerHTML=gauges.map(([name,color,path],i)=>{
-    const value=(['done','clear'].includes(state.phase)?[100,100,90,100]:job.readings)[i];
+    const value=meters[i];
     return `<div role="img" aria-label="${name} ${value}%" title="${name} ${value}%" style="color:${color}"><svg viewBox="0 0 24 24"><path d="${path}"/></svg><b><i style="width:${value}%"></i></b></div>`;
   }).join('');
   invalidate();
 }
 
-canvas.onclick=e=>{ if(state.phase==='ready' && world.hitsRack(e.offsetX,e.offsetY)) act('dispatch'); };
+el('inspect').onclick=()=>{
+  state.inspect=state.inspect==null?incident(state).bay:null;
+  controls();
+};
+canvas.onclick=e=>{
+  if(state.inspect!=null) {
+    state.inspect=world.pickRack(e.offsetX,e.offsetY)??state.inspect;
+    controls();
+  } else if(state.phase==='ready' && world.hitsRack(e.offsetX,e.offsetY)) act('dispatch');
+};
 function zoom(value) {
   state.zoom=Math.min(1.6,Math.max(.8,Math.round(value*10)/10));
   el('zoom').textContent=`${Math.round(state.zoom*100)}%`;
@@ -156,6 +185,11 @@ for (const mode of ['practice','challenge']) el(mode).onclick=()=>{
 el('sound').onclick=()=>el('sound').setAttribute('aria-pressed',String(toggleSound()));
 el('sound').hidden=!window.AudioContext;
 document.addEventListener('keydown',event=>{
+  if (!menu.open && state.inspect!=null && ['ArrowLeft','ArrowRight','Escape'].includes(event.key)) {
+    event.preventDefault();
+    act(({ArrowLeft:'previous',ArrowRight:'next',Escape:'return'})[event.key]);
+    return;
+  }
   if (event.key==='Escape' && !menu.open) {
     event.preventDefault();
     openMenu();

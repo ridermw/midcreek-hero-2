@@ -29,6 +29,9 @@
       <div class="row" id="actions"></div>
     </section>
     <nav id="tools" class="panel" aria-label="Shift tools">
+      <button id="inspect" aria-label="Inspect racks" title="Inspect racks" aria-pressed="false">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="3"/><path d="M16 20l4-4 11 11-4 4zM7 9h10v2H7zm0 5h10v2H7z"/></svg>
+      </button>
       <button id="menu" aria-label="Shift menu" aria-haspopup="dialog">
         <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 6h24v5H4zm0 9h24v4H4zm0 8h24v4H4z"/></svg>
       </button>
@@ -38,7 +41,7 @@
     </nav>
     <dialog id="settings" aria-labelledby="heading">
       <h2 id="heading">Midcreek dispatch</h2>
-      <p>Follow the red alarm. Choose a route, then pick the right tool for each clue. Use the map to track your crew in blue.</p>
+      <p>Follow the red alarm. Choose a route, then pick a tool for each clue. The magnifier lets you inspect other racks. Blue marks your crew on the map.</p>
       <p><strong>Practice:</strong> four calls, unlimited retries.</p>
       <p><strong>Challenge:</strong> six shuffled calls, 32 energy and two cart charges. Save the cart for heavy kits. Each repair step costs 1 energy, a mistake costs 2.</p>
       <p id="record"></p>

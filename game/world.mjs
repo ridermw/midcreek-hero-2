@@ -2,7 +2,7 @@ import { at, pen, ink, mint, gold } from './ink.mjs';
 import { hall, project, bays } from './hall.mjs';
 import { cart, stool, technician, consoleStand } from './crew.mjs';
 import { fault, lighting } from './effects.mjs';
-import { incident } from './shift.mjs';
+import { incident, readings } from './shift.mjs';
 
 function leak(c, time, step) {
   const { oval, line, shape, rect } = pen(c);
@@ -47,7 +47,7 @@ function marker(c, working, zoom, height) {
   },Math.max(.85,.77/zoom));
 }
 
-function overview(map, player, target, fixed) {
+function overview(map, player, target, fixed, selected) {
   const c=map.getContext('2d');
   const { rect, oval }=pen(c);
   rect(0,0,320,150,'#edf2f3');
@@ -59,6 +59,7 @@ function overview(map, player, target, fixed) {
     }
   }
   if (!fixed) rect(17+(target+6)*18,57,15,33,'#ff3a25',ink,2);
+  if (selected!=null) rect(15+(selected+6)*18,54,19,39,null,'#ce5800',4);
   oval(15+(player/48+6)*18,97,8,8,'#159bee',ink,2);
 }
 
@@ -72,7 +73,7 @@ export function createWorld(canvas, map) {
   const base = background.getContext('2d',{alpha:false});
   base.setTransform(density,0,0,density,extent*density,800*density);
   hall(base);
-  let width, height, ratio, destination, safeTop;
+  let width, height, ratio, destination, panels;
 
   function resize() {
     width=canvas.clientWidth;
@@ -80,37 +81,40 @@ export function createWorld(canvas, map) {
     ratio=Math.min(devicePixelRatio,2);
     canvas.width=width*ratio;
     canvas.height=height*ratio;
-    safeTop=undefined;
+    panels=undefined;
   }
   resize();
 
   function draw(state, time) {
-    safeTop??=Math.max(...['systems','overview','tools'].map(id=>document.getElementById(id).getBoundingClientRect().bottom));
+    panels??=['systems','overview','tools'].map(id=>document.getElementById(id).getBoundingClientRect());
     const { player, facing, stride, phase, ponytail, zoom, step }=state;
     const { type,bay,target }=incident(state);
     const [x,y] = project(player,state.lane);
     const [tx,ty] = project(bay*48+24,0);
     const fixed = phase==='done' || phase==='clear';
     const working=phase==='work';
-    const scale = Math.max(width/1650,height/940,Math.min(1.2,height/690,width/480))*zoom;
+    const scale = Math.max(width/1650,height/940,Math.min(1.12,height/735,width/480))*zoom;
     const focus = ['ready','walk','route'].includes(phase) ? .48 : .22;
-    const cx = x+(tx-x)*focus;
-    const cy = y+(ty-y)*focus-85;
+    const inspecting=state.inspect!=null;
+    const [sx,sy]=project((state.inspect??bay)*48+24,0);
+    const cx = inspecting?sx:x+(tx-x)*focus;
+    const cy = inspecting?sy-80:y+(ty-y)*focus-85;
     const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
     const left = clamp(width/2-cx*scale,width-extent*scale,extent*scale);
     const top = clamp(height*(width<620?.46:.48)-cy*scale,height-800*scale,800*scale);
     const alarmX=left+tx*scale;
     const alarmY=top+ty*scale;
-    const margin=alarmX<190 || alarmX>width-240 ? safeTop : 70;
-    const pinX=clamp(alarmX,26,width-26);
-    const pinY=clamp(alarmY-213*scale,margin+Math.max(26,24*scale),height-105);
+    const padding=Math.max(26,24*scale);
+    const pinX=clamp(alarmX,padding,width-padding);
+    const margin=Math.max(0,...panels.filter(p=>p.left<pinX+padding && p.right>pinX-padding).map(p=>p.bottom));
+    const pinY=clamp(alarmY-213*scale,margin+padding,height-105);
     c.setTransform(ratio*scale,0,0,ratio*scale,left*ratio,top*ratio);
     c.lineCap=c.lineJoin='round';
     c.drawImage(background,-extent,-800,extent*2,1600);
     if (!fixed) {
       lighting(c,type,time);
       at(c,tx,ty,()=> type==='coolant' ? leak(c,time,step) : fault(c,type,time,step));
-      if (phase==='route' || phase==='walk') {
+      if (!inspecting && (phase==='route' || phase==='walk')) {
         const {line}=pen(c);
         for(const lane of [64,130]) {
           if(state.route && lane!==(state.route==='cart'?130:64)) continue;
@@ -119,20 +123,47 @@ export function createWorld(canvas, map) {
           line(path,lane===64?mint:gold,3.5);
         }
       }
-      const pinWorldX=(pinX-left)/scale;
-      if (pinX!==alarmX) pen(c).line([tx,ty-70,pinWorldX,ty-70],'#ee3225',2);
-      at(c,pinWorldX,ty,()=>marker(c,working,scale,(alarmY-pinY)/scale));
+      if (!inspecting) {
+        const pinWorldX=(pinX-left)/scale;
+        if (pinX!==alarmX) pen(c).line([tx,ty-70,pinWorldX,ty-70],'#ee3225',2);
+        at(c,pinWorldX,ty,()=>marker(c,working || phase==='repair',scale,(alarmY-pinY)/scale));
+      }
     }
-    destination={x:alarmX, y:alarmY, scale,pinX,pinY};
+    destination={x:alarmX, y:alarmY, scale,pinX,pinY,left,top};
     if(type==='fire') at(c,tx-70,ty+23,()=>consoleStand(c,fixed));
     else at(c,tx+46,ty+87,()=>stool(c));
     const cartPos=state.route==='foot' ? project(state.parked,64) : [x,y];
     at(c,cartPos[0]-68,cartPos[1]-12,()=>cart(c));
     at(c,x,y,()=>technician(c,{facing,stride,work:working,ponytail,remote:type==='fire'}));
-    overview(map,player,bay,fixed);
+    if (inspecting || ((phase==='repair' || working) && width>=800 && height>540)) {
+      const {rect,line}=pen(c);
+      if (inspecting) at(c,sx,sy,()=>{
+        const edge=[-24,-180,24,-150,24,15,-24,-15,-24,-180];
+        line(edge,ink,5);
+        line(edge,gold,3);
+      });
+      c.setTransform(ratio,0,0,ratio,0,0);
+      const px=left+sx*scale, py=top+(sy-89)*scale;
+      const bx=inspecting?Math.min(width-98,px+Math.max(41,54*scale)):Math.max(12,px-90-155*scale);
+      const end=inspecting?bx:bx+90;
+      line([px,py,end,py],ink,3);
+      line([px,py,end,py],'white',1);
+      rect(bx,py-38,90,76,ink,'#95abbc',2);
+      readings(state,state.inspect??bay).forEach((n,i)=>{
+        for(let j=0;j<10;j++) rect(bx+10+j*7,py-28+i*15,5,10,j<n/10?[gold,mint,'#ff955a','#6fcaff'][i]:'#405468');
+      });
+    }
+    overview(map,player,bay,fixed,state.inspect);
   }
 
-  return { draw, resize, hitsRack(x,y) {
+  return { draw, resize, pickRack(x,y) {
+    if (!destination) return;
+    const {left,top,scale}=destination;
+    const u=(x-left)/scale;
+    const rack=Math.floor(u/48);
+    const h=u*.63-(y-top)/scale;
+    if (bays.includes(rack) && h>=0 && h<=166) return rack;
+  }, hitsRack(x,y) {
     const p=destination;
     return p && (Math.hypot(x-p.pinX,y-p.pinY)<Math.max(26,25*p.scale) ||
       (Math.abs(x-p.x)<Math.max(30,54*p.scale) && y>=p.y-245*p.scale && y<=p.y+48*p.scale));
