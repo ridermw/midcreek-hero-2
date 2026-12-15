@@ -80,7 +80,7 @@ action.onclick=act;
 el('actions').append(action);
 canvas.onclick=e=>{ if(state.phase!=='done' && world.hitsRack(e.offsetX,e.offsetY)) act(); };
 function zoom(value) {
-  state.zoom=Math.min(1.6,Math.max(.8,value));
+  state.zoom=Math.min(1.6,Math.max(.8,Math.round(value*10)/10));
   el('zoom').textContent=`${Math.round(state.zoom*100)}%`;
   el('out').disabled=state.zoom<=.8;
   el('in').disabled=state.zoom>=1.6;
