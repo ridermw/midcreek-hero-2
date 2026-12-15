@@ -7,6 +7,7 @@ let canvas = document.querySelector("#world");
 const game = createGame();
 const el = (selector) => document.querySelector(selector);
 const intro = el("#intro-panel");
+const startButton = el("#start-button");
 const deck = el("#control-deck");
 const actions = el("#deck-actions");
 const picker = el("#renderer-picker");
@@ -22,7 +23,7 @@ const bytesValue = el("#bytes-value");
 
 let renderer;
 let rendererName = "canvas";
-let rendererStartedAt = 0;
+let swappingRenderer = false;
 let startupDuration = 0;
 let canvasScriptBytes = 0;
 let canvasScriptUrls = new Set();
@@ -57,26 +58,30 @@ function selectRendererButton(name) {
 }
 
 function getRendererBytes(name) {
-  const resources = performance.getEntriesByType("resource").filter((entry) => entry.name.endsWith(".js"));
   if (name === "canvas") return canvasScriptBytes;
-  return resources
+  return getScriptResources()
     .filter((entry) => !canvasScriptUrls.has(entry.name))
-    .reduce((total, entry) => total + (entry.encodedBodySize || entry.transferSize || 0), 0);
+    .reduce(addScriptBytes, canvasScriptBytes);
 }
+
+const getScriptResources = () => performance.getEntriesByType("resource")
+  .filter((entry) => entry.name.endsWith(".js"));
+const addScriptBytes = (total, entry) => total + (entry.encodedBodySize || entry.transferSize || 0);
 
 function recordFrame(delta) {
   if (!Number.isFinite(delta) || delta <= 0) return;
   frameTimes.push(delta);
   if (frameTimes.length > 120) frameTimes.shift();
   const average = frameTimes.reduce((sum, value) => sum + value, 0) / frameTimes.length;
+  const javascriptBytes = getRendererBytes(rendererName);
   frameValue.textContent = `${average.toFixed(1)} ms`;
-  bytesValue.textContent = `${(getRendererBytes(rendererName) / 1024).toFixed(0)} KB`;
+  bytesValue.textContent = `${(javascriptBytes / 1024).toFixed(0)} KB`;
   window.__shootoutMetrics = {
     renderer: rendererName,
     startupMs: startupDuration,
     averageRenderMs: Number(average.toFixed(2)),
     frameSamples: frameTimes.length,
-    javascriptBytes: getRendererBytes(rendererName),
+    javascriptBytes,
     orientation: window.innerWidth > window.innerHeight ? "landscape" : "portrait",
     phase: state.phase,
     moves: state.moves,
@@ -133,12 +138,19 @@ function drawControls() {
 }
 
 function update() {
+  const focused = document.activeElement;
+  const focusInControls = focused === startButton || actions.contains(focused);
   renderer?.update(state);
   setMission();
   drawControls();
   const active = state.phase !== "start";
   intro.hidden = !enabled || active;
   deck.hidden = !enabled || !active;
+  if (focusInControls && !deck.hidden) {
+    const buttons = [...actions.querySelectorAll("button")];
+    const next = buttons.find((button) => button.dataset.action === focused.dataset.action) ?? buttons[0];
+    next?.focus();
+  }
   if (enabled) comparePanel.hidden = false;
   el("#coolant-level").style.setProperty("--level", state.fixed ? "96%" : state.phase === "start" ? "62%" : "30%");
   document.body.dataset.phase = state.phase;
@@ -149,27 +161,30 @@ function update() {
 }
 
 async function swapRenderer(nextName) {
-  if (!enabled || nextName === rendererName) return;
-  const previousRenderer = renderer;
+  if (!enabled || swappingRenderer || nextName === rendererName) return;
+  swappingRenderer = true;
+  const buttons = [...picker.querySelectorAll("[data-renderer]")];
+  const focused = buttons.find((button) => button === document.activeElement);
+  for (const button of buttons) button.disabled = true;
   const previousName = rendererName;
   rendererName = nextName;
   selectRendererButton(nextName);
   frameTimes.length = 0;
   try {
-    previousRenderer?.destroy();
+    renderer?.destroy();
+    renderer = undefined;
     replaceCanvasSurface();
-    rendererStartedAt = performance.now();
+    const startedAt = performance.now();
     if (nextName === "pixi") {
       const { createPixiRenderer } = await import("./renderers/pixi.js");
       renderer = await createPixiRenderer(canvas, recordFrame);
     } else {
       renderer = createCanvasRenderer(canvas, recordFrame);
-      renderer.start(state);
     }
-    if (nextName === "pixi") renderer.start(state);
+    renderer.start(state);
     await afterPaint();
-    startupValue.textContent = `${Math.round(performance.now() - rendererStartedAt)} ms`;
-    startupDuration = Math.round(performance.now() - rendererStartedAt);
+    startupDuration = Math.round(performance.now() - startedAt);
+    startupValue.textContent = `${startupDuration} ms`;
     if (window.__shootoutMetrics) window.__shootoutMetrics.startupMs = startupDuration;
     rendererChip.textContent = nextName === "pixi" ? "PIXI / WEBGL" : "CANVAS 2D";
     rendererChip.dataset.renderer = nextName;
@@ -180,14 +195,19 @@ async function swapRenderer(nextName) {
     rendererChip.textContent = previousName === "pixi" ? "PIXI / WEBGL" : "CANVAS 2D";
     showToast(`Could not start ${nextName === "pixi" ? "Pixi / WebGL" : "Canvas 2D"}: ${error.message}`);
     if (previousName === "canvas") {
+      renderer?.destroy();
       replaceCanvasSurface();
       renderer = createCanvasRenderer(canvas, recordFrame);
       renderer.start(state);
     }
+  } finally {
+    for (const button of buttons) button.disabled = false;
+    swappingRenderer = false;
+    if (focused && document.activeElement === document.body && !intro.hidden) focused.focus();
   }
 }
 
-el("#start-button").addEventListener("click", () => {
+startButton.addEventListener("click", () => {
   state = startShift(state);
   update();
 });
@@ -223,25 +243,24 @@ if (enabled) {
   el("#mode-note").textContent = "Choose a renderer · touch controls only";
   rendererChip.textContent = "CANVAS 2D";
   selectRendererButton("canvas");
+  const scripts = getScriptResources();
+  canvasScriptUrls = new Set(scripts.map((entry) => entry.name));
+  canvasScriptBytes = scripts.reduce(addScriptBytes, 0);
   renderer = createCanvasRenderer(canvas, recordFrame);
-  rendererStartedAt = performance.now();
+  const startedAt = performance.now();
   renderer.start(state);
   afterPaint().then(() => {
-    startupDuration = Math.round(performance.now() - rendererStartedAt);
+    if (swappingRenderer || rendererName !== "canvas") return;
+    startupDuration = Math.round(performance.now() - startedAt);
     startupValue.textContent = `${startupDuration} ms`;
     if (window.__shootoutMetrics) window.__shootoutMetrics.startupMs = startupDuration;
-    const scripts = performance.getEntriesByType("resource").filter((entry) => entry.name.endsWith(".js"));
-    canvasScriptUrls = new Set(scripts.map((entry) => entry.name));
-    canvasScriptBytes = scripts.reduce((total, entry) => total + (entry.encodedBodySize || entry.transferSize || 0), 0);
-    bytesValue.textContent = `${(getRendererBytes(rendererName) / 1024).toFixed(0)} KB`;
-    if (window.__shootoutMetrics) window.__shootoutMetrics.javascriptBytes = getRendererBytes(rendererName);
   });
   window.__shootoutMetrics = {
     renderer: "canvas",
     startupMs: 0,
     averageRenderMs: null,
     frameSamples: 0,
-    javascriptBytes: 0,
+    javascriptBytes: canvasScriptBytes,
     orientation: window.innerWidth > window.innerHeight ? "landscape" : "portrait",
     phase: state.phase,
     moves: 0,
