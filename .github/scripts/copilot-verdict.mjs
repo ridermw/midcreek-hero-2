@@ -3,7 +3,7 @@
 
 export const COPILOT_LOGIN = "copilot-pull-request-reviewer[bot]";
 const OVERVIEW_MARKER = "<!-- ccr-overview-v2 -->";
-const POSITIVE_HEADING = /^###\s+🟢\s+Approval recommended\s*$/mu;
+const POSITIVE_HEADING = /^###\s+🟢\s+Approval recommended\s*$/u;
 
 function isCopilot(user) {
   return user?.login === COPILOT_LOGIN && user?.type === "Bot";
@@ -12,8 +12,15 @@ function isCopilot(user) {
 function isPositive(review) {
   if (review.state === "APPROVED") return true;
   if (review.state !== "COMMENTED") return false;
+  // The verdict is the first nonblank line after the overview marker. Later text can quote anything.
   const body = review.body ?? "";
-  return body.includes(OVERVIEW_MARKER) && POSITIVE_HEADING.test(body);
+  const start = body.indexOf(OVERVIEW_MARKER);
+  if (start === -1) return false;
+  const firstLine = body
+    .slice(start + OVERVIEW_MARKER.length)
+    .split(/\r?\n/u)
+    .find((line) => line.trim() !== "");
+  return POSITIVE_HEADING.test(firstLine?.trim() ?? "");
 }
 
 export function evaluateCopilotVerdict(reviews, headSha) {

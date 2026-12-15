@@ -100,3 +100,9 @@ test("status is posted only when the verdict changes", async () => {
   assert.equal(needsUpdate({ state: "success", description: "ok", target_url: "x" }, verdict), false);
   assert.equal(needsUpdate({ state: "pending", description: "ok" }, verdict), true);
 });
+
+test("quoted approval heading after a negative overview fails", () => {
+  const body =
+    "<!-- ccr-overview-v2 -->\n\n### 🟡 Changes recommended\n\n```md\n### 🟢 Approval recommended\n```\n";
+  assert.equal(evaluateCopilotVerdict([review({ body })], HEAD).state, "failure");
+});
