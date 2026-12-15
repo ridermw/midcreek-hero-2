@@ -87,6 +87,12 @@ export function createWorld(canvas, map) {
   }
   resize();
 
+  function drawHall(scale,left,top) {
+    c.setTransform(ratio*scale,0,0,ratio*scale,left*ratio,top*ratio);
+    c.lineCap=c.lineJoin='round';
+    c.drawImage(background,-extent,-800,extent*2,1600);
+  }
+
   function draw(state, time) {
     panels??=['systems','overview','tools'].map(id=>document.getElementById(id).getBoundingClientRect());
     const { player, phase, zoom, step }=state;
@@ -98,15 +104,29 @@ export function createWorld(canvas, map) {
     const fixed = phase==='done' || phase==='clear';
     const working=phase==='work';
     const station=stations[state.station];
+    if(station) {
+      const [x1,y1,x2,y2]=station.bounds;
+      const upper=Math.max(...panels.map(p=>p.bottom));
+      const lower=document.getElementById('dispatch').getBoundingClientRect().top;
+      const scale=Math.min(width/(x2-x1),Math.max(1,lower-upper)/(y2-y1))*zoom;
+      // The fitted view can extend beyond the cached hall on narrow screens.
+      c.setTransform(ratio,0,0,ratio,0,0);
+      c.fillStyle=ink;
+      c.fillRect(0,0,width,height);
+      drawHall(scale,(width-(x1+x2)*scale)/2,(upper+lower-(y1+y2)*scale)/2);
+      at(c,...project(-430,-78),()=>cart(c));
+      at(c,...project(-361,239),()=>stool(c));
+      overview(map,player,bay,fixed,null);
+      return;
+    }
     const closeUp=phase==='repair' || working;
     const scale = Math.max(width/1650,height/940,Math.min(1.12,height/735,width/480))*zoom*
-      (station?1.2:closeUp && state.inspect==null && height>540?1.28:1);
+      (closeUp && state.inspect==null && height>540?1.28:1);
     const focus = ['ready','walk','route'].includes(phase) ? .48 : .22;
     const inspecting=state.inspect!=null;
     const [sx,sy]=project((state.inspect??bay)*48+24,0);
-    const [fx,fy]=station?project(station.u,station.v):[0,0];
-    const cx = station?fx:inspecting?sx:x+(tx-x)*focus;
-    const cy = station?fy-107:inspecting?sy-80:y+(ty-y)*focus-85;
+    const cx = inspecting?sx:x+(tx-x)*focus;
+    const cy = inspecting?sy-80:y+(ty-y)*focus-85;
     const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
     const left = clamp(width/2-cx*scale,width-extent*scale,extent*scale);
     const top = clamp(height*(width<620?.46:.48)-cy*scale,height-800*scale,800*scale);
@@ -116,15 +136,7 @@ export function createWorld(canvas, map) {
     const pinX=clamp(alarmX,padding,width-padding);
     const margin=Math.max(0,...panels.filter(p=>p.left<pinX+padding && p.right>pinX-padding).map(p=>p.bottom));
     const pinY=clamp(alarmY-213*scale,margin+padding,height-105);
-    c.setTransform(ratio*scale,0,0,ratio*scale,left*ratio,top*ratio);
-    c.lineCap=c.lineJoin='round';
-    c.drawImage(background,-extent,-800,extent*2,1600);
-    if(station) {
-      at(c,...project(-430,-78),()=>cart(c));
-      at(c,...project(-361,239),()=>stool(c));
-      overview(map,player,bay,fixed,null);
-      return;
-    }
+    drawHall(scale,left,top);
     if (!fixed) {
       lighting(c,type,time);
       at(c,tx,ty,()=> type==='coolant' ? leak(c,time,step) : fault(c,type,time,step));

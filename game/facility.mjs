@@ -1,9 +1,10 @@
 import {at, pen, ink, steel, mint, gold} from './ink.mjs';
 
+// Projected equipment bounds with padding: left, top, right, bottom.
 export const stations = [
-  {name:'Crew entrance', u:-435, v:-125, detail:'PPE lockers, badge reader and dispatch cart.'},
-  {name:'Cooling plant', u:-422, v:263, detail:'Buffer tank, filters and return manifold.'},
-  {name:'Perimeter', u:108, v:-384, detail:'Switchboards, wash station and suppression bank.'},
+  {name:'Crew entrance', bounds:[-580,-640,-155,-250], detail:'PPE lockers, badge reader and dispatch cart.'},
+  {name:'Cooling plant', bounds:[-945,-510,-480,0], detail:'Buffer tank, filters and return manifold.'},
+  {name:'Perimeter', bounds:[150,-645,760,-55], detail:'Switchboards, wash station and suppression bank.'},
 ];
 
 const white='#f2f5f6', dark='#2c3b49', red='#cd3627';
