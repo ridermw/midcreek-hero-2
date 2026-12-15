@@ -1,6 +1,33 @@
 # midcreek-hero-2
 The hero evolved
 
+## Cel Shift renderer shootout
+
+A touch-first, one-incident technology comparison for a small isometric data-hall repair game. It uses one simulation, scene description, HUD and control layout with separately loaded native Canvas 2D and PixiJS/WebGL renderers.
+
+The renderer shootout is **off by default**. The default build contains a disabled notice, not a playable prototype. To run it locally:
+
+```sh
+npm ci
+VITE_ENABLE_SHOOTOUT=true npm run dev -- --host 0.0.0.0
+```
+
+The Pixi renderer is loaded only after selecting it. The game has touch controls for starting a shift, choosing the short foot route or longer cart ramp, advancing to the rack, sealing the leak, restarting and selecting a renderer. Keyboard input is not required.
+
+## Static build
+
+`npm run build` writes a GitHub Pages-compatible site rooted at `/midcreek-hero-2/`. Pull requests validate both the disabled build and the enabled preview build without publishing either. The repository owner can run **Validate renderer shootout** with `enable_preview` checked to create a downloadable static preview artifact that expires after seven days.
+
+## Comparison notes
+
+The readout reports startup time, average paint duration, and total JavaScript
+payload for the selected renderer. Canvas counts the shared startup scripts.
+Pixi counts the same scripts plus the scripts it loads on demand. The game
+paints on interaction. Both renderers reuse the static drawing until the fault
+status changes or the viewport resizes.
+The readout does not measure continuous-animation frames per second.
+Measurements apply to the local browser, not to all devices.
+
 ## Cel Shift artwork
 
 ![Cel Shift key art](artwork/cel-shift/key-art/04-diamond-bright.png)
@@ -8,7 +35,8 @@ The hero evolved
 [Cel Shift concept references](artwork/cel-shift/) cover technicians, animation,
 equipment, data hall layouts, faults, lighting, and the game interface. The
 original PNG files come from `midcreek-concept/themes/cel-shift/masters`.
-These images are design references, not game assets.
+The shootout uses original runtime drawings based on these references. It does
+not bundle the PNG files.
 
 ## Contributing to `main`
 
@@ -29,8 +57,7 @@ select **Copilot verdict**, and select **Run workflow**.
 
 ## GitHub Pages
 
-The site publishes from the `gh-pages` branch only when someone starts the
-**Publish GitHub Pages from gh-pages** workflow
+To publish the regular site, run **Publish GitHub Pages from gh-pages**
 (`.github/workflows/pages-release.yml`) by hand. Pushes do not publish.
 
 1. Commit the site files, including `index.html`, to `gh-pages`.
@@ -38,3 +65,7 @@ The site publishes from the `gh-pages` branch only when someone starts the
    **Run workflow**.
 
 The workflow stops without deploying if `gh-pages` has no `index.html`.
+
+To publish the experimental shootout instead, the repository owner can run
+**Publish Cel Shift preview to Pages** (`.github/workflows/pages.yml`) with
+`deploy` checked. This publishes the enabled preview to the same Pages site.
