@@ -12,10 +12,12 @@ let state = createShift();
 const menu=el('settings');
 let pausedAt;
 let best=-1;
-try {
-  const saved=localStorage.getItem('midcreek.energy');
-  if (saved!==null && Number.isInteger(+saved) && +saved>=0 && +saved<=32) best=+saved;
-} catch { /* Storage is optional in private browsing. */ }
+function refreshBest() {
+  try {
+    const saved=localStorage.getItem('midcreek.energy');
+    if (saved!==null && /^\d+$/.test(saved) && +saved<=32) best=Math.max(best,+saved);
+  } catch { /* Storage is optional in private browsing. */ }
+}
 const gauges = [
   ['Power','#ffcf36','M13 1 3 14h7l-1 9 12-14h-8z'],
   ['Coolant','#43e1d1','M12 1Q3 12 4 16A8 8 0 0 0 20 16Q21 12 12 1Z'],
@@ -36,6 +38,7 @@ function frame(time) {
       state.stride=0;
       arrive(state);
       cue(state.phase);
+      if (state.phase==='done' && state.challenge) refreshBest();
       if (state.phase==='done' && state.challenge && state.energy>best) {
         best=state.energy;
         try { localStorage.setItem('midcreek.energy',String(best)); } catch { /* Keep the session record. */ }
@@ -153,12 +156,14 @@ canvas.onclick=e=>{
 function zoom(value) {
   state.zoom=Math.min(1.6,Math.max(.8,Math.round(value*10)/10));
   el('zoom').textContent=`${Math.round(state.zoom*100)}%`;
+  el('zoom').setAttribute('aria-label',`Reset zoom, currently ${el('zoom').textContent}`);
   el('out').disabled=state.zoom<=.8;
   el('in').disabled=state.zoom>=1.6;
   invalidate();
 }
 function openMenu() {
   if (menu.open) return;
+  refreshBest();
   pausedAt=performance.now();
   el('record').textContent=best<0?'No challenge cleared yet.':`Best finish: ${best} energy left.`;
   menu.showModal();
