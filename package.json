@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
+    "build:offline": "node scripts/offline.mjs",
     "build:preview": "VITE_ENABLE_SHOOTOUT=true vite build",
     "preview": "vite preview --host 0.0.0.0",
     "test": "node --test"
@@ -14,6 +15,7 @@
     "pixi.js": "8.15.0"
   },
   "devDependencies": {
+    "esbuild": "0.25.12",
     "vite": "6.4.6"
   }
 }
