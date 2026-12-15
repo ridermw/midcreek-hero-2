@@ -1,8 +1,10 @@
 import { at, pen, ink, mint } from './ink.mjs';
 import { hall, project, bays } from './hall.mjs';
 import { cart, stool, technician } from './crew.mjs';
+import { fault, lighting } from './effects.mjs';
+import { incident } from './shift.mjs';
 
-function leak(c, time) {
+function leak(c, time, step) {
   const { oval, line, shape, rect } = pen(c);
   c.save();
   c.transform(1,0.63,0,1,0,0);
@@ -16,6 +18,7 @@ function leak(c, time) {
     oval(-48,14,6,3,mint,'#147282');
     oval(36,16,4,2,mint,'#147282');
   });
+  if (step) return;
   for (let i=0;i<8;i++) {
     const progress=(time/800+i/8)%1;
     const x=-9-(26+13*Math.sin(i*7))*progress;
@@ -25,13 +28,13 @@ function leak(c, time) {
   }
 }
 
-function marker(c, working, zoom) {
+function marker(c, working, zoom, height) {
   const { line, shape, oval } = pen(c);
   const color = working ? '#1187cf' : '#ee3225';
-  line([0,-70,0,-213],'white',4);
-  line([0,-70,0,-213],color,2.5);
+  line([0,-70,0,-height],'white',4);
+  line([0,-70,0,-height],color,2.5);
   oval(0,-70,4,4,color,'white',1.5);
-  at(c,0,-213,()=>{
+  at(c,0,-height,()=>{
     shape([-11,-25,11,-25,25,-11,25,11,11,25,-11,25,-25,11,-25,-11],color,ink,2.2);
     if (working) {
       line([-10,11,8,-7],'white',6);
@@ -69,7 +72,7 @@ export function createWorld(canvas, map) {
   const base = background.getContext('2d',{alpha:false});
   base.setTransform(density,0,0,density,extent*density,800*density);
   hall(base);
-  let width, height, ratio, destination;
+  let width, height, ratio, destination, safeTop;
 
   function resize() {
     width=canvas.clientWidth;
@@ -77,28 +80,36 @@ export function createWorld(canvas, map) {
     ratio=Math.min(devicePixelRatio,2);
     canvas.width=width*ratio;
     canvas.height=height*ratio;
+    safeTop=Math.max(...['systems','overview'].map(id=>document.getElementById(id).getBoundingClientRect().bottom));
   }
   resize();
 
-  function draw({ player, facing, stride, phase, ponytail, zoom, bay }, time) {
+  function draw(state, time) {
+    const { player, facing, stride, phase, ponytail, zoom, step }=state;
+    const { type,bay }=incident(state);
     const [x,y] = project(player,64);
     const [tx,ty] = project(bay*48+24,0);
-    const fixed = phase==='done';
+    const fixed = phase==='done' || phase==='clear';
     const working=phase==='work';
     const scale = Math.max(width/1650,height/940,Math.min(1.2,height/690,width/480))*zoom;
-    const focus = phase==='ready' ? .45 : .17;
+    const focus = phase==='ready' || phase==='walk' ? .48 : .22;
     const cx = Math.min(520,Math.max(-400,x+(tx-x)*focus));
     const cy = y+(ty-y)*focus-85;
     const left = width/2-cx*scale;
     const top = height*(width<620?.46:.48)-cy*scale;
+    const alarmX=left+tx*scale;
+    const alarmY=top+ty*scale;
+    const margin=alarmX<190 || alarmX>width-240 ? safeTop : 0;
+    const markerHeight=Math.min(213,(alarmY-margin-28*Math.max(.85*scale,.77))/scale);
     c.setTransform(ratio*scale,0,0,ratio*scale,left*ratio,top*ratio);
     c.lineCap=c.lineJoin='round';
     c.drawImage(background,-extent,-800,extent*2,1600);
     if (!fixed) {
-      at(c,tx,ty,()=>leak(c,time));
-      at(c,tx,ty,()=>marker(c,working,scale));
+      lighting(c,type,time);
+      at(c,tx,ty,()=> type==='coolant' ? leak(c,time,step) : fault(c,type,time,step));
+      at(c,tx,ty,()=>marker(c,working,scale,markerHeight));
     }
-    destination={x:left+tx*scale, y:top+ty*scale, scale};
+    destination={x:alarmX, y:alarmY, scale};
     at(c,tx+46,ty+87,()=>stool(c));
     at(c,x-68,y-12,()=>cart(c));
     at(c,x,y,()=>technician(c,{facing,stride,work:working,ponytail}));

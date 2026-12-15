@@ -47,7 +47,8 @@ button {
 }
 #overview button { flex: 1; padding: 0; font-size: 1.3rem; }
 #overview #zoom { font-size: .76rem; flex: 2; }
-#actions button { flex: 1; }
+#actions button { flex: 1 1 auto; }
+#actions button[aria-disabled=true] { cursor: progress; }
 button.primary { background: #ffcc35; color: #112334; border-color: #ffdf75; }
 button:hover:enabled { filter: brightness(1.15); }
 button:active:enabled { transform: translateY(2px); }
@@ -75,7 +76,7 @@ button:disabled { cursor: default; color: #acc0cf; border-color: #768895; backgr
   #message small { font-size: .81rem; }
   #actions button { padding-inline: .35rem; }
 }
-@media (max-height: 540px) {
+@media (max-height: 540px), (max-width: 380px) and (max-height: 680px) {
   #map, #overview strong { display: none; }
   #systems h1 { display: none; }
   #gauges > div { margin: 1px; }
