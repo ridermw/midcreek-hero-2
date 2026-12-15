@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#162837">
+  <title>Cel Shift | Midcreek Hero</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./panel.css">
+</head>
+<body>
+  <main>
+    <canvas id="hall" aria-label="Midcreek data hall. Use the dispatch controls below to reach the marked rack."></canvas>
+    <section id="systems" class="panel" aria-label="Facility status">
+      <h1>CEL <em>SHIFT</em></h1>
+      <div id="gauges"></div>
+    </section>
+    <aside class="panel" id="overview">
+      <strong>HALL 01</strong>
+      <canvas width="320" height="150" id="map" aria-label="Rack row map. Blue marks your position."></canvas>
+      <div class="row">
+        <button id="out" aria-label="Zoom out">−</button>
+        <button id="zoom" aria-label="Reset zoom, currently 100%">100%</button>
+        <button id="in" aria-label="Zoom in">+</button>
+      </div>
+    </aside>
+    <section class="panel" id="dispatch" aria-label="Dispatch">
+      <div id="message" aria-live="polite" aria-atomic="true"></div>
+      <div class="row" id="actions"></div>
+    </section>
+    <noscript>Turn on JavaScript to play Cel Shift.</noscript>
+  </main>
+  <script type="module" src="./main.mjs"></script>
+</body>
+</html>
