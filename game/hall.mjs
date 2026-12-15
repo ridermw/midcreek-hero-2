@@ -1,4 +1,5 @@
 import { at, pen, ink, steel, mint, gold } from './ink.mjs';
+import { facility } from './facility.mjs';
 
 const pitch = 0.63;
 export const project = (u, v) => [u - v, (u + v) * pitch];
@@ -37,10 +38,51 @@ function cabinet(c, width, depth, h, front, side, top) {
   c.restore();
 }
 
+function manifold(c) {
+  const {rect,line}=pen(c);
+  rect(5,7,38,146,'#243541',ink);
+  for(const x of [10,19,28,37]) {
+    const bend=x<23?8:-8;
+    c.beginPath();
+    c.moveTo(x,10);
+    c.bezierCurveTo(x,110,x+bend,48,x+bend,114);
+    c.bezierCurveTo(x+bend,158,x,157,x,139);
+    for(const [color,w] of [[ink,7],['#3d4c57',4],['#879aa4',.8]]) {
+      c.strokeStyle=color;c.lineWidth=w;c.stroke();
+    }
+    for(const y of [14,129]) {
+      rect(x-3,y,6,12,steel,ink,.7);
+      rect(x-3,y+3,6,5,y===14?gold:mint,ink,.7);
+      line([x-1,y,x-1,y+10],'#fff8be',.7);
+    }
+  }
+}
+
+function patchPanel(c) {
+  const {rect,line}=pen(c);
+  rect(5,8,38,144,darkBay,ink);
+  for(let y=12;y<140;y+=23) {
+    rect(7,y,34,12,steel,ink);
+    for(let x=10;x<40;x+=4) {
+      rect(x-1,y+2,3,5,ink);
+      line([x,y+3,x,y+4],mint,1);
+      c.beginPath();
+      c.moveTo(x,y+6);
+      c.bezierCurveTo(x,y+18,38,y+27,40,y+13);
+      c.strokeStyle=ink;c.lineWidth=2.1;c.stroke();
+      c.strokeStyle=x<32?gold:'#eef9fe';c.lineWidth=1.05;c.stroke();
+    }
+  }
+}
+
+const darkBay='#122533';
 function rack(c, index, back) {
   const { line, rect, oval, fade } = pen(c);
   cabinet(c,48,62,166,(w,h) => {
     rect(3,4,w-6,h-11,null,steel,0.7);
+    if (back && index%3!==0) return manifold(c);
+    if (!back && [-5,-1,4,8].includes(index)) return patchPanel(c);
+    if (!back && [-4,2,7].includes(index)) return manifold(c);
     if (back || index%7===5) {
       rect(5,6,1,h-16,'white');
       rect(w-11,73,3,13,ink);
@@ -230,10 +272,11 @@ export function hall(c) {
     for(let i=0;i<6;i++) rect(x+113+i*9,93,2,16,'#ffde60');
   }
   c.restore();
-  for(const row of [-990,-660,-330,0,330,660,990]) {
+  facility(c,project);
+  for(const row of [-225,0,330,660,990]) {
     if (row===330) {
-      for (const v of [275,305]) at(c,...project(-1000,v),()=>pipe(c,2000));
-      for (let i=-4;i<5;i++) at(c,...project(i*250,310),()=>{
+      for (const v of [275,305]) at(c,...project(-305,v),()=>pipe(c,1305));
+      for (let i=-1;i<5;i++) at(c,...project(i*250,310),()=>{
         cooler(c);
         at(c,...project(71,0),()=>cooler(c));
         for (const y of [12,46]) at(c,...project(143,-23),()=>at(c,0,-y,()=>pipe(c,111)));
@@ -245,8 +288,9 @@ export function hall(c) {
         });
       });
     } else {
-      for(const start of [-26,-16,-6,4,14,24]) {
-        at(c,...project(start*48,row),()=>bank(c,start,9,row!==0 && start%3!==0));
+      for(const start of [-6,4,14,24]) {
+        if(row===-225 && (start===-6 || start===4)) continue;
+        at(c,...project(start*48,row),()=>bank(c,start,9,row!==0));
       }
     }
   }

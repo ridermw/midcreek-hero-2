@@ -1,6 +1,7 @@
 import { at, pen, ink, mint, gold, steel } from './ink.mjs';
 import { hall, project, bays } from './hall.mjs';
 import { cart, stool, drawCrew, consoleStand } from './crew.mjs';
+import { stations } from './facility.mjs';
 import { dock, pose } from './motion.mjs';
 import { fault, lighting } from './effects.mjs';
 import { incident, readings } from './shift.mjs';
@@ -86,6 +87,12 @@ export function createWorld(canvas, map) {
   }
   resize();
 
+  function drawHall(scale,left,top) {
+    c.setTransform(ratio*scale,0,0,ratio*scale,left*ratio,top*ratio);
+    c.lineCap=c.lineJoin='round';
+    c.drawImage(background,-extent,-800,extent*2,1600);
+  }
+
   function draw(state, time) {
     panels??=['systems','overview','tools'].map(id=>document.getElementById(id).getBoundingClientRect());
     const { player, phase, zoom, step }=state;
@@ -96,6 +103,22 @@ export function createWorld(canvas, map) {
     const [tx,ty] = project(bay*48+24,0);
     const fixed = phase==='done' || phase==='clear';
     const working=phase==='work';
+    const station=stations[state.station];
+    if(station) {
+      const [x1,y1,x2,y2]=station.bounds;
+      const upper=Math.max(...panels.map(p=>p.bottom));
+      const lower=document.getElementById('dispatch').getBoundingClientRect().top;
+      const scale=Math.min(width/(x2-x1),Math.max(1,lower-upper)/(y2-y1))*zoom;
+      // The fitted view can extend beyond the cached hall on narrow screens.
+      c.setTransform(ratio,0,0,ratio,0,0);
+      c.fillStyle=ink;
+      c.fillRect(0,0,width,height);
+      drawHall(scale,(width-(x1+x2)*scale)/2,(upper+lower-(y1+y2)*scale)/2);
+      at(c,...project(-430,-78),()=>cart(c));
+      at(c,...project(-361,239),()=>stool(c));
+      overview(map,player,bay,fixed,null);
+      return;
+    }
     const closeUp=phase==='repair' || working;
     const scale = Math.max(width/1650,height/940,Math.min(1.12,height/735,width/480))*zoom*
       (closeUp && state.inspect==null && height>540?1.28:1);
@@ -113,9 +136,7 @@ export function createWorld(canvas, map) {
     const pinX=clamp(alarmX,padding,width-padding);
     const margin=Math.max(0,...panels.filter(p=>p.left<pinX+padding && p.right>pinX-padding).map(p=>p.bottom));
     const pinY=clamp(alarmY-213*scale,margin+padding,height-105);
-    c.setTransform(ratio*scale,0,0,ratio*scale,left*ratio,top*ratio);
-    c.lineCap=c.lineJoin='round';
-    c.drawImage(background,-extent,-800,extent*2,1600);
+    drawHall(scale,left,top);
     if (!fixed) {
       lighting(c,type,time);
       at(c,tx,ty,()=> type==='coolant' ? leak(c,time,step) : fault(c,type,time,step));
