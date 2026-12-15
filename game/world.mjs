@@ -1,6 +1,6 @@
-import { at, pen, ink, mint } from './ink.mjs';
+import { at, pen, ink, mint, gold } from './ink.mjs';
 import { hall, project, bays } from './hall.mjs';
-import { cart, stool, technician } from './crew.mjs';
+import { cart, stool, technician, consoleStand } from './crew.mjs';
 import { fault, lighting } from './effects.mjs';
 import { incident } from './shift.mjs';
 
@@ -65,7 +65,7 @@ function overview(map, player, target, fixed) {
 export function createWorld(canvas, map) {
   const c = canvas.getContext('2d',{alpha:false});
   const background = document.createElement('canvas');
-  const density = 1.65;
+  const density = 1.55;
   const extent = 1280;
   background.width = extent*2*density;
   background.height = 1600*density;
@@ -85,40 +85,56 @@ export function createWorld(canvas, map) {
   resize();
 
   function draw(state, time) {
-    safeTop??=Math.max(...['systems','overview'].map(id=>document.getElementById(id).getBoundingClientRect().bottom));
+    safeTop??=Math.max(...['systems','overview','tools'].map(id=>document.getElementById(id).getBoundingClientRect().bottom));
     const { player, facing, stride, phase, ponytail, zoom, step }=state;
-    const { type,bay }=incident(state);
-    const [x,y] = project(player,64);
+    const { type,bay,target }=incident(state);
+    const [x,y] = project(player,state.lane);
     const [tx,ty] = project(bay*48+24,0);
     const fixed = phase==='done' || phase==='clear';
     const working=phase==='work';
     const scale = Math.max(width/1650,height/940,Math.min(1.2,height/690,width/480))*zoom;
-    const focus = phase==='ready' || phase==='walk' ? .48 : .22;
-    const cx = Math.min(520,Math.max(-400,x+(tx-x)*focus));
+    const focus = ['ready','walk','route'].includes(phase) ? .48 : .22;
+    const cx = x+(tx-x)*focus;
     const cy = y+(ty-y)*focus-85;
-    const left = width/2-cx*scale;
-    const top = height*(width<620?.46:.48)-cy*scale;
+    const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+    const left = clamp(width/2-cx*scale,width-extent*scale,extent*scale);
+    const top = clamp(height*(width<620?.46:.48)-cy*scale,height-800*scale,800*scale);
     const alarmX=left+tx*scale;
     const alarmY=top+ty*scale;
-    const margin=alarmX<190 || alarmX>width-240 ? safeTop : 0;
-    const markerHeight=Math.min(213,(alarmY-margin-28*Math.max(.85*scale,.77))/scale);
+    const margin=alarmX<190 || alarmX>width-240 ? safeTop : 70;
+    const pinX=clamp(alarmX,26,width-26);
+    const pinY=clamp(alarmY-213*scale,margin+Math.max(26,24*scale),height-105);
     c.setTransform(ratio*scale,0,0,ratio*scale,left*ratio,top*ratio);
     c.lineCap=c.lineJoin='round';
     c.drawImage(background,-extent,-800,extent*2,1600);
     if (!fixed) {
       lighting(c,type,time);
       at(c,tx,ty,()=> type==='coolant' ? leak(c,time,step) : fault(c,type,time,step));
-      at(c,tx,ty,()=>marker(c,working,scale,markerHeight));
+      if (phase==='route' || phase==='walk') {
+        const {line}=pen(c);
+        for(const lane of [64,130]) {
+          if(state.route && lane!==(state.route==='cart'?130:64)) continue;
+          const path=[x,y,...project(player,lane),...project(target,lane),...project(target,64)];
+          line(path,ink,6);
+          line(path,lane===64?mint:gold,3.5);
+        }
+      }
+      const pinWorldX=(pinX-left)/scale;
+      if (pinX!==alarmX) pen(c).line([tx,ty-70,pinWorldX,ty-70],'#ee3225',2);
+      at(c,pinWorldX,ty,()=>marker(c,working,scale,(alarmY-pinY)/scale));
     }
-    destination={x:alarmX, y:alarmY, scale};
-    at(c,tx+46,ty+87,()=>stool(c));
-    at(c,x-68,y-12,()=>cart(c));
-    at(c,x,y,()=>technician(c,{facing,stride,work:working,ponytail}));
+    destination={x:alarmX, y:alarmY, scale,pinX,pinY};
+    if(type==='fire') at(c,tx-70,ty+23,()=>consoleStand(c,fixed));
+    else at(c,tx+46,ty+87,()=>stool(c));
+    const cartPos=state.route==='foot' ? project(state.parked,64) : [x,y];
+    at(c,cartPos[0]-68,cartPos[1]-12,()=>cart(c));
+    at(c,x,y,()=>technician(c,{facing,stride,work:working,ponytail,remote:type==='fire'}));
     overview(map,player,bay,fixed);
   }
 
   return { draw, resize, hitsRack(x,y) {
     const p=destination;
-    return Math.abs(x-p.x)<Math.max(30,54*p.scale) && y>=p.y-245*p.scale && y<=p.y+48*p.scale;
+    return p && (Math.hypot(x-p.pinX,y-p.pinY)<Math.max(26,25*p.scale) ||
+      (Math.abs(x-p.x)<Math.max(30,54*p.scale) && y>=p.y-245*p.scale && y<=p.y+48*p.scale));
   } };
 }

@@ -180,6 +180,12 @@ export function hall(c) {
       line([i+35,j+94,i+47,j+105,i+35,j+116],'#fafaf5',4);
     }
   }
+  for(let x=-830;x<=760;x+=168) {
+    rect(x,101,109,6,'#af7111',ink,0.9);
+    rect(x,97,109,6,gold,ink,0.7);
+    rect(x+109,91,59,20,'#efb823',steel,0.9);
+    for(let i=0;i<6;i++) rect(x+113+i*9,93,2,16,'#ffde60');
+  }
   c.restore();
   for(const row of [-990,-660,-330,0,330,660,990]) {
     if (row===330) {
