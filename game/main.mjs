@@ -2,6 +2,7 @@ import { createWorld } from './world.mjs';
 import { createShift, incident, respond, arrive, routes, readings } from './shift.mjs';
 import { bays } from './hall.mjs';
 import { toolIcon } from './tools.mjs';
+import { journey, travel } from './motion.mjs';
 import { toggleSound, cue } from './audio.mjs';
 
 const el = id => document.getElementById(id);
@@ -31,11 +32,10 @@ function frame(time) {
   if (menu.open) return;
   if (animation) {
     const t = reduced.matches ? 1 : Math.max(0,Math.min(1,(time-animation.start)/animation.duration));
-    state.player = animation.from + (animation.to-animation.from)*t;
-    if (state.phase==='walk' && state.route==='cart') state.lane=64+66*Math.sin(t*Math.PI);
-    state.stride = Math.sin(t*Math.PI*animation.steps);
+    state.progress=t;
+    if (animation.path) Object.assign(state,travel(animation.path,t));
     if (t===1) {
-      state.stride=0;
+      state.progress=0;
       arrive(state);
       cue(state.phase);
       if (state.phase==='done' && state.challenge) refreshBest();
@@ -75,11 +75,10 @@ function act(choice) {
     const { target }=incident(state);
     cue(state.hint?'wrong':choice==='dispatch'?choice:state.phase);
     if (state.phase==='walk') {
-      const distance = Math.abs(target-state.player);
-      animation={ start:performance.now(), from:state.player, to:target,
-        duration:Math.max(450,distance*7)+(state.route==='cart'?480:0), steps:Math.max(2,Math.round(distance/46)*2) };
+      const path=journey(state.player,target,state.route==='cart');
+      animation={ start:performance.now(), path, duration:path.duration };
     } else if (state.phase==='work') {
-      animation={ start:performance.now(), from:state.player, to:state.player, duration:700, steps:6 };
+      animation={ start:performance.now(), duration:1450 };
     }
   }
   controls();

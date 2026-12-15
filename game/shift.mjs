@@ -34,7 +34,7 @@ export function createShift(ponytail = true, challenge = false, random = Math.ra
   }
   return {
     jobs, index:0, step:0, errors:0, phase:'ready', player:-128,
-    facing:1, stride:0, ponytail, zoom:1, hint:'', challenge,
+    facing:1, cycle:0, progress:0, ponytail, zoom:1, hint:'', challenge,
     energy:challenge ? 32 : null, cartCharges:2, route:null, lane:64,
   };
 }
