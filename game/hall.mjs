@@ -41,7 +41,7 @@ function rack(c, index, back) {
   const { line, rect, oval, fade } = pen(c);
   cabinet(c,48,62,166,(w,h) => {
     rect(3,4,w-6,h-11,null,steel,0.7);
-    if (back || index === 2 || index === -4) {
+    if (back || index%7===5) {
       rect(5,6,1,h-16,'white');
       rect(w-11,73,3,13,ink);
       rect(w-10,74,1,7,'#828f99');
@@ -130,6 +130,9 @@ function tray(c, count, rear) {
   rect(0,0,length,2,ink);
   rect(0,28,length,2,ink);
   for(let x=7;x<length;x+=8) rect(x,0,1.4,30,ink);
+  rect(0,12,length,3,gold,ink,.55);
+  rect(0,16,length,1.5,'#ffe379');
+  for(let x=0;x<length;x+=72) rect(x,1,3,28,steel,ink);
   c.restore();
 }
 
@@ -142,13 +145,21 @@ function bank(c,start,count,back) {
   rect(count*48+5,-8,5,80,gold,'#9b6919');
   c.restore();
   for (let i=0;i<count;i++) at(c,...project(48*i,0),()=>rack(c,start+i,back));
-  at(c,...project(48*count,0),()=>{
+  if (back || start===-6 || start===4) at(c,...project(48*count,0),()=>{
     rect(-3,-168,7,169,'#26b8ac',ink);
     rect(-2,-167,2,167,'#8ce5d9');
     rect(-2,-186,5,18,ink,ink);
     for(let i=0;i<3;i++) rect(-1.5,-184+i*5,4,4,['#c3412f',gold,mint][i]);
   });
   tray(c,count,back);
+  if (!back) {
+    c.save();
+    c.translate(0,-13);
+    c.transform(1,pitch,1,-pitch,0,-166);
+    rect(0,-10,count*48,13,'#c5d2d6',ink);
+    for(let u=0;u<count*48;u+=7) rect(u,-10,2,13,ink);
+    c.restore();
+  }
 }
 
 function cooler(c) {
