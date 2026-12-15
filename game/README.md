@@ -18,4 +18,4 @@ Finish six shuffled calls with 32 energy. Walking costs 2 for a light kit and 6 
 
 Run `node --test tests/shift.test.mjs` from the repository root for shift rules and recovery tests.
 
-`hall.mjs` draws the equipment once on an offscreen canvas. `world.mjs` moves the camera over it and draws the crew and live fault. `crew.mjs` poses the technician around a boot-level origin. All the drawings are original paths; the 37 concept PNGs stay outside the site.
+`hall.mjs` draws the equipment once on an offscreen canvas. `world.mjs` moves the camera over it and draws the crew and live fault. `motion.mjs` maps the route and work progress to joint positions. `crew.mjs` and `technician.mjs` draw the cart and the technician around a boot-level origin. All the drawings are original paths; the 37 concept PNGs stay outside the site.

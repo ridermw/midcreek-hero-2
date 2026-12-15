@@ -1,6 +1,7 @@
-import { at, pen, ink, mint, gold } from './ink.mjs';
+import { at, pen, ink, mint, gold, steel } from './ink.mjs';
 import { hall, project, bays } from './hall.mjs';
-import { cart, stool, technician, consoleStand } from './crew.mjs';
+import { cart, stool, drawCrew, consoleStand } from './crew.mjs';
+import { dock, pose } from './motion.mjs';
 import { fault, lighting } from './effects.mjs';
 import { incident, readings } from './shift.mjs';
 
@@ -87,13 +88,17 @@ export function createWorld(canvas, map) {
 
   function draw(state, time) {
     panels??=['systems','overview','tools'].map(id=>document.getElementById(id).getBoundingClientRect());
-    const { player, facing, stride, phase, ponytail, zoom, step }=state;
-    const { type,bay,target }=incident(state);
+    const { player, phase, zoom, step }=state;
+    const job=incident(state);
+    const { type,bay,target }=job;
+    const character=pose(state,job);
     const [x,y] = project(player,state.lane);
     const [tx,ty] = project(bay*48+24,0);
     const fixed = phase==='done' || phase==='clear';
     const working=phase==='work';
-    const scale = Math.max(width/1650,height/940,Math.min(1.12,height/735,width/480))*zoom;
+    const closeUp=phase==='repair' || working;
+    const scale = Math.max(width/1650,height/940,Math.min(1.12,height/735,width/480))*zoom*
+      (closeUp && state.inspect==null && height>540?1.28:1);
     const focus = ['ready','walk','route'].includes(phase) ? .48 : .22;
     const inspecting=state.inspect!=null;
     const [sx,sy]=project((state.inspect??bay)*48+24,0);
@@ -114,11 +119,32 @@ export function createWorld(canvas, map) {
     if (!fixed) {
       lighting(c,type,time);
       at(c,tx,ty,()=> type==='coolant' ? leak(c,time,step) : fault(c,type,time,step));
+      if (closeUp && type!=='fire') {
+        const {rect,oval,line}=pen(c);
+        at(c,tx,ty,()=>{
+          if(type==='coolant') {
+            line([-6,-20,-6,7,-17,16],ink,9);
+            line([-6,-20,-6,7,-17,16],steel,5);
+            rect(-11,-14,10,12,gold,ink);
+            rect(-12,-9,12,4,mint,ink);
+            oval(-5,6,6,6,step?mint:'#de4329');
+          } else if(type==='thermal') {
+            oval(-4,-74,16,16,ink,steel,2);
+            for(let i=0;i<9;i++) line([-16,-86+i*3,8,-86+i*3],'#91a1aa',1.4);
+          } else {
+            rect(-14,-54,23,27,ink,'#939eac');
+            rect(-8,-50,10,10,step?mint:gold);
+            rect(-10,-34,15,3,mint);
+          }
+        });
+      }
       if (!inspecting && (phase==='route' || phase==='walk')) {
         const {line}=pen(c);
         for(const lane of [64,130]) {
           if(state.route && lane!==(state.route==='cart'?130:64)) continue;
-          const path=[x,y,...project(player,lane),...project(target,lane),...project(target,64)];
+          const collect=lane===130 && (phase==='route'||state.collecting);
+          const pickup=collect?state.parked??player:player;
+          const path=[x,y,...(collect?project(pickup,64):[]),...project(pickup,lane),...project(target,lane),...project(target,64)];
           line(path,ink,6);
           line(path,lane===64?mint:gold,3.5);
         }
@@ -130,11 +156,13 @@ export function createWorld(canvas, map) {
       }
     }
     destination={x:alarmX, y:alarmY, scale,pinX,pinY,left,top};
-    if(type==='fire') at(c,tx-70,ty+23,()=>consoleStand(c,fixed));
+    if(type==='fire') at(c,tx-75,ty+11,()=>consoleStand(c,fixed));
     else at(c,tx+46,ty+87,()=>stool(c));
-    const cartPos=state.route==='foot' ? project(state.parked,64) : [x,y];
-    at(c,cartPos[0]-68,cartPos[1]-12,()=>cart(c));
-    at(c,x,y,()=>technician(c,{facing,stride,work:working,ponytail,remote:type==='fire'}));
+    if (!character.push) {
+      const [cx,cy]=project(state.parked??player,64);
+      at(c,cx+dock[0],cy+dock[1],()=>cart(c,0,true));
+    }
+    at(c,x,y,()=>drawCrew(c,character));
     if (inspecting || ((phase==='repair' || working) && width>=800 && height>540)) {
       const {rect,line}=pen(c);
       if (inspecting) at(c,sx,sy,()=>{
