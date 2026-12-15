@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#101c29" />
+    <meta name="description" content="A touch-first renderer shootout in a Cel Shift-inspired data hall." />
+    <link rel="icon" href="data:," />
+    <title>Cel Shift · Renderer shootout</title>
+  </head>
+  <body>
+    <main id="app">
+      <canvas id="world" aria-label="Isometric data hall game view"></canvas>
+      <header class="hud">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">C</span>
+          <div>
+            <p class="eyebrow">MIDCREEK / FACILITY OPS</p>
+            <h1>CEL SHIFT</h1>
+          </div>
+        </div>
+        <div class="telemetry" aria-label="Facility systems">
+          <div class="system-row"><span class="system-icon power">ϟ</span><span>POWER</span><i><b style="--level: 96%"></b></i></div>
+          <div class="system-row"><span class="system-icon water">◉</span><span>COOLANT</span><i><b id="coolant-level" style="--level: 62%"></b></i></div>
+          <div class="system-row"><span class="system-icon heat">♨</span><span>THERMAL</span><i><b style="--level: 74%"></b></i></div>
+        </div>
+        <div class="renderer-chip" id="renderer-chip">SHOOTOUT OFF</div>
+      </header>
+
+      <div class="mission-banner" id="mission-banner" aria-live="polite">
+        <span class="mission-dot"></span>
+        <span id="mission-text">Facility stable · standby</span>
+      </div>
+
+      <section class="panel intro-panel" id="intro-panel" aria-labelledby="intro-title">
+        <p class="eyebrow">FIELD SERVICE / INCIDENT 04</p>
+        <h2 id="intro-title">Coolant leak<br /><em>on the rack row.</em></h2>
+        <p class="intro-copy">A bright leak is spreading beneath the south row. Reach the rack, isolate the line and restore cooling.</p>
+        <div class="renderer-picker" id="renderer-picker" hidden>
+          <span class="eyebrow">RENDERER TEST</span>
+          <div class="segmented">
+            <button type="button" class="selected" data-renderer="canvas">Canvas 2D</button>
+            <button type="button" data-renderer="pixi">Pixi / WebGL</button>
+          </div>
+        </div>
+        <button type="button" class="primary-button" id="start-button">
+          <span>START SHIFT</span><span aria-hidden="true">↗</span>
+        </button>
+        <p class="touch-note" id="mode-note">Touch controls · one short shift</p>
+      </section>
+
+      <section class="control-deck" id="control-deck" hidden aria-label="Game controls">
+        <div class="deck-readout">
+          <span class="eyebrow" id="deck-label">CHOOSE A ROUTE</span>
+          <strong id="deck-readout">Pick your approach</strong>
+        </div>
+        <div class="deck-actions" id="deck-actions"></div>
+        <button type="button" class="reset-button" id="reset-button" aria-label="Reset shift" title="Reset shift">↻</button>
+      </section>
+
+      <section class="compare-panel" id="compare-panel" hidden aria-live="polite">
+        <p class="eyebrow">RENDERER READOUT</p>
+        <svg class="rack-map" viewBox="0 0 220 92" role="img" aria-label="Rack row status map, one coolant leak active">
+          <rect x="1" y="1" width="218" height="90" rx="3" fill="#d3dddf" stroke="#718493" stroke-width="2" />
+          <g fill="#46b9ad">
+            <path d="M22 18h14v22H22zm22 0h14v22H44zm22 0h14v22H66zm22 0h14v22H88z" />
+            <path d="M22 52h14v22H22zm22 0h14v22H44zm22 0h14v22H66zm22 0h14v22H88z" />
+            <path d="M122 18h14v22h-14zm22 0h14v22h-14zm22 0h14v22h-14zm22 0h14v22h-14z" />
+            <path d="M122 52h14v22h-14zm22 0h14v22h-14zm22 0h14v22h-14zm22 0h14v22h-14z" />
+          </g>
+          <path d="M10 12h8v68h-8M110 10v72" fill="none" stroke="#344b5a" stroke-width="4" />
+          <rect x="72" y="52" width="10" height="13" fill="#e24f42" stroke="#6b2827" stroke-width="2" />
+          <circle cx="174" cy="48" r="5" fill="#139fdd" stroke="#152532" stroke-width="2" />
+        </svg>
+        <div class="compare-stats">
+          <span><b id="startup-value">--</b><small>ready</small></span>
+          <span><b id="frame-value">--</b><small>paint ms</small></span>
+          <span><b id="bytes-value">--</b><small>renderer KB</small></span>
+        </div>
+      </section>
+
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      <div class="disabled-notice" id="disabled-notice" hidden>
+        <strong>Prototype preview is off.</strong>
+        <span>The renderer shootout is hidden in this default build. Enable it only in an owner-authorized preview build.</span>
+      </div>
+      <footer class="footer-note">CEL SHIFT · CANVAS 2D × WEBGL · EXPERIMENTAL / LOCAL PREVIEW</footer>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
