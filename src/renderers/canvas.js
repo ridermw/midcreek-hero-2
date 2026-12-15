@@ -1,4 +1,4 @@
-import { buildScene } from "../scene.js";
+import { buildDynamicScene, buildStaticScene } from "../scene.js";
 
 export function createCanvasRenderer(canvas, onFrame) {
   const context = canvas.getContext("2d", { alpha: false, desynchronized: true });
@@ -7,7 +7,6 @@ export function createCanvasRenderer(canvas, onFrame) {
   const staticContext = staticCanvas.getContext("2d", { alpha: true });
   if (!staticContext) throw new Error("An offscreen 2D canvas is not available in this browser.");
   let game;
-  let staticCommands;
   let cachedFault;
   let width = 1;
   let height = 1;
@@ -34,7 +33,7 @@ export function createCanvasRenderer(canvas, onFrame) {
     worldScale = Math.max(width / 1536, height / 1024);
     cameraX = width / height < 0.95 ? 724 : 768;
     cameraY = 512;
-    staticCommands = undefined;
+    cachedFault = undefined;
   };
 
   const setWorldTransform = (target) => {
@@ -95,10 +94,7 @@ export function createCanvasRenderer(canvas, onFrame) {
     requestId = 0;
     if (!active) return;
     const started = performance.now();
-    const scene = buildScene(game, timestamp);
-    if (!staticCommands || cachedFault !== game.fixed) {
-      staticCommands = scene.static;
-      cachedFault = game.fixed;
+    if (cachedFault !== game.fixed) {
       staticContext.setTransform(dpr, 0, 0, dpr, 0, 0);
       const backdrop = staticContext.createLinearGradient(0, 0, width, height);
       backdrop.addColorStop(0, "#ccd7dc");
@@ -106,13 +102,14 @@ export function createCanvasRenderer(canvas, onFrame) {
       staticContext.fillStyle = backdrop;
       staticContext.fillRect(0, 0, width, height);
       setWorldTransform(staticContext);
-      drawCommands(staticContext, staticCommands);
+      drawCommands(staticContext, buildStaticScene(game.fixed));
+      cachedFault = game.fixed;
     }
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.drawImage(staticCanvas, 0, 0);
     setWorldTransform(context);
-    drawCommands(context, scene.dynamic);
+    drawCommands(context, buildDynamicScene(game, timestamp));
     onFrame(performance.now() - started);
   };
 

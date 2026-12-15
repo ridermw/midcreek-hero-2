@@ -23,7 +23,8 @@ The Pixi renderer is loaded only after selecting it. The game has touch controls
 The readout reports startup time, average paint duration, and total JavaScript
 payload for the selected renderer. Canvas counts the shared startup scripts.
 Pixi counts the same scripts plus the scripts it loads on demand. The game
-paints on interaction and caches static rack geometry between state changes.
+paints on interaction. Both renderers reuse the static drawing until the fault
+status changes or the viewport resizes.
 The readout does not measure continuous-animation frames per second.
 Measurements apply to the local browser, not to all devices.
 

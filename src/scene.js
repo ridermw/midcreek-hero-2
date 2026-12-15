@@ -6,8 +6,8 @@ const teal = "#42bdb2";
 const yellow = "#f4ca42";
 const lime = "#9cdd4f";
 
-export function buildScene(game, time = 0) {
-  let commands = [];
+function createSceneCommands() {
+  const commands = [];
   const poly = (points, fill, stroke = ink, width = 3, alpha = 1) =>
     commands.push({ kind: "poly", points, fill, stroke, width, alpha });
   const line = (points, color = ink, width = 3, alpha = 1) =>
@@ -38,7 +38,11 @@ export function buildScene(game, time = 0) {
     poly([a, b, c, e], top, ink, 4);
     return { a, b, c, e, h };
   };
+  return { commands, poly, line, circle, text, box };
+}
 
+export function buildStaticScene(fixed) {
+  const { commands, poly, line, circle, text, box } = createSceneCommands();
   poly([{ x: -180, y: 120 }, { x: 1510, y: -430 }, { x: 1830, y: 860 }, { x: 0, y: 1290 }], "#dce3e5", ink, 7);
   poly([{ x: -130, y: 820 }, { x: 1000, y: 415 }, { x: 1690, y: 700 }, { x: 410, y: 1120 }], "#bac6cc", "#778791", 5);
 
@@ -71,7 +75,7 @@ export function buildScene(game, time = 0) {
   ];
 
   rackSet.forEach(([x, y, w, d, h], index) => {
-    const alarm = index === 6 && !game.fixed;
+    const alarm = index === 6 && !fixed;
     const r = box(x, y, w, d, h, index % 3 === 0 ? "#f5f6f1" : "#e4e9e9", "#d0d8da", "#a9b5bc");
     const dx = r.c.x - r.e.x;
     const dy = r.c.y - r.e.y;
@@ -212,9 +216,11 @@ export function buildScene(game, time = 0) {
     circle(x, 615 + x * 0.28, 6, "#e9b72b", ink, 2);
   }
 
-  const staticCommands = commands;
-  commands = [];
+  return commands;
+}
 
+export function buildDynamicScene(game, time = 0) {
+  const { commands, poly, line, circle, text, box } = createSceneCommands();
   if (game.route) {
     const route = [START, ...ROUTES[game.route]];
     const shown = game.phase === "won" ? route.length : Math.max(1, game.step + 1);
@@ -296,5 +302,5 @@ export function buildScene(game, time = 0) {
     text("SELECT ROUTE", START.x - 50, START.y - 30, 13, "#183441", 900);
   }
 
-  return { static: staticCommands, dynamic: commands };
+  return commands;
 }

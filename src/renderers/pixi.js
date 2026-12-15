@@ -1,5 +1,5 @@
 import { Application, Container, Graphics, Text } from "pixi.js";
-import { buildScene } from "../scene.js";
+import { buildDynamicScene, buildStaticScene } from "../scene.js";
 
 const parseColor = (value) => {
   const match = /^#([0-9a-f]{6})$/i.exec(value ?? "");
@@ -111,12 +111,11 @@ export async function createPixiRenderer(canvas, onFrame) {
     requestId = 0;
     if (!active) return;
     const started = performance.now();
-    const scene = buildScene(game, timestamp);
     if (cachedFault !== game.fixed) {
+      drawCommands(staticScene, buildStaticScene(game.fixed));
       cachedFault = game.fixed;
-      drawCommands(staticScene, scene.static);
     }
-    drawCommands(dynamicScene, scene.dynamic);
+    drawCommands(dynamicScene, buildDynamicScene(game, timestamp));
     app.render();
     onFrame(performance.now() - started);
   };
