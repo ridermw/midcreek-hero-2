@@ -60,7 +60,7 @@
 
       <section class="compare-panel" id="compare-panel" hidden aria-live="polite">
         <p class="eyebrow">RENDERER READOUT</p>
-        <svg class="rack-map" viewBox="0 0 220 92" role="img" aria-label="Rack row status map, one coolant leak active">
+        <svg class="rack-map" id="rack-map" viewBox="0 0 220 92" role="img" aria-label="Rack row status map, one coolant leak active">
           <rect x="1" y="1" width="218" height="90" rx="3" fill="#d3dddf" stroke="#718493" stroke-width="2" />
           <g fill="#46b9ad">
             <path d="M22 18h14v22H22zm22 0h14v22H44zm22 0h14v22H66zm22 0h14v22H88z" />
@@ -69,7 +69,7 @@
             <path d="M122 52h14v22h-14zm22 0h14v22h-14zm22 0h14v22h-14zm22 0h14v22h-14z" />
           </g>
           <path d="M10 12h8v68h-8M110 10v72" fill="none" stroke="#344b5a" stroke-width="4" />
-          <rect x="72" y="52" width="10" height="13" fill="#e24f42" stroke="#6b2827" stroke-width="2" />
+          <rect id="rack-map-fault" x="72" y="52" width="10" height="13" fill="#e24f42" stroke="#6b2827" stroke-width="2" />
           <circle cx="174" cy="48" r="5" fill="#139fdd" stroke="#152532" stroke-width="2" />
         </svg>
         <div class="compare-stats">

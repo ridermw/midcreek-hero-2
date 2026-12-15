@@ -8,6 +8,7 @@ const game = createGame();
 const el = (selector) => document.querySelector(selector);
 const intro = el("#intro-panel");
 const startButton = el("#start-button");
+const resetButton = el("#reset-button");
 const deck = el("#control-deck");
 const actions = el("#deck-actions");
 const picker = el("#renderer-picker");
@@ -17,6 +18,8 @@ const deckLabel = el("#deck-label");
 const deckReadout = el("#deck-readout");
 const toast = el("#toast");
 const comparePanel = el("#compare-panel");
+const rackMap = el("#rack-map");
+const rackMapFault = el("#rack-map-fault");
 const frameValue = el("#frame-value");
 const startupValue = el("#startup-value");
 const bytesValue = el("#bytes-value");
@@ -65,7 +68,7 @@ function getRendererBytes(name) {
 }
 
 const getScriptResources = () => performance.getEntriesByType("resource")
-  .filter((entry) => entry.name.endsWith(".js"));
+  .filter((entry) => new URL(entry.name).pathname.endsWith(".js"));
 const addScriptBytes = (total, entry) => total + (entry.encodedBodySize || entry.transferSize || 0);
 
 function recordFrame(delta) {
@@ -152,6 +155,10 @@ function update() {
     next?.focus();
   }
   if (enabled) comparePanel.hidden = false;
+  rackMapFault.toggleAttribute("hidden", state.fixed);
+  rackMap.setAttribute("aria-label", state.fixed
+    ? "Rack row status map, no active coolant leaks"
+    : "Rack row status map, one coolant leak active");
   el("#coolant-level").style.setProperty("--level", state.fixed ? "96%" : state.phase === "start" ? "62%" : "30%");
   document.body.dataset.phase = state.phase;
   if (window.__shootoutMetrics) {
@@ -231,9 +238,11 @@ actions.addEventListener("click", (event) => {
   update();
 });
 
-el("#reset-button").addEventListener("click", () => {
+resetButton.addEventListener("click", () => {
+  const restoreFocus = document.activeElement === resetButton;
   state = createGame();
   update();
+  if (restoreFocus) startButton.focus();
 });
 
 if (enabled) {
@@ -246,8 +255,8 @@ if (enabled) {
   const scripts = getScriptResources();
   canvasScriptUrls = new Set(scripts.map((entry) => entry.name));
   canvasScriptBytes = scripts.reduce(addScriptBytes, 0);
-  renderer = createCanvasRenderer(canvas, recordFrame);
   const startedAt = performance.now();
+  renderer = createCanvasRenderer(canvas, recordFrame);
   renderer.start(state);
   afterPaint().then(() => {
     if (swappingRenderer || rendererName !== "canvas") return;

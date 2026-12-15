@@ -21,13 +21,12 @@ export async function createPixiRenderer(canvas, onFrame) {
   app.stop();
   canvas.style.width = "100%";
   canvas.style.height = "100%";
-  const staticScene = new Graphics();
-  const dynamicScene = new Graphics();
-  const textLayer = new Container();
-  const textPool = [];
-  app.stage.addChild(staticScene, dynamicScene, textLayer);
+  const world = new Container();
+  const staticScene = new Container();
+  const dynamicScene = new Container();
+  world.addChild(staticScene, dynamicScene);
+  app.stage.addChild(world);
   let game;
-  let staticCommands;
   let cachedFault;
   let requestId = 0;
   let active = false;
@@ -37,9 +36,39 @@ export async function createPixiRenderer(canvas, onFrame) {
   let cameraX = 768;
   let cameraY = 512;
 
-  const drawGraphics = (target, commands) => {
-    target.clear();
+  const drawCommands = (layer, commands) => {
+    let childIndex = 0;
+    let target;
+    const nextChild = (Type) => {
+      let child = layer.children[childIndex];
+      if (!(child instanceof Type)) {
+        child?.destroy();
+        child = new Type();
+        layer.addChildAt(child, childIndex);
+      }
+      childIndex += 1;
+      child.visible = true;
+      return child;
+    };
+
     for (const command of commands) {
+      if (command.kind === "text") {
+        const label = nextChild(Text);
+        label.text = command.value;
+        label.style.fontFamily = "Arial";
+        label.style.fontSize = command.size;
+        label.style.fontWeight = command.weight;
+        label.style.fill = command.color;
+        label.alpha = command.alpha ?? 1;
+        label.position.set(command.x, command.y - command.size);
+        target = undefined;
+        continue;
+      }
+      // Batch adjacent geometry without moving it across a text command.
+      if (!target) {
+        target = nextChild(Graphics);
+        target.clear();
+      }
       const fill = command.fill ? { color: parseColor(command.fill), alpha: command.alpha ?? 1 } : undefined;
       const stroke = command.stroke
         ? { color: parseColor(command.stroke), width: command.width ?? 1, alpha: command.alpha ?? 1 }
@@ -58,28 +87,7 @@ export async function createPixiRenderer(canvas, onFrame) {
         if (stroke) target.stroke(stroke);
       }
     }
-  };
-
-  const drawText = (commands) => {
-    let textIndex = 0;
-    for (const command of commands) {
-      if (command.kind !== "text") continue;
-      let label = textPool[textIndex];
-      if (!label) {
-        label = new Text({ text: command.value, style: { fontFamily: "Arial", fontSize: command.size, fontWeight: command.weight, fill: command.color } });
-        textPool.push(label);
-        textLayer.addChild(label);
-      }
-      label.text = command.value;
-      label.style.fontSize = command.size;
-      label.style.fontWeight = command.weight;
-      label.style.fill = command.color;
-      label.alpha = command.alpha ?? 1;
-      label.position.set(command.x, command.y - command.size);
-      label.visible = true;
-      textIndex += 1;
-    }
-    for (let i = textIndex; i < textPool.length; i += 1) textPool[i].visible = false;
+    for (let i = childIndex; i < layer.children.length; i += 1) layer.children[i].visible = false;
   };
 
   const resize = () => {
@@ -94,13 +102,9 @@ export async function createPixiRenderer(canvas, onFrame) {
     cameraY = 512;
     const x = width / 2 - cameraX * worldScale;
     const y = height / 2 - cameraY * worldScale;
-    staticScene.scale.set(worldScale);
-    staticScene.position.set(x, y);
-    dynamicScene.scale.set(worldScale);
-    dynamicScene.position.set(x, y);
-    textLayer.scale.set(worldScale);
-    textLayer.position.set(x, y);
-    staticCommands = undefined;
+    world.scale.set(worldScale);
+    world.position.set(x, y);
+    cachedFault = undefined;
   };
 
   const render = (timestamp) => {
@@ -108,13 +112,11 @@ export async function createPixiRenderer(canvas, onFrame) {
     if (!active) return;
     const started = performance.now();
     const scene = buildScene(game, timestamp);
-    if (!staticCommands || cachedFault !== game.fixed) {
-      staticCommands = scene.static;
+    if (cachedFault !== game.fixed) {
       cachedFault = game.fixed;
-      drawGraphics(staticScene, staticCommands);
+      drawCommands(staticScene, scene.static);
     }
-    drawGraphics(dynamicScene, scene.dynamic);
-    drawText([...staticCommands, ...scene.dynamic]);
+    drawCommands(dynamicScene, scene.dynamic);
     app.render();
     onFrame(performance.now() - started);
   };
