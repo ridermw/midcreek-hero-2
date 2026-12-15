@@ -103,6 +103,7 @@ canvas.onclick=e=>{ if(state.phase==='ready' && world.hitsRack(e.offsetX,e.offse
 function zoom(value) {
   state.zoom=Math.min(1.6,Math.max(.8,Math.round(value*10)/10));
   el('zoom').textContent=`${Math.round(state.zoom*100)}%`;
+  el('zoom').setAttribute('aria-label',`Reset zoom, currently ${el('zoom').textContent}`);
   el('out').disabled=state.zoom<=.8;
   el('in').disabled=state.zoom>=1.6;
   invalidate();
