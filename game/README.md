@@ -6,7 +6,13 @@ Serve this folder as a static site. From the repository root:
 python3 -m http.server 4176 --bind 127.0.0.1 --directory game
 ```
 
-Open http://127.0.0.1:4176/. Switch crew with the name button. Tap the red alarm or choose **Go to rack**. Read the clue and pick a tool for each step. For example, close the valve before fitting a seal. Restore cooling, clear a hot aisle, restore power and activate remote fire suppression. Use the percentage between the zoom controls to return to the original view.
+Open http://127.0.0.1:4176/. Switch crew with the name button. Tap the red alarm or choose **Go to rack**, then take the foot route or cart ramp. Read the clue and pick a tool for each step. For example, close the valve before fitting a seal. Restore cooling, clear a hot aisle, restore power and activate remote fire suppression.
+
+Use the menu or Escape to pause, resume or switch modes. Use the speaker to enable audio cues and the percentage between the zoom controls to reset the view. Tab and Enter operate every action. The game follows the system reduced-motion setting.
+
+## Challenge
+
+Finish six shuffled calls with 32 energy. Walking costs 2 for a light kit and 6 for a heavy kit. Taking the cart costs 3 for either load, but you can only use it twice. Each correct tool costs 1 and each mistake costs 2. The final action can use the last unit. The menu remembers your best remaining energy on this browser when storage is available.
 
 Run `node --test tests/shift.test.mjs` from the repository root for shift rules and recovery tests.
 

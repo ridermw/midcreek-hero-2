@@ -73,6 +73,7 @@ export function respond(state,choice) {
     if (!spend(state,routes(state)[choice])) return;
     if (state.challenge && choice==='cart') state.cartCharges--;
     state.route=choice;
+    state.parked=state.player;
     state.phase='walk';
     state.facing=job.target>=state.player?1:-1;
   } else if (state.phase==='repair' && job.choices.includes(choice)) {

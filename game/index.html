@@ -28,6 +28,24 @@
       <div id="message" aria-live="polite" aria-atomic="true"></div>
       <div class="row" id="actions"></div>
     </section>
+    <nav id="tools" class="panel" aria-label="Shift tools">
+      <button id="menu" aria-label="Shift menu" aria-haspopup="dialog">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 6h24v5H4zm0 9h24v4H4zm0 8h24v4H4z"/></svg>
+      </button>
+      <button id="sound" aria-label="Sound" aria-pressed="false">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 12h5l9-8v24l-9-8H2z"/><path fill="none" stroke="currentColor" stroke-width="3" d="M20 11q5 5 0 10m4-15q10 10 0 20"/><path class="mute" stroke="#ff8366" stroke-width="4" d="M4 29 28 3"/></svg>
+      </button>
+    </nav>
+    <dialog id="settings" aria-labelledby="heading">
+      <h2 id="heading">Midcreek dispatch</h2>
+      <p>Follow the red alarm. Choose a route, then pick the right tool for each clue. Use the map to track your crew in blue.</p>
+      <p><strong>Practice:</strong> four calls, unlimited retries.</p>
+      <p><strong>Challenge:</strong> six shuffled calls, 32 energy and two cart charges. Save the cart for heavy kits. Each repair step costs 1 energy, a mistake costs 2.</p>
+      <p id="record"></p>
+      <button class="primary" id="resume" autofocus>Resume</button>
+      <button id="practice">Restart practice</button>
+      <button id="challenge">Start challenge</button>
+    </dialog>
     <noscript>Turn on JavaScript to play Cel Shift.</noscript>
   </main>
   <script type="module" src="./main.mjs"></script>

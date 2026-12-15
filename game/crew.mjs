@@ -46,7 +46,19 @@ export function stool(c) {
   shape([-19,-47,0,-35,20,-47,20,-41,0,-30,-19,-41],'#ee951a');
 }
 
-export function technician(c, { facing, stride, work, ponytail }) {
+export function consoleStand(c,fixed) {
+  const {rect,oval,line,shape}=pen(c);
+  oval(0,0,20,8,'#15263155',null);
+  rect(-5,-78,10,78,steel,ink);
+  rect(-21,-104,42,36,steel,ink,2);
+  rect(-18,-101,36,30,ink);
+  for(let i=0;i<4;i++) rect(-15,-98+i*6,i*4+12,3,fixed?mint:'#ff6543');
+  shape([-21,-68,21,-68,13,-58,-28,-58],'#a6bcce');
+  line([-19,-63,7,-63],ink,3);
+  oval(10,-64,3,2,gold);
+}
+
+export function technician(c, { facing, stride, work, ponytail, remote }) {
   const { line, oval, shape, rect, fade } = pen(c);
   const skin = ponytail ? '#cf8956' : '#efb875';
   const navy = '#234569';
@@ -105,7 +117,10 @@ export function technician(c, { facing, stride, work, ponytail }) {
   limb([-15,-88,work ? -6 : -19, -75],'#34577b',12);
   line([-18,-89,work ? -10:-22,-76],'#5880a4',1.5);
   oval(...hand,4.8,5.5,skin);
-  if (work) {
+  if (work && remote) {
+    rect(hand[0]-7,hand[1]-15,16,17,steel,ink);
+    rect(hand[0]-5,hand[1]-13,12,12,mint);
+  } else if (work) {
     limb([hand[0],hand[1],hand[0]+9,hand[1]-14],'#c6dce2',3);
     oval(hand[0]+10,hand[1]-16,4,4,'#9baebb');
   }

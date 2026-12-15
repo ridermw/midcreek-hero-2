@@ -83,3 +83,46 @@ button:disabled { cursor: default; color: #acc0cf; border-color: #768895; backgr
   #gauges b { height: 11px; }
   #dispatch { padding: 8px; }
 }
+#tools {
+  display: flex;
+  gap: 6px;
+  top: var(--top);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px;
+}
+#tools svg { display:block; width: 24px; fill: currentColor; }
+#tools button { padding: 8px; color: #7ff2dc; }
+#menu svg { color: #ffcc35; }
+#sound[aria-pressed=true] .mute { display:none; }
+dialog {
+  background: #192b3a;
+  color: #eef6fa;
+  border: 2px solid #637c91;
+  border-radius: 5px;
+  padding: clamp(14px,4vw,26px);
+  width: min(420px,94vw);
+  max-height: 92dvh;
+}
+dialog::backdrop { background: #0c1c30ab; }
+dialog h2 { margin:0; font-size: 1.5rem; color: #ffcc35; }
+dialog button { width: 100%; margin-top: 8px; }
+#record { color: #80e6d8; }
+#message span { display:block; font-size:.8rem; color: #ffda68; margin-bottom:2px; font-weight: 700; }
+@media (max-width: 510px) {
+  #tools { left: var(--left); top: calc(var(--top) + 144px); transform: none; }
+  #systems { max-width: calc(100% - var(--left) - var(--right) - 168px); }
+  #gauges b { min-width: 0; }
+  #gauges svg { flex-shrink: 0; }
+}
+@media (max-height: 540px) and (max-width: 510px) {
+  #tools { top: calc(var(--top) + 104px); }
+}
+@media (max-height: 540px) and (min-width: 511px) {
+  dialog { width: min(720px,96vw); padding: 12px; font-size: .87rem; }
+  dialog p { margin: .45em 0; }
+  dialog button { width: 32%; padding-inline: .35em; }
+  #dispatch { flex-direction: row; align-items: center; }
+  #actions { max-width: 58%; }
+  #actions button { font-size: .85rem; }
+}
