@@ -1,0 +1,50 @@
+name: Validate renderer shootout
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      enable_preview:
+        description: Build the experimental preview (repository owner only)
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npm run build:preview
+
+  owner-preview:
+    if: github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && inputs.enable_preview
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build:preview
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cel-shift-shootout-preview
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
