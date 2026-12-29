@@ -411,12 +411,13 @@ export async function createStage(canvas,map,marker,context) {
     const time=reduced?0:ms/1000;
     const restored=fixed?reduced?10:Math.max(0,time-(state.restoredAt??time)):Infinity;
     const circuit=substation(state,time,dt);
+    tip=null;
     buffer.update(state);
     if(circuit) {
       const pressing=circuit.pulse>0&&circuit.pulse<1;
       crew.update({...state,grid:state.grid??state.storm,phase:pressing?'work':'repair',progress:circuit.pulse,step:0},
         {type:'fire',target:state.player,action:'Suppress',control:state.grid?.focus??state.focus??1},time,dt);
-    } else crew.update(state,job,time,dt);
+    } else tip=crew.update(state,job,time,dt);
     second.visible=!!state.partner;
     if(second.visible){
       const frame={...state.partner,index:0,jobs:state.jobs,order:state.order,signals:state.signals,
@@ -504,9 +505,11 @@ export async function createStage(canvas,map,marker,context) {
     const point=lens.onFloorTile(x,y);
     return damage.visible&&hall.visible&&point&&calls.splashAt(...point,1.47,true);
   }
-  const pin=new Vector3();
+  let tip;
+  const fallback=new Vector3();
   function contact(state,job) {
-    controlPoint(pin,state,job);
+    // Track the working end, not the camera target. A brush sweeps across a fixed grille.
+    const pin=tip && job.solution!=='Clear vent' ? tip : controlPoint(fallback,state,job);
     const point=lens.project(pin.x,pin.y,pin.z);
     if(Math.abs(point[2])<=1&&point[0]>=0&&point[0]<=canvas.clientWidth&&point[1]>=0&&point[1]<=canvas.clientHeight)return point;
   }

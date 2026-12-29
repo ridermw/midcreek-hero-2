@@ -230,9 +230,39 @@ function padDepth(mesh,distance) {
   return depth;
 }
 
+test('the filter grip and both finger pads follow the tilted cartridge clear of the paper',()=>{
+  const axis=new Vector3(1,0,0);
+  for(const jo of [true,false]){
+    const {hero,state,rig,root,hands}=technician(jo);
+    hero.free=false;
+    state.index=state.jobs.findIndex(([type])=>type==='thermal');
+    state.alternate[state.index]=true;
+    const job=incident(state),pads=hands.map(h=>h.getObjectsByProperty('name','Fingertips')[1]);
+    Object.assign(state,{player:job.target,phase:'work'});
+    for(const t of [.16,.47,.8]){
+      state.progress=t;
+      const pin=rig.update(state,job,t,dt);
+      root.updateMatrixWorld(true);
+      const slide=MathUtils.smoothstep(t,.17,.8);
+      const center=new Vector3(job.bay*.8+.4,1.48-.39*slide,.263+.095*slide);
+      const local=p=>p.sub(center).applyAxisAngle(axis,.26*slide);
+      assert.ok(local(pin).distanceTo(new Vector3(0,-.23,.025))<1e-7);
+      for(const [i,pad] of pads.entries()){
+        assert.ok(padDepth(pad,p=>local(p).z)>.008,'buried fingertip');
+        const gap=padDepth(pad,p=>{
+          const {y,z}=local(p);
+          return i?Math.max(Math.abs(y-.256)-.0115,Math.abs(z)-.012)
+            :Math.max(Math.abs(y+.23)-.018,Math.abs(z-.025)-.019);
+        });
+        assert.ok(Math.abs(gap)<.006,'lost lip or rail');
+      }
+    }
+  }
+});
+
 test('the throwing elbow follows both ATS directions and the isolator while the other arm braces',()=>{
   for(const jo of [true,false]) {
-    const {hero,state,job,tick,root,hands}=technician(jo);
+    const {hero,state,job,tick,root,hands,rig}=technician(jo);
     hero.free=false;
     const forearms=root.getObjectsByProperty('name','Forearm');
     const shoulders=root.getObjectsByProperty('name','Sleeve');
@@ -248,11 +278,12 @@ test('the throwing elbow follows both ATS directions and the isolator while the 
       const elbows=[];
       for(const t of [.16,.23,.34,.45,.55,.68,.8]) {
         state.progress=t;
-        tick();
+        const pin=rig.update(state,job,t,dt);
         root.updateMatrixWorld(true);
         elbows.push(forearms[0].position.clone());
         const a=(alternate?-1:1)*(-.85+1.76*MathUtils.smoothstep(t,.31,.62));
         const center=new Vector3(job.bay*.8+.4,1.21,.181),axis=new Vector3(1,0,0);
+        if(type==='power')assert.ok(pin.distanceTo(new Vector3(0,0,.072).applyAxisAngle(axis,a).add(center))<1e-7);
         for(const pad of pads) {
           const depth=padDepth(pad,p=>{
             if(type==='fire')return Math.max(

@@ -8,7 +8,7 @@ const wrap=a=>atan2(sin(a),cos(a));
 const dockYaw=atan2(dock[0]+dock[1]/.63,dock[1]/.63-dock[0]);
 const reach=.87;
 const serviceLane=64/units;
-const crewGap=.59;
+const crewGap=.68;
 export const riseTime=.66;
 
 export function operatorPosition(p) {
@@ -169,12 +169,51 @@ function glance(h,dx,dz,tick,radius) {
   h.vz-=dz*inward;
 }
 
+function brushPast(h) {
+  if(h.recovery>0)return;
+  h.contact='crew';
+  h.kick=h.strength=.22;
+  h.recovery=.62;
+  h.hit++;
+}
+
+// A recorded hand must arrive at the valve on its original plant tick.
+// Let the free operator take a lateral step, even with a neutral stick.
+function yieldStep(state,job,other,du,dv,tick) {
+  const h=state.hero;
+  const [u,v]=other;
+  const x=state.player/units,z=state.lane/units;
+  const dx=x-u,dz=z-v,gap=hypot(dx,dz);
+  const closing=(dx*du+dz*dv)/Math.max(.01,gap);
+  if(gap>.98||(gap>=crewGap&&closing<=0))return 0;
+  const ax=gap?dx/gap:0,az=gap?dz/gap:1;
+  const normal=Math.max(0,crewGap-gap);
+  // Prefer the open side of the row. Cross a head-on dead centre
+  // rather than letting the recording bulldoze us along the aisle.
+  const side=(az<-.21&&z>.72+crewGap)||z>2.56?-1:1;
+  const across=Math.min(tick*1.08,Math.max(0,closing)*.94)*Math.abs(ax);
+  for(const slide of [across*side,-across*side,0]) {
+    const a=x+ax*normal-az*slide*Math.sign(ax);
+    const b=z+az*normal+Math.abs(ax)*slide;
+    if(!canMove(state,job,a,b))continue;
+    state.player=a*units;
+    state.lane=b*units;
+    if(normal>1e-6)brushPast(h);
+    return hypot(a-x,b-z);
+  }
+  return 0;
+}
+
 function advance(state,job,tick,other) {
   const h=state.hero;
   const x=state.player/units,z=state.lane/units;
   const dx=x-h.cartX,dz=z-h.cartZ;
   // Brush past a kneeling colleague without playing a metal impact.
-  if(other)glance(h,x-other[0],z-other[1],tick,crewGap);
+  if(other) {
+    const beforeX=h.vx,beforeZ=h.vz;
+    glance(h,x-other[0],z-other[1],tick,crewGap);
+    if(hypot(beforeX-h.vx,beforeZ-h.vz)>.48)brushPast(h);
+  }
   const vx=h.vx,vz=h.vz;
   // Slide around the parked cart as a pair of axes. Treating them separately
   // can pin a technician between the curved trolley and a fresh cordon.
@@ -243,19 +282,32 @@ export function heroStep(state,job,dt) {
   const h=state.hero;
   if(!h||state.patrol||state.inspect!=null||state.station!=null)return false;
   if(!h.free) {
+    if(state.partner)[h.otherX,h.otherZ]=operatorPosition(state.partner);
     const low=job.type==='coolant'&&(state.phase==='repair'||state.phase==='work');
     h.knee=low&&!state.reduced?Math.min(1,h.knee+dt/riseTime):0;
     return false;
   }
   const heavy=state.route==='foot'&&(!!state.plant||job.type==='power'||job.type==='thermal');
   const pace=h.pushing?1.32:heavy?1.33:1.62;
-  const other=state.partner&&operatorPosition(state.partner);
-  let distance=0;
+  let other;
+  if(state.partner&&dt>0) {
+    const [u,v]=operatorPosition(state.partner);
+    const x=h.otherX??u,z=h.otherZ??v;
+    other=[x,z,(u-x)/dt,(v-z)/dt];
+    h.otherX=u;h.otherZ=v;
+  }
+  let distance=0,yielded=0;
   for(let left=dt;left>1e-9;){
     const tick=Math.min(left,1/120);
     left-=tick;
     h.recovery=Math.max(0,h.recovery-tick);
     h.kick*=Math.exp(-tick*14);
+    if(other) {
+      const du=other[2]*tick,dv=other[3]*tick;
+      other[0]+=du;
+      other[1]+=dv;
+      if(!h.align)yielded+=yieldStep(state,job,other,du,dv,tick);
+    }
     if(h.turnToUse) {
       if(h.keys.size||h.axis[0]||h.axis[1]||h.aim==null){
         h.turnToUse=false;
@@ -298,10 +350,12 @@ export function heroStep(state,job,dt) {
     if(h.pushing)pushCart(state,job,tick,moved,turn);
     else h.bodyYaw+=Math.max(-6.1*tick,Math.min(6.1*tick,turn*(1-Math.exp(-tick*13))));
   }
-  state.speed=h.free?Math.min(1,distance/Math.max(.0001,dt*pace)):0;
+  state.speed=h.free?Math.min(1,(distance+yielded)/Math.max(.0001,dt*pace)):0;
   if(state.speed>.01)state.heading=atan2(h.vx,h.vz);
   state.distance+=distance*units;
-  state.cycle+=distance/.64*PI;
+  // Count the involuntary step for gait but not as another command:
+  // charging it would advance the very recording that pushed us.
+  state.cycle+=(distance+yielded)/.64*PI;
   const dx=job.bay*.8+.4-state.player/units,dz=.17-state.lane/units;
   state.soundDistance=hypot(dx,dz);
   const depth=Math.max(.1,state.soundDistance);

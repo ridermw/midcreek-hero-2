@@ -41,14 +41,14 @@ export function reelMix(context,output) {
     } else {
       if(previous) {
         if(state.plant) {
-          if(phase==='walk' && state.history.length>previous.repairs)scene.play('clear',state,task);
+          if(phase==='walk'&&previous.phase==='work'&&state.history.length>previous.repairs)scene.play('clear',state,task);
           if(phase!=='done' && state.plant.shed!==previous.shed)scene.play('relay',state,task);
         }
         if(phase==='listen'&&state.echo.pins.length>(previous.pins??0))scene.play('ping',state,task);
         else if(previous.phase==='listen'&&phase==='walk')scene.play('found',state,task);
         else if(previous.phase==='hunt'&&phase==='ready')scene.play('precision',state,task);
         else if(phase!==previous.phase)scene.play(phase==='route'?'dispatch':phase,state,task);
-        if(errors>previous.errors)scene.play('wrong',state,task);
+        if(errors>previous.errors&&state.partner?.event===previous.partnerEvent)scene.play('wrong',state,task);
         if(state.hero?.hit>previous.hit)scene.play('impact',state,task);
         if(attempted&&!previous.attempted)scene.play(state.precision?'precision':'miss',state,task);
         const probe=phase==='hunt'&&previous.phase==='hunt'&&pulse!==previous.pulse&&
@@ -57,7 +57,7 @@ export function reelMix(context,output) {
         else if(phase===previous.phase&&(scan!==previous.scan||infrared!==previous.infrared))scene.play('scan',state,task);
       }
       previous={phase,errors,attempted,traced,scan,sample,pulse,infrared,pins:state.echo?.pins.length,
-        hit:state.hero?.hit,shed:state.plant?.shed,repairs:state.history.length};
+        hit:state.hero?.hit,shed:state.plant?.shed,repairs:state.history.length,partnerEvent:state.partner?.event};
       if(patrol?.speed>.02)listener={...state,phase:'walk',survey:true,route:'foot',cycle:patrol.cycle,speed:patrol.speed};
     }
     scene.update(listener,task,time,dt);

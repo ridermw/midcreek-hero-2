@@ -43,9 +43,11 @@ export function plantPanel(el,select,shed) {
       }
     }
     if(active&&!setting&&!state.replaying) {
-      const mode=plant.role?(state.ponytail?'Jo':'Max'):plant.untimed?'Plant':'Live';
+      const name=state.ponytail?'Jo':'Max';
+      const mode=plant.role==='lead'?name+' recording':plant.role?name:plant.untimed?'Plant':'Live';
       const status=risk?`${risk} ~${eta}s`:'Holding';
-      call.textContent=`${mode} · ${state.history.length}/3 · ${status}`;
+      const jobs=plant.role==='lead'?'B07':state.history.length+'/3';
+      call.textContent=`${mode} · ${jobs} · ${status}`;
       call.classList.toggle('deficit',urgent);
     }
     stats.textContent=state.phase==='done'?scorecard(state).scores.map(([name,value,max])=>
@@ -65,7 +67,7 @@ export function plantPanel(el,select,shed) {
       b.classList.toggle('remote',!!remote&&!site.done);
       const text=(site?'B'+String(state.jobs[i][1]+7).padStart(2,'0')+' ':'')+values[i];
       if(meters[i].textContent!==text)meters[i].textContent=text;
-      const status=site?(site.done?'online':site.step?'one step left':'fault'):'';
+      const status=site?(site.done?'online':remote?i?'next pass':'recorded repair':site.step?'one step left':'fault'):'';
       b.setAttribute('aria-label',label+' '+text+(status?', '+status:''));
     }
   };

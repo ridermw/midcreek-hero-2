@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCascade, startRun, selectSite, switchLoad, advanceCascade, advanceTool, finishOperation, sites, travelCost } from '../game/cascade.mjs';
+import { createCascade, startRun, selectSite, switchLoad, advanceCascade, advanceTool, finishOperation, sites, travelCost, scorecard } from '../game/cascade.mjs';
 import { heroStep, faceGoal, objective } from '../game/hero.mjs';
 import { arrive, incident, respond, calibrate } from '../game/shift.mjs';
 import { flightRecorder } from '../game/playback.mjs';
@@ -96,6 +96,45 @@ test('a trip before a recorded action preempts the partner and freezes both oper
   const time=s.plant.time;
   advanceRelay(s,1);
   assert.equal(s.plant.time,time);
+});
+
+test('a failed or completed partner run can be retried without rerolling the incident or recording again',()=>{
+  const bad=follow(),take=structuredClone(bad.leadTape);
+  assert.equal(handOver(bad),null);
+  switchLoad(bad);
+  bad.plant.charge=1;
+  advanceRelay(bad,8);
+  const retry=handOver(bad);
+  assert.equal(retry.phase,'paired');
+  assert.equal(retry.plant.charge,100);
+  assert.equal(retry.plant.shed,false);
+  assert.equal(retry.plant.trip,'');
+  assert.equal(retry.ponytail,bad.ponytail);
+  assert.deepEqual(retry.leadTape,take);
+  assert.deepEqual(retry.signals,bad.signals);
+  assert.deepEqual(retry.order,bad.order);
+  assert.deepEqual(retry.alternate,bad.alternate);
+  startPartner(retry);
+  advanceRelay(retry,6);
+  assert.equal(retry.history.length,1);
+  assert.equal(bad.history.length,0);
+  for(const i of [1,2]){
+    selectSite(retry,i);
+    arrive(retry);
+    for(let k=0;k<2;k++){
+      respond(retry,incident(retry).solution);
+      finishOperation(retry);
+    }
+  }
+  assert.equal(retry.phase,'done');
+  assert.deepEqual(handOver(retry).leadTape,take);
+});
+
+test('the Relay time grade accounts for the work of both technicians, not just the second pass',()=>{
+  const quick=follow(),late=follow();
+  quick.plant.time=late.plant.time=25;
+  late.plant.finishAt+=12;
+  assert.ok(scorecard(quick).total>scorecard(late).total);
 });
 
 test('the partner closes each real valve tooth on the recorded clock but drains at the current pump speed',()=>{
@@ -231,6 +270,43 @@ test('the lead can be drawn at time zero before a solved walking pose is availab
   assert.ok(rig.visor.toArray().every(Number.isFinite));
   for(const boot of scene.getObjectsByProperty('name','Boot'))
     assert.ok(boot.matrixWorld.elements.every(Number.isFinite));
+});
+
+test('a moving lead cannot walk through a stationary or approaching operator on the way to B07',()=>{
+  for(const fps of [20,60,120])for(const held of [false,true]){
+    const lead=createCascade(true,()=>.3);
+    startRun(lead);
+    startRelay(lead);
+    for(let i=0;i<=180;i++) {
+      lead.player=-128+Math.min(178,i);
+      lead.plant.time=i/60;
+      recordLead(lead);
+    }
+    arrive(lead);
+    lead.hero.free=false;
+    for(let i=0;i<2;i++) {
+      respond(lead,incident(lead).solution);
+      lead.plant.time++;
+      finishOperation(lead);
+    }
+    const s=handOver(lead);
+    startPartner(s);
+    s.player=36;
+    if(held)s.hero.axis[1]=-1;
+    const tape=structuredClone(s.leadTape.poses);
+    for(let i=0;i<fps*3;i++){
+      const [x,z]=[s.player/60,s.lane/60];
+      advanceRelay(s,1/fps);
+      heroStep(s,incident(s),1/fps);
+      assert.ok(Math.hypot((s.player-s.partner.player)/60,(s.lane-s.partner.lane)/60)>.58);
+      assert.ok(Math.hypot(s.player/60-x,s.lane/60-z)<2.9/fps,'no teleport on contact');
+    }
+    assert.ok(Math.abs(s.plant.time-3)<1e-6);
+    assert.deepEqual(s.leadTape.poses,tape);
+    advanceRelay(s,2);
+    assert.equal(s.plant.next,2);
+    assert.equal(s.history.length,1);
+  }
 });
 
 test('a slow replay interpolates the lead root and both planted feet without mutating the take',()=>{

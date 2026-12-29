@@ -864,7 +864,8 @@ function thermal(parent, kit) {
       fans[bay] = (fans[bay] ?? 0) - dt * speed;
     }
     rotate(state.rackFans?.[bay] ?? 0, reduced ? 0 : speed, spin);
-    drawer.visible = alternate && clear<1;
+    // Keep the cartridge under the fingertips until they release the lip.
+    drawer.visible = alternate && a<.88;
     drawer.position.y = -.39*clear;
     drawer.position.z = .263+.095*clear;
     drawer.rotation.x = -.26*clear;

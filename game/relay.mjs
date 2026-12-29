@@ -29,8 +29,9 @@ export function recordLead(state,clock=state.plant?.time) {
 }
 
 export function handOver(first) {
-  if(first.phase!=='handoff'||first.leadTape?.events.length!==2)return null;
-  const state=createCascade(!first.ponytail,()=>.5);
+  const retry=first.plant?.role==='partner'&&['lost','done'].includes(first.phase);
+  if((!retry&&first.phase!=='handoff')||first.leadTape?.events.length!==2)return null;
+  const state=createCascade(!first.leadTape.ponytail,()=>.5);
   const {poses,events}=first.leadTape;
   if(!poses.length)return null;
   const last=poses.at(-1);
@@ -43,7 +44,8 @@ export function handOver(first) {
   state.plant.leakRate=first.plant.leakRate;
   state.plant.role='partner';
   state.plant.next=0;
-  state.plant.assisted=first.plant.assisted;
+  if(!retry)first.leadTape.assisted=first.plant.assisted;
+  state.plant.assisted=first.leadTape.assisted;
   state.plant.finishAt=events[1].at;
   state.plant.valveAt=events[0].at;
   state.visor=first.visor;

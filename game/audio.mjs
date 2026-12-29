@@ -1121,6 +1121,11 @@ export function createScene(ctx,output=ctx.destination) {
       case 'impact': {
         const level=-31+12*state.hero.strength;
         fabric(.01,level-6);
+        if(state.hero.contact==='crew') {
+          voice(crew,208,level,.15,{q:2.4,to:132});
+          fabric(.067,level);
+          break;
+        }
         if(state.hero.contact==='cart') {
           voice(cart,137,level,.21,{q:2.3,to:73});
           clack(cart,749,level-2,.013);

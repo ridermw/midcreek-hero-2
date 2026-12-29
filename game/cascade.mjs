@@ -80,6 +80,7 @@ export function advanceTool(state,progress,dt=0) {
 
 export function scorecard(state) {
   const p=state.plant;
+  const crewTime=p.time+(p.finishAt??0);
   // Count the lowest charge, not the charge at handover: there is no
   // reward for idling with the supply live. Service loss is in full-load seconds.
   const scores=[
@@ -87,7 +88,7 @@ export function scorecard(state) {
     ['Water',Math.round(.15*p.water),15],
     ['Cell low',Math.round(.15*p.low),15],
     ['Service',Math.max(0,25-Math.round(.78*p.deficit)),25],
-    ['Time',Math.max(0,15-Math.round(.3*Math.max(0,p.time-20))),15],
+    [p.finishAt?'Crew time':'Time',Math.max(0,15-Math.round(.3*Math.max(0,crewTime-20))),15],
   ];
   const total=p.trip?0:scores.reduce((sum,[,value])=>sum+value,0);
   const grade=total>=92?'A+':total>=84?'A':total>=74?'B':total>=60?'C':'D';
