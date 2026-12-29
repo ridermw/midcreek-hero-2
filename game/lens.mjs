@@ -1,4 +1,5 @@
 import { MathUtils, PerspectiveCamera, Vector3 } from 'three';
+import { patrolView } from './patrol.mjs';
 
 const mix = MathUtils.lerp;
 const limit = MathUtils.clamp;
@@ -25,6 +26,11 @@ export function createLens(canvas) {
   resize();
 
   function follow(state, job, seconds, dt) {
+    if(state.patrol) {
+      patrolView(camera,state,state.reduced?0:seconds);
+      yaw=undefined;
+      return state.patrol.speed>.015;
+    }
     const {phase,station,inspect,reduced} = state;
     const inspecting = inspect!=null;
     const touring = station!=null;

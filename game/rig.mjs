@@ -831,6 +831,7 @@ function grasp(center,q,anchor=v(0,-.076,.034),curl=.94,point=false) {
 }
 
 function station(job) {
+  if(job.control!=null)return v(-5.94+(job.control-1)*.218,1.148,.57);
   if (job.type==='fire') return v(job.target/60-.23,1.12,.52);
   const height = {coolant:.63,thermal:1.48,power:1.16}[job.type];
   return v((job.bay*48+24)/60,height,.23);
@@ -900,7 +901,7 @@ function workHands(root,tools,p,state,target,pelvis) {
       brace.set(.19,-.04,-.022);
       break;
     case 'Suppress':
-      tip.z = .537-.023*ease(.13,.25,t);
+      tip.z = state.grid ? .59-.034*sin(t*PI)**2 : .537-.023*ease(.13,.25,t);
       palm = press;
       anchor = v(0,-.092,.025);
       curl = .11;
@@ -986,7 +987,7 @@ export function createRig(scene) {
     const heading = state.heading??(p.away?-PI/2:PI/2);
     const workZ = job.type==='fire' ? 1.01 : .58;
     const idleYaw = job.target<state.player ? -.91 : 1.19;
-    const stanceYaw = atan2(target.x-x,target.z-workZ)+.12;
+    const stanceYaw = state.grid? -2.78 : atan2(target.x-x,target.z-workZ)+.12;
     const facing = p.push ? cartYaw : p.walk ? heading : service ? stanceYaw : idleYaw;
     const reach = ease(0,1,p.reach);
     const arriving = p.tool ? ease(0,.18,state.progress) : 0;

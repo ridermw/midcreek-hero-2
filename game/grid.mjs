@@ -9,9 +9,17 @@ const loads = { pump, fan, bank1: bank, bank2: bank, bank3: bank, all };
 const pilot = 4, full = pilot + pump.run + fan.run + all.run;
 const lines = ['A', 'B', 'C'];
 
-export function createGrid() {
+export function createGrid(random) {
+  const echoes=[0,1,2];
+  if (random) {
+    for(let i=2;i>0;i--) {
+      const j=Math.floor(random()*(i+1));
+      [echoes[i],echoes[j]]=[echoes[j],echoes[i]];
+    }
+  }
   const grid = {
     version: 1, phase: 'running', event: 0,
+    echoes,trips:0,loss:0,
     isolated: [false, false, false], spin: null, trip: 0,
     ties: [false, false, false], banks: 0, bypass: false, route: null,
     voltage: 0, frequency: 0, temp: 38, charge: 42, surge: 0,
@@ -34,7 +42,7 @@ const bridgeTime = (surge, spare) => surge > spare ? decay * Math.log(surge / sp
 const cellCost = (surge, spare, t) => (surgeEnergy(surge, t) - spare * t) * 100 / (cell * efficiency);
 
 export function advanceGrid(g, seconds) {
-  if (g.spin === null || g.phase === 'stable' || !Number.isFinite(seconds) || seconds <= 0) return;
+  if (g.spin === null || g.phase === 'stable' || g.phase==='locked' || !Number.isFinite(seconds) || seconds <= 0) return;
   if (g.spin > 0) {
     const dt = Math.min(g.spin, seconds);
     g.spin -= dt;
@@ -74,6 +82,7 @@ export function advanceGrid(g, seconds) {
 
 function refresh(g) {
   if (g.spin === 0) g.voltage = 480 - .8 * Math.min(g.surge, rating - steady(g));
+  g.demand=g.spin===0?steady(g)+g.surge:0;
   g.power = steady(g) / full * (g.voltage / 480);
   [g.stage, g.hint] = panel(g);
 }
@@ -86,7 +95,10 @@ function panel(g) {
     choice(id, label, `${peak(g, loads[id])} / ${limit(g)} kW`, disabled);
   if (g.phase === 'stable') {
     const path = g.route === 'bypass' ? 'Bypass' : 'Staged start';
-    return ['Hall restored', `${path} · All three sectors lit · ${Math.round(g.charge)}% reserve left.`, []];
+    return ['Hall restored', `${path} · ${Math.round(g.charge)}% reserve · ${g.loss} lost units`, []];
+  }
+  if (g.phase==='locked') {
+    return ['Protection lockout','Third overload. Restart and let each surge settle.',[]];
   }
   if (g.phase === 'tripped') {
     const remedy = g.ties[1] && g.ties[0] && !g.banks ? 'Stage the racks or arm the bypass.' : 'Let the surge fade.';
@@ -94,12 +106,12 @@ function panel(g) {
       [choice('reset', 'Reset relay', 'Keep live ties')]];
   }
   if (g.spin === null) {
-    const [a, b, c] = g.isolated;
-    const ready = a && !b && c;
+    const live=g.echoes.indexOf(1);
+    const ready=g.isolated.every((isolated,i)=>isolated===(i!==live));
     const echoes = ['No echo', 'One echo', 'Two echoes'];
-    const switches = lines.map((id, i) => choice(id, `${g.isolated[i] ? 'Restore' : 'Isolate'} ${id}`, echoes[i]));
+    const switches = lines.map((id, i) => choice(id, `${g.isolated[i] ? 'Restore' : 'Isolate'} ${id}`, echoes[g.echoes[i]]));
     return [ready ? 'Black start' : 'Trace lines',
-      ready ? 'B is clear. Start on reserve. Spare power will recharge the cell.' :
+      ready ? lines[live]+' is clear. Start on reserve. Spare power will recharge the cell.' :
         'One pulse went out. Isolate both faults; keep the line that echoed once.',
       [...switches, choice('start', 'Start generator', '−12% reserve', !ready)]];
   }
@@ -161,6 +173,9 @@ export function gridControls(grid) {
 export function gridAction(g, id) {
   if (!gridControls(g).some(c => c.id === id && !c.disabled)) return;
   g.event++;
+  // Outage is scored per switching operation, never per wall-clock second.
+  // Waiting for a transient is free, including the accessible fast-forward.
+  if(!['wait','reset','bypass','release'].includes(id))g.loss+=3-g.banks;
   const line = lines.indexOf(id);
   if (line !== -1) {
     g.isolated[line] = !g.isolated[line];
@@ -183,7 +198,9 @@ export function gridAction(g, id) {
     const load = loads[id];
     const draw = peak(g, load);
     if (draw > limit(g)) {
-      g.phase = 'tripped';
+      g.trips++;
+      g.loss+=8;
+      g.phase = g.trips===3?'locked':'tripped';
       g.trip = draw;
     } else {
       g.ties[load.tie] = true;
@@ -195,5 +212,11 @@ export function gridAction(g, id) {
     }
   }
   refresh(g);
+  if(g.phase==='locked'){
+    g.power=g.voltage=g.frequency=g.demand=0;
+    g.ties.fill(false);
+    g.banks=0;
+    return 'locked';
+  }
   return g.phase === 'tripped' ? 'trip' : g.phase === 'stable' ? 'stable' : 'ok';
 }

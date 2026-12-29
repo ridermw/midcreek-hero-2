@@ -182,6 +182,7 @@ function indicators(group, entries, rand) {
   const pixels = new InstancedMesh(new BoxGeometry(),new MeshBasicMaterial({toneMapped:false}),entries.length);
   const matrix = new Matrix4();
   const color = new Color();
+  const white = new Color(0x9ddcff);
   const lamps = entries.map(({x,y,bay,section}, i) => {
     const long = section === 'rail';
     matrix.makeScale(long ? .012 : .023, long ? .47 : .008, .008);
@@ -235,7 +236,7 @@ function indicators(group, entries, rand) {
         } else {
           level*=active ? .015+.985*ramp : .005;
           if (healthy && restored<3) {
-            color.lerp(new Color(0x9ddcff),.55);
+            color.lerp(white,.55);
             level*=1+3*Math.exp(-Math.abs((bay+6)*.126-restored)*8.);
           }
         }

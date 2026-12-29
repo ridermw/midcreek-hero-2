@@ -809,7 +809,7 @@ function remote(parent, kit) {
 }
 
 const orange = [1.35,.18,.024], gold = [2.9,1.04,.065], fireWhite = [1,1,1];
-const ash = [.063,.072,.083], coal = [.027,.022,.024], smokeHeat = [.19,.073,.029];
+const ash = [.063,.072,.083], coal = [.027,.022,.024], smokeHeat = [.47,.149,.047];
 const gas = [.81,1.12,1.25], frost = [.48,.62,.68];
 
 function combustion(kit, x, t, heat, release, pressure) {
@@ -840,7 +840,7 @@ function combustion(kit, x, t, heat, release, pressure) {
     const radius = .172 + (.36+.22*b)*age;
     const drift = age*.32+.12*sin(age*6+t*1.3) + (a-.5)*.47;
     kit.cloud.emit(x+drift, 1.06+age*2.79, .172+.236*b+age*.24, radius, 1.21, c*4-age, 0, a,
-      age < .23 ? smokeHeat : c > .5 ? coal : ash,
+      age < .27&&heat>.14 ? smokeHeat : c > .5 ? coal : ash,
       left * (.58+.13*pressure) * (1-ramp(.61,1,age)));
   }
 }
@@ -854,9 +854,10 @@ function suppression(kit, x, t, release) {
     const jet = ramp(.22,.31,born) * (1-ramp(.68,.88,born));
     if (jet <= 0) continue;
     const side = i%2 ? -1 : 1;
-    kit.gas.emit(x+side*.19+(a-.5)*age*.64, 1.99 - 1.83*age, .256+age*b*.37,
-      .036+age*(.239+.22*c), 1.45, (a-.5)*.65, 0, b, age < .43 ? gas : frost,
-      jet * (.77-.44*age));
+    kit.gas.emit(x+side*.19+(a-.5)*age*1.01+.088*age*sin(t*5+i*.3),
+      1.99 - 1.83*age, .256+age*b*.45,
+      .032+age*(.33+.32*c), 1.42, (a-.5)*.83, 0, b, age < .43 ? gas : frost,
+      jet * (.54-.32*age));
   }
   for (let i=0; i<24; i++) {
     const { a, b, c } = kit.seeds[i];

@@ -45,7 +45,7 @@ function channel(parent,route,accent,speed) {
 
 function spectrum() {
   const material = new ShaderMaterial({
-    transparent:true,depthWrite:false,depthTest:false,
+    transparent:true,depthWrite:false,
     uniforms:{ alpha:{value:0}, clock:{value:0}, level:{value:0}, spot:{value:0} },
     vertexShader:`
       varying vec2 positionUV;

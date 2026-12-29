@@ -12,6 +12,9 @@
   <main aria-busy="true">
     <canvas id="hall" aria-label="Midcreek data hall. Use the dispatch controls below to reach the marked rack."></canvas>
     <div id="beacon" aria-hidden="true" hidden><b>!</b><span></span></div>
+    <div id="crosshair" aria-hidden="true" hidden></div>
+    <div id="move" role="group" aria-label="Move along the aisle" hidden><i></i></div>
+    <div id="grip" hidden aria-hidden="true"><b></b></div>
     <div id="loading" role="status">Powering up Hall 01</div>
     <section id="systems" class="panel" aria-label="Facility status">
       <h1><svg viewBox="0 0 32 24" aria-hidden="true"><path d="M10 1h8L9 23H1zm11 0h9l-9 22h-9z"/></svg>CEL<span>SHIFT</span></h1>
@@ -35,6 +38,10 @@
       <div class="row" id="actions"></div>
     </section>
     <nav id="tools" class="panel" aria-label="Shift tools">
+      <button id="floor" aria-label="Walk the hall" title="Walk the hall (F)" aria-pressed="false">
+        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="m3 26 8-11h10l8 11M9 26l4-6m10 6-4-6M4 15V5h7m17 10V5h-7"/><circle cx="16" cy="9" r="2.8"/></svg>
+        <span>Floor</span>
+      </button>
       <button id="scan" aria-label="Trace systems" title="Trace systems (T)" aria-pressed="false">
         <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M3 11V5h6m14 0h6v6M3 21v6h6m14 0h6v-6M2 17h8l4-8 5 14 3-6h8"/></svg>
         <span>Trace</span>
@@ -53,11 +60,12 @@
       <small>MIDCREEK &nbsp; / &nbsp; OPERATIONS</small>
       <h2 id="heading">Shift paused</h2>
       <p>Follow the rack alarm, choose a route and use the readings to restore service. The magnifier opens inspection and the facility tour.</p>
-      <p id="advanced"><strong>Trace (T)</strong> reveals system flow. Tap a rack to sample its readings. Drag to orbit, use the wheel to zoom. Select the percentage to recenter.</p>
+      <p id="advanced"><strong>Floor (F)</strong> puts you in the aisle. Walk with WASD or the pad; drag or use arrows to look. Q/E tilt down/up. Tap racks to sample them. <strong>Trace (T)</strong> reveals system flow. Select the percentage to recenter.</p>
       <p><strong>Marks:</strong> diagnose without mistakes or Trace for one mark. Earn another by locking both steps in the mint band (Space or Lock). Number keys choose actions.</p>
       <label class="pref"><input type="checkbox" id="untimed"> Use untimed setpoints instead of the lock meter</label>
+      <label class="pref"><input type="checkbox" id="manual"> Hands-on tools: hold or drag, release in the mint band</label>
       <p><strong>Practice:</strong> four calls, unlimited retries. <strong>Challenge:</strong> six calls, 32 energy and two cart charges. Each repair step costs 1 energy, a mistake costs 2.</p>
-      <p><strong>Black start:</strong> bring a dead hall back online. Trace the underfloor feeds, balance the load and watch the banks restart.</p>
+      <p><strong>Black start:</strong> restore the banks. Each switch costs one unit per dark bank. Bypass cuts losses but spends reserve. Waiting is free. Three trips end the run.</p>
       <p id="record"></p>
       <button class="primary" id="resume" autofocus>Resume</button>
       <button id="practice">Restart practice</button>

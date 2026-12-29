@@ -199,6 +199,7 @@ export function raisedFloor(scene, renderer, worn, compact) {
       const layers=args[2].layers;
       const mask=layers.mask;
       layers.disable(1);
+      layers.enable(2);
       try { refresh.apply(floor,args); } finally { layers.mask=mask; }
       dirty = false;
     }

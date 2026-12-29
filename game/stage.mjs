@@ -2,7 +2,7 @@ import {
   Color, DirectionalLight, EquirectangularReflectionMapping, FogExp2, Group,
   HemisphereLight, MathUtils, Mesh, MeshBasicMaterial, NeutralToneMapping,
   PCFShadowMap, PointLight, Scene, TubeGeometry, Vector3, WebGLRenderer, CurvePath,
-  LineCurve3, BoxGeometry, InstancedMesh, Matrix4,
+  LineCurve3, BoxGeometry, InstancedMesh, Matrix4, SpotLight,
 } from 'three';
 import { bays } from './hall.mjs';
 import { overview } from './world.mjs';
@@ -18,6 +18,8 @@ import { rackRow } from './rack-row.mjs';
 import { createTracer } from './tracer.mjs';
 import { bouncePass } from './bounce.mjs';
 import { createSubstation } from './substation.mjs';
+import { createCeiling } from './ceiling.mjs';
+import { createUmbilicals } from './umbilicals.mjs';
 
 const { clamp, smoothstep } = MathUtils;
 
@@ -27,9 +29,11 @@ function luminaires(scene, compact, illumination) {
   const returnLight=new DirectionalLight(0xa0d4ff,1.41);
   const fault=new PointLight(0xff5f1e,0,4.5,2);
   const bridge=new PointLight(0xa1eaff,0,4.2,2);
+  const lamp=new SpotLight(0xe6f4ff,0,9,.363,.79,2);
+  const direction=new Vector3();
   key.position.set(-3.8,8.4,4.4);
   returnLight.position.set(4,5.2,-3.7);
-  scene.add(ambient,key,key.target,returnLight,fault,bridge);
+  scene.add(ambient,key,key.target,returnLight,fault,bridge,lamp,lamp.target);
   key.castShadow=true;
   key.shadow.mapSize.setScalar(compact?1024:2048);
   Object.assign(key.shadow.camera,{near:.5,far:24,left:-8,right:8,top:7,bottom:-7});
@@ -47,33 +51,47 @@ function luminaires(scene, compact, illumination) {
   scene.add(ticks);
   const colors={coolant:0x65e2ff,power:0xffad42,thermal:0xff5623,fire:0xff7a22};
   const height={coolant:.51,power:1.16,thermal:1.47,fire:.99};
-  return (state,job,time,dt,restored,scan,circuit)=>{
+  return (state,job,time,dt,restored,scan,circuit,camera)=>{
     const {phase,step,shock}=state;
     const boot=phase==='clear'||phase==='done';
     const on=circuit?0:boot ? Math.max(0,1-restored*1.2) : 1;
     const power=job.type==='power' && !step ? on : 0;
     const fire=job.type==='fire'?on:0;
-    const intensity=circuit ? .21+.79*circuit.energy : 1-.19*power-.23*fire-.58*scan;
+    const sag=circuit && state.grid.spin===0 ? 1-.19*smoothstep(state.grid.surge,15,57) : 1;
+    const base=circuit ? (.17+.83*circuit.energy)*sag : 1-.18*power-.17*fire;
+    const intensity=base*(1-.57*scan)*(state.patrol ? .75 : 1);
     const easing=state.reduced?1:1-Math.exp(-dt*8);
     const x=job.bay*.8+.4;
+    if(state.patrol?.lamp) {
+      const length=state.soundDistance;
+      lamp.position.copy(camera.position);
+      lamp.position.y+=.07;
+      lamp.target.position.copy(lamp.position).add(camera.getWorldDirection(direction));
+      lamp.intensity=clamp(1.15*length+.3,1.8,5.35);
+    } else lamp.intensity=0;
     illumination.value.x=intensity;
-    ambient.intensity+=(.68*intensity-ambient.intensity)*easing;
+    ambient.intensity+=(.66*intensity-ambient.intensity)*easing;
     key.intensity+=(2.19*intensity-key.intensity)*easing;
-    scene.environmentIntensity+=(.88*intensity-scene.environmentIntensity)*easing;
-    returnLight.intensity+=(1.41*(circuit ? .27+.73*circuit.energy : 1-.67*scan-.27*fire)-returnLight.intensity)*easing;
-    fault.position.set(x,height[job.type],.53);
-    fault.distance=fire?5.1:4.5;
+    scene.environmentIntensity+=(.82*intensity-scene.environmentIntensity)*easing;
+    returnLight.intensity+=(1.31*base*(1-.46*scan)-returnLight.intensity)*easing;
+    fault.position.set(x,height[job.type],fire?.68:.53);
+    fault.distance=fire?6.8:4.5;
     fault.color.setHex(colors[job.type]);
-    if(state.precision)fault.color.setHex(0x7effc7);
+    if(state.precision&&!fire)fault.color.setHex(0x7effc7);
     const suppressing=job.type==='fire'&&step&&phase==='work';
     const live=step?.53:1;
-    const strength=fire ? (3.14+.32*Math.sin(time*15)+.21*Math.sin(time*23))*
+    const strength=fire ? (15.7+1.98*Math.sin(time*8)+.93*Math.sin(time*17))*
       (suppressing?1-smoothstep(state.progress,.22,.72):1) :
       (job.type==='coolant'?.38:job.type==='power'?.47:.82)*(.9+.12*Math.sin(time*4));
-    fault.intensity=on*live*strength*(1+state.pressure*.66)+shock*.45;
+    fault.intensity=fire&&boot?0:on*live*strength*(1+state.pressure*.66)+shock*.45;
     bridge.position.set(x,1.41,.8);
     bridge.color.setHex(0xa1eaff);
     bridge.intensity=scan*.91;
+    if(fire && !scan && !boot) {
+      bridge.position.set(x+.14,1.72,.41);
+      bridge.color.setHex(0xff5421);
+      bridge.intensity=fault.intensity*.254;
+    }
     if(boot && restored<2.7) {
       const center=clamp(x+Math.sin(restored*2)*restored*3.18,-5.4,6.5);
       bridge.position.set(center,1.07,.73);
@@ -81,7 +99,7 @@ function luminaires(scene, compact, illumination) {
     }
     if(circuit){
       const {grid}=state;
-      const trip=grid.phase==='tripped';
+      const trip=grid.phase==='tripped'||grid.phase==='locked';
       const stable=grid.phase==='stable';
       const restoredX=-4.7+Math.min(1,restored/2.12)*12.6;
       bridge.position.set(stable?restoredX:Math.sin(time)*2.2,.87,1.38);
@@ -141,7 +159,7 @@ function beacon(marker,lens,canvas) {
   let label='';
   return {
     position(state,job) {
-      const visible=state.station==null&&state.inspect==null&&
+      const visible=!state.patrol&&state.station==null&&state.inspect==null&&
         ['ready','route','walk'].includes(state.phase);
       marker.hidden=!visible;
       if(!visible) {position=undefined;return}
@@ -192,11 +210,17 @@ export async function createStage(canvas,map,marker) {
   const lights=luminaires(scene,compact,illumination);
   const structure=new Group();
   scene.add(structure);
-  const {foreground,otherAisles}=createArchitecture(structure,worn);
+  const {foreground,otherAisles,exhaust}=createArchitecture(structure,worn);
   await yieldFrame();
   const floor=raisedFloor(scene,renderer,worn,compact);
   await yieldFrame();
   const cabinets=rackRow(mainRow,worn);
+  await yieldFrame();
+  const looms=createUmbilicals(mainRow);
+  const roof=new Group();
+  scene.add(roof);
+  const ceiling=createCeiling(roof);
+  roof.traverse(node=>node.layers.set(2));
   await yieldFrame();
   const service=createService(structure);
   finishPlant(mainRow,worn,illumination);
@@ -210,7 +234,7 @@ export async function createStage(canvas,map,marker) {
   const scanner=createTracer(hall);
   const path=routeLines(hall);
   const alarm=beacon(marker,lens,canvas);
-  let substation;
+  const substation=createSubstation(scene);
   let lastMap, current, upper, lower, ratio, frames=0, late=0, cool=0;
 
   function resize() {
@@ -276,21 +300,29 @@ export async function createStage(canvas,map,marker) {
     const time=reduced?0:ms/1000;
     const restored=fixed?reduced?10:Math.max(0,time-(state.restoredAt??time)):Infinity;
     const moving=lens.follow(state,job,time,dt);
-    if(!reduced && (phase==='walk'||phase==='work'))adapt(dt);
+    if(state.patrol)lens.camera.layers.enable(2);
+    else lens.camera.layers.disable(2);
+    if(!reduced && (phase==='walk'||phase==='work'||state.patrol?.speed>.1))adapt(dt);
     mainRow.visible=hall.visible=station==null;
+    exhaust.visible=Boolean(state.patrol);
     damage.visible=!state.grid;
-    foreground.visible=station==null && lens.camera.position.y>2.26 && !(job.type==='fire'&&
+    foreground.visible=Boolean(state.patrol)||station==null && lens.camera.position.y>2.26 && !(job.type==='fire'&&
       (phase==='repair'||phase==='work'));
-    otherAisles.visible=station==null && lens.camera.position.y>3.84 &&
+    otherAisles.visible=Boolean(state.patrol)||station==null && lens.camera.position.y>3.84 &&
       !(inspect!=null||phase==='repair'||phase==='work'||phase==='walk');
     const scan=scanner(state,job,time,dt);
-    if(state.grid)substation??=createSubstation(scene);
-    const circuit=substation?.(state.grid,time,dt,reduced);
-    lights(state,job,time,dt,restored,scan,circuit);
+    const circuit=substation(state.grid,time,dt,reduced);
+    lights(state,job,time,dt,restored,scan,circuit,lens.camera);
     floor.update(state,job,time,moving||phase==='walk'||phase==='work');
     cabinets(state,job,time,restored,circuit);
+    ceiling.update(state,job,time,dt);
+    looms.update(state,job,time,dt);
     service.update(state,job,time,dt);
-    crew.update(state,job,time,dt);
+    if(circuit) {
+      const pressing=circuit.pulse>0&&circuit.pulse<1;
+      crew.update({...state,phase:pressing?'work':'repair',progress:circuit.pulse,step:0},
+        {type:'fire',target:state.player,action:'Suppress',control:state.grid.focus??1},time,dt);
+    } else crew.update(state,job,time,dt);
     if(!state.grid) {
       tracks.update(state,job,time,dt);
       calls.update(state,job,time,dt);
@@ -300,9 +332,11 @@ export async function createStage(canvas,map,marker) {
     current=job.bay;
     if(bounce)bounce.draw(scene);
     else renderer.render(scene,lens.camera);
-    const key=[Math.round(player),job.bay,fixed,inspect,state.grid?.event].join('/');
+    const markerPosition=state.patrol?state.patrol.x*60:player;
+    const selected=state.patrol?state.patrol.selected:inspect;
+    const key=[Math.round(markerPosition),job.bay,fixed,selected,state.grid?.event].join('/');
     if (lastMap!==key) {
-      overview(map,player,job.bay,fixed||state.grid,inspect,state.grid);
+      overview(map,markerPosition,job.bay,fixed||state.grid,selected,state.grid);
       lastMap=key;
     }
     return moving;
@@ -312,8 +346,13 @@ export async function createStage(canvas,map,marker) {
     const bay=lens.onRack(x,y);
     return bays.includes(bay)?bay:undefined;
   }
+  function contact(state,job) {
+    const remote=job.type==='fire';
+    const height={coolant:state.step?.46:.63,power:state.step?.96:1.21,thermal:1.48,fire:1.116};
+    return lens.project(remote?job.target/60-.23:job.bay*.8+.4,height[job.type],remote?.52:.238);
+  }
   return {
-    draw, resize, pickRack, orbit:lens.orbit, home:lens.home,
+    draw, resize, pickRack, contact, orbit:lens.orbit, home:lens.home,tug:looms.tug,
     hitsRack:(x,y)=>alarm.hit(x,y)||pickRack(x,y)===current,
   };
 }

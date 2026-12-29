@@ -7,6 +7,8 @@ import { journey, stride } from './motion.mjs';
 import { toggleSound, cue, pauseSound, updateSound } from './audio.mjs';
 import { createGrid, advanceGrid, gridAction } from './grid.mjs';
 import { switchboard } from './switchboard.mjs';
+import { look, patrolStep, pointAt, resetPatrol, steer, stopPatrol } from './patrol.mjs';
+import { driveFor, driveStep, stroke } from './drive.mjs';
 
 const el = id => document.getElementById(id);
 let canvas = el('hall');
@@ -19,9 +21,12 @@ let sound=false;
 let best=-1;
 let marks=-1;
 let setting=false;
+let patrolKey;
 function untimed() { return reduced.matches || el('untimed').checked; }
 function motionPreference() {
   el('untimed').disabled=reduced.matches;
+  el('manual').disabled=untimed();
+  if(untimed()&&animation?.drive)animation.drive.finish=true;
   state.reduced=reduced.matches;
   if(world)controls();
 }
@@ -51,7 +56,7 @@ const actionDuration={
 
 function gaugesFor(job) {
   if(state.grid)return;
-  const meters=readings(state,state.inspect??job.bay);
+  const meters=readings(state,state.patrol?.selected??state.inspect??job.bay);
   const key=meters.join();
   if (key===lastMeters) return;
   lastMeters=key;
@@ -65,10 +70,97 @@ function feedback(event) {
   const job=incident(state);
   cue(event,state,{...job,solution:job.action});
 }
+function patrolControls(job,force=false) {
+  const p=state.patrol;
+  const focus=p.selected;
+  const key=[focus,p.sample,p.lamp,state.scan,state.traced].join('/');
+  if(!force&&key===patrolKey)return;
+  patrolKey=key;
+  const rack=focus!=null?'B'+String(focus+7).padStart(2,'0'):null;
+  const active=focus===job.bay && !['clear','done'].includes(state.phase);
+  el('crosshair').classList.toggle('found',Boolean(rack));
+  el('call').textContent='Floor · '+(state.scan?'Trace':'Hall 01');
+  const note=p.sample!=null?active?job.telemetry:'Stable power and airflow.':rack?
+    active?'Call located. Sample to trace, or return to dispatch.':'Sample the rack or pull a cable loop.':
+    'Move with WASD or the pad. Drag to look.';
+  el('message').innerHTML=`<strong>${rack??'Service aisle'}${active?' · Alarm':''}</strong><small>${note}</small>`;
+  const group=el('actions');
+  const focused=group.contains(document.activeElement)?document.activeElement.value:null;
+  group.replaceChildren(...[
+    ['locate',rack?'Sample':'Locate'],['lamp',p.lamp?'Lamp off':'Lamp on'],['return','Return'],
+  ].map(([code,text])=>{
+    const b=document.createElement('button');
+    b.value=code;
+    b.textContent=text;
+    b.onclick=()=>act(code);
+    if(code==='locate')b.className='primary';
+    return b;
+  }));
+  if(focused)(Array.from(group.children).find(b=>b.value===focused)??group.firstElementChild).focus({preventScroll:true});
+}
+
+function sample(bay) {
+  const p=state.patrol;
+  if(!p||bay==null)return;
+  if(p.z<=0)return;
+  pointAt(p,bay);
+  p.sample=bay;
+  state.scan=true;
+  trace(state,bay);
+  state.inspect=null;
+  feedback('sample');
+  controls();
+}
+
+function leaveFloor() {
+  const p=state.patrol;
+  if(!p)return;
+  stopPatrol(p);
+  state.inspect=p.previousInspect;
+  state.patrol=null;
+  state.scan=false;
+  world.home?.();
+  controls();
+}
 function progressMeter() {
   el('meter').lastElementChild.style.left=`${state.progress*100}%`;
   const button=el('actions').firstElementChild;
   if(!state.attempted)button.classList.toggle('window',state.progress>=.46 && state.progress<=.76);
+  if(animation.drive){
+    const hand=el('grip');
+    const center=world.contact?.(state,incident(state));
+    if(center) {
+      hand.hidden=animation.drive.finish;
+      hand.style.left=center[0]+'px';
+      hand.style.top=center[1]+'px';
+      hand.style.setProperty('--turn',state.progress*360+'deg');
+      hand.classList.toggle('window',state.progress>=.46&&state.progress<=.76);
+    }
+  }
+}
+
+function releaseTool(auto=false) {
+  const drive=animation?.drive;
+  if(!drive||drive.finish)return;
+  drive.held=false;
+  if(!auto&&state.progress<.46)return;
+  drive.finish=true;
+  if(!auto) {
+    const hit=calibrate(state);
+    feedback(hit?'precision':'miss');
+    const button=el('actions').firstElementChild;
+    button.textContent=hit?'Locked':'Settling';
+    button.setAttribute('aria-disabled','true');
+    button.classList.toggle('window',Boolean(hit));
+  }
+  el('grip').hidden=true;
+}
+
+function holdTool() {
+  const drive=animation?.drive;
+  if(!drive||drive.finish)return;
+  drive.held=true;
+  invalidate();
 }
 
 function frame(time) {
@@ -78,13 +170,15 @@ function frame(time) {
   state.reduced=reduced.matches;
   clock+=dt;
   if (state.grid) {
+    state.shock=Math.max(0,state.shock-dt);
     advanceGrid(state.grid,dt);
     gridPanel(state.grid,clock);
   } else advancePlant(state,dt);
   if (animation) {
     animation.elapsed+=dt*1000;
-    const t = state.reduced ? 1 : Math.min(1,animation.elapsed/animation.duration);
+    const t = state.reduced ? 1 : animation.drive?driveStep(animation.drive,dt):Math.min(1,animation.elapsed/animation.duration);
     state.progress=t;
+    if(animation.drive&&t>=.87)releaseTool();
     if (animation.path) Object.assign(state,stride(animation.path,t));
     else if(!untimed())progressMeter();
     if (t===1) {
@@ -107,18 +201,48 @@ function frame(time) {
     }
   }
   const job=incident(state);
-  const active=animation || moving || state.shock>0 || state.restoredAt!=null && clock-state.restoredAt<2.9;
+  const walking=state.patrol&&patrolStep(state,job,dt);
+  if(state.patrol)patrolControls(job);
+  const active=animation || walking || moving || state.shock>0 || state.restoredAt!=null && clock-state.restoredAt<3.8;
   if (active || time-lastPaint>=32) {
     const visualStep=lastPaint===-Infinity?dt:Math.min(.1,Math.max(0,time-lastPaint)/1000);
     moving=world.draw(state,clock*1000,visualStep);
     gaugesFor(job);
     lastPaint=time;
   }
-  if(sound)updateSound(state,job.action===job.solution?job:{...job,solution:job.action},clock,dt);
-  if (!state.reduced||animation||sound||state.shock>0||(state.grid?.spin!=null&&state.grid.phase!=='stable')) scheduled=requestAnimationFrame(frame);
+  if(sound){
+    const listener=state.patrol?.speed>.02 ? {...state,phase:'walk',survey:true,route:'foot',cycle:state.patrol.cycle,speed:state.patrol.speed} : state;
+    updateSound(listener,job.action===job.solution?job:{...job,solution:job.action},clock,dt);
+  }
+  if (!state.reduced||animation||sound||walking||state.shock>0||(state.grid?.spin!=null&&state.grid.phase==='running')) scheduled=requestAnimationFrame(frame);
 }
 
 function act(choice) {
+  if(choice==='auto'&&animation?.drive){
+    releaseTool(true);
+    return;
+  }
+  if(choice==='drive'&&animation?.drive){
+    const drive=animation.drive;
+    if(state.progress>=.46)releaseTool();
+    else stroke(drive,0,.15,1.4);
+    return;
+  }
+  if(state.patrol) {
+    const p=state.patrol;
+    if(choice==='return')return leaveFloor();
+    if(choice==='locate') {
+      if (p.selected!=null)return sample(p.selected);
+      resetPatrol(state,incident(state));
+      pointAt(state.patrol,incident(state).bay);
+    }
+    if(choice==='lamp') {
+      p.lamp=!p.lamp;
+      feedback('menu');
+    }
+    controls();
+    return;
+  }
   if(choice==='grid'||state.grid&&choice==='again') {
     startMode('grid');
     return;
@@ -127,8 +251,20 @@ function act(choice) {
     if(choice==='return')return startMode('practice');
     const result=gridAction(state.grid,choice);
     if(!result)return;
-    if(result==='stable')state.restoredAt=clock;
-    if(result==='trip')state.shock=1;
+    if(choice!=='wait'){
+      state.grid.actionAt=clock;
+      state.grid.focus=({A:0,B:1,C:2,pump:0,fan:1,start:1,reset:1,bank1:0,bank2:1,bank3:2})[choice]??2;
+    }
+    if(result==='stable') {
+      state.restoredAt=clock;
+      try {
+        const grid=state.grid;
+        const key='midcreek.outage.'+grid.route;
+        const saved=Number(localStorage.getItem(key));
+        if(!saved||grid.loss<saved)localStorage.setItem(key,String(grid.loss));
+      } catch { /* Playing offline never requires storage. */ }
+    }
+    if(result==='trip'||result==='locked')state.shock=1;
     feedback('grid:'+choice);
     gridPanel(state.grid,clock,true);
     invalidate();
@@ -156,7 +292,7 @@ function act(choice) {
     if(choice!=='cancel') {
       const value=Number(choice);
       state.prepared=value;
-      feedback(value===calibration(state).value?'precision':'miss');
+      feedback('menu');
     }
     controls();
     return;
@@ -182,6 +318,7 @@ function act(choice) {
   }
   if (choice==='again') {
     state = createShift(state.ponytail,state.challenge);
+    state.reduced=reduced.matches;
     zoom(1);
   } else if (choice==='crew') {
     state.ponytail=!state.ponytail;
@@ -195,6 +332,7 @@ function act(choice) {
       animation={elapsed:0, path, duration:path.duration};
     } else if (state.phase==='work') {
       animation={elapsed:0, duration:actionDuration[incident(state).action]};
+      if(el('manual').checked&&!untimed())animation.drive=driveFor(incident(state));
     }
     if (state.phase==='walk'||state.phase==='work') state.scan=false;
   }
@@ -211,8 +349,27 @@ function invalidate() {
 
 function controls() {
   const grid=Boolean(state.grid);
+  const patrol=Boolean(state.patrol);
+  const drive=animation?.drive;
+  el('grip').hidden=!drive||drive.finish||untimed()||!world.contact;
   canvas.parentNode.classList.toggle('island',grid);
-  el('scan').hidden=el('inspect').hidden=grid;
+  canvas.parentNode.classList.toggle('patrol',patrol);
+  el('move').hidden=el('crosshair').hidden=!patrol;
+  el('floor').hidden=grid||canvas.dataset.renderer!=='webgl2';
+  el('floor').disabled=Boolean(animation||setting||state.station!=null);
+  el('floor').setAttribute('aria-pressed',String(patrol));
+  el('scan').hidden=grid;
+  el('inspect').hidden=grid;
+  if(patrol) {
+    el('inspect').disabled=true;
+    el('meter').hidden=true;
+    el('scan').setAttribute('aria-pressed',String(state.scan));
+    el('sector').textContent='FLOOR';
+    el('move').firstElementChild.style.transform='';
+    patrolControls(incident(state),true);
+    invalidate();
+    return;
+  }
   if(grid) {
     el('sector').textContent='ISLAND';
     el('meter').hidden=true;
@@ -245,7 +402,7 @@ function controls() {
   if(untimed())workTools.push(['setpoint',state.prepared===false?'Setpoint':state.prepared+' '+dial.unit]);
   const diagnosis=state.traced?job.telemetry:state.challenge?job.symptom:job.clue;
   const [title,description,buttons]=setting?[
-    `Match ${dial.value} ${dial.unit}`, 'Set the tool before the next repair.',
+    'Choose a setpoint', dial.clue,
     [...dial.choices.map(n=>[String(n),n+' '+dial.unit]),['cancel','Back']],
   ]:station?[
     station.name,station.detail,[['previous','Previous'],['next','Next'],['return','Return']],
@@ -261,6 +418,7 @@ function controls() {
     walk:[current,job.type==='fire'?'Heading to the exit panel.':state.route==='cart'?'Taking the cart ramp.':'Taking the service aisle.',[['busy','Walking…']]],
     repair:[current,state.hint||diagnosis,workTools],
     work:untimed()?[job.solution,state.precision?'Setpoint matched.':'Automatic calibration.',[['busy','Working…']]]
+      :drive?[job.solution,'Hold and release in the mint band.',[['drive',drive.label],['auto','Auto']]]
       :[job.solution,'Lock in the mint band for precision.',[['lock','Lock']]],
     clear:[`${job.rack} restored`,`${state.locked}/2 locks · ${state.history.at(-1)?.marks.score??0}/2 marks`,[['next','Next job']]],
     lost:['Reserve depleted',`${state.index} of ${tasks} restored. Save the cart for heavy kits.`,[['again','Try again']]],
@@ -273,13 +431,22 @@ function controls() {
   const controls=buttons.map(([choice,label],index)=>{
     const button=document.createElement('button');
     if ((inspecting || station) ? choice==='return' : !index && !['repair','work','walk'].includes(state.phase)) button.className='primary';
-    if (!setting && !inspecting && !station && choice!=='lock' && choice!=='setpoint') button.innerHTML=toolIcon(choice);
+    if (!setting && !inspecting && !station && !['lock','setpoint','drive','auto'].includes(choice)) button.innerHTML=toolIcon(choice);
     if (choice==='setpoint')button.className='setpoint';
     button.append(label);
     button.value=choice;
     button.disabled=choice==='cart' && (path.blocked||state.challenge && !state.cartCharges);
     button.setAttribute('aria-disabled',String(button.disabled || choice==='busy'));
-    button.onclick=()=>act(choice);
+    if(choice==='drive'){
+      button.onpointerdown=e=>{
+        if(e.button!==0)return;
+        button.setPointerCapture(e.pointerId);
+        holdTool();
+      };
+      button.onpointerup=()=>releaseTool();
+      button.onpointercancel=()=>{if(animation?.drive)animation.drive.held=false};
+      button.onclick=e=>{if(!e.detail)act(choice)};
+    } else button.onclick=()=>act(choice);
     return button;
   });
   group.replaceChildren(...controls);
@@ -288,6 +455,15 @@ function controls() {
   invalidate();
 }
 
+el('floor').onclick=()=>{
+  if(state.patrol)return leaveFloor();
+  if(el('floor').hidden||el('floor').disabled)return;
+  resetPatrol(state,incident(state));
+  state.inspect=null;
+  state.scan=false;
+  feedback('menu');
+  controls();
+};
 el('inspect').onclick=()=>{
   world.home?.();
   state.inspect=state.inspect==null && state.station==null?incident(state).bay:null;
@@ -298,32 +474,86 @@ el('inspect').onclick=()=>{
 el('scan').onclick=()=>{
   if(state.grid)return;
   state.scan=!state.scan;
+  if(state.patrol)state.patrol.sample=null;
   if(state.scan && state.inspect!=null)trace(state,state.inspect);
   feedback('scan');
   controls();
 };
 let dragging;
+function stopMoving() {
+  if(animation?.drive)animation.drive.held=false;
+  stopPatrol(state.patrol);
+  el('move').firstElementChild.style.transform='';
+  dragging=null;
+}
+const pad=el('move');
+function thumb(e) {
+  if(!state.patrol||!pad.hasPointerCapture(e.pointerId))return;
+  const box=pad.getBoundingClientRect();
+  const x=e.clientX-(box.x+box.width/2),y=e.clientY-(box.y+box.height/2);
+  const scale=Math.max(box.width*.34,Math.hypot(x,y));
+  state.patrol.axis=[x/scale,y/scale];
+  state.patrol.sample=null;
+  pad.firstElementChild.style.transform=`translate(${x/scale*24}px,${y/scale*24}px)`;
+  invalidate();
+}
+pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);thumb(e)};
+pad.onpointermove=thumb;
+pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=()=>{
+  if(state.patrol)state.patrol.axis=[0,0];
+  pad.firstElementChild.style.transform='';
+};
 function bindScene() {
   canvas.onpointerdown=e=>{
-    if(!e.isPrimary||e.button!==0)return;
-    dragging={x:e.clientX,y:e.clientY,used:false};
+    if(dragging||e.button!==0)return;
+    if(animation?.drive&&!animation.drive.finish) {
+      const [cx,cy]=world.contact?.(state,incident(state))??[canvas.clientWidth/2,canvas.clientHeight/2];
+      dragging={id:e.pointerId,x:e.clientX,y:e.clientY,tool:true,cx,cy};
+      canvas.setPointerCapture(e.pointerId);
+      holdTool();
+      return;
+    }
+    const cable=(state.patrol||state.inspect!=null)&&!state.reduced&&world.tug?
+      world.pickRack(e.offsetX,e.offsetY):null;
+    dragging={id:e.pointerId,x:e.clientX,y:e.clientY,used:false,cable};
     canvas.setPointerCapture(e.pointerId);
   };
   canvas.onpointermove=e=>{
-    if(!dragging||!e.isPrimary||!world.orbit)return;
+    if(!dragging||dragging.id!==e.pointerId)return;
     const dx=e.clientX-dragging.x,dy=e.clientY-dragging.y;
+    if(dragging.tool) {
+      if(!animation?.drive)return;
+      const {x,y,cx,cy}=dragging;
+      const angle=Math.atan2(e.clientY-cy,e.clientX-cx)-Math.atan2(y-cy,x-cx);
+      const scale=Math.min(canvas.clientWidth,canvas.clientHeight);
+      stroke(animation.drive,dx/scale,dy/scale,Math.atan2(Math.sin(angle),Math.cos(angle)));
+      dragging.x=e.clientX;
+      dragging.y=e.clientY;
+      return;
+    }
+    if(!world.orbit)return;
     if(!dragging.used&&Math.hypot(dx,dy)<5)return;
-    dragging={x:e.clientX,y:e.clientY,used:true};
-    world.orbit(dx,dy);
+    const {cable}=dragging;
+    dragging={id:e.pointerId,x:e.clientX,y:e.clientY,used:true,cable};
+    if(cable!=null)world.tug(cable,dx/12,dy/12);
+    if(state.patrol) {
+      state.patrol.sample=null;
+      look(state.patrol,dx*2.37/canvas.clientWidth,dy*1.87/canvas.clientHeight);
+    } else world.orbit(dx,dy);
     invalidate();
   };
-  canvas.onpointercancel=()=>{dragging=null};
+  canvas.onpointercancel=canvas.onlostpointercapture=()=>{
+    if(dragging?.tool&&animation?.drive)animation.drive.held=false;
+    dragging=null;
+  };
   canvas.onpointerup=e=>{
-    if(!e.isPrimary)return;
+    if(!dragging||dragging.id!==e.pointerId)return;
+    if(dragging.tool){dragging=null;releaseTool();return}
     const tap=dragging&&!dragging.used;
     dragging=null;
     if(!tap||state.station!=null||animation||setting)return;
     const bay=world.pickRack(e.offsetX,e.offsetY);
+    if(state.patrol)return sample(bay);
     if(state.inspect!=null||state.scan) {
       if(bay==null)return;
       state.inspect=bay;
@@ -340,6 +570,7 @@ function bindScene() {
 }
 function resetCamera() {
   world.home?.();
+  if(state.patrol)resetPatrol(state,incident(state));
   zoom(1);
 }
 function fallback() {
@@ -351,6 +582,8 @@ function fallback() {
   world=createWorld(canvas,el('map'));
   canvas.dataset.renderer='canvas';
   bindScene();
+  if(state.patrol)leaveFloor();
+  el('floor').hidden=true;
 }
 async function start() {
   try {
@@ -395,9 +628,15 @@ function zoom(value) {
 }
 function openMenu() {
   if (menu.open || !world) return;
+  stopMoving();
   refreshBest();
   pauseSound(true);
   el('record').textContent=best<0?'No challenge cleared yet.':`Best finish: ${best} energy left.`+(marks<0?'':` Best marks: ${marks}/12.`);
+  try {
+    const staged=Number(localStorage.getItem('midcreek.outage.staged'));
+    const bypass=Number(localStorage.getItem('midcreek.outage.bypass'));
+    if(staged||bypass)el('record').textContent+=` Best loss: staged ${staged||'—'} / bypass ${bypass||'—'}.`;
+  } catch { /* Storage is optional. */ }
   menu.showModal();
 }
 el('menu').onclick=openMenu;
@@ -413,11 +652,11 @@ function startMode(mode) {
   state=createShift(state.ponytail,mode==='challenge');
   state.reduced=reduced.matches;
   if(mode==='grid') {
-    state.grid=createGrid();
+    state.grid=createGrid(Math.random);
     state.phase='grid';
     state.player=-342;
     state.parked=-312;
-    state.lane=36;
+    state.lane=64;
     feedback('grid:entry');
   }
   menu.close();
@@ -434,6 +673,20 @@ el('sound').onclick=()=>{
 el('sound').hidden=!window.AudioContext&&!window.webkitAudioContext;
 document.addEventListener('keydown',event=>{
   if(!world||event.repeat||event.altKey||event.ctrlKey||event.metaKey)return;
+  if(!menu.open && event.code==='KeyF') {
+    el('floor').click();
+    return;
+  }
+  if(!menu.open&&state.patrol) {
+    if(steer(state.patrol,event.code,true)) {
+      state.patrol.sample=null;
+      event.preventDefault();
+      invalidate();
+      return;
+    }
+    if(event.key==='Escape'){event.preventDefault();leaveFloor();return}
+    if(event.code==='KeyL'){act('lamp');return}
+  }
   if (!menu.open && setting && event.key==='Escape') {
     event.preventDefault();
     act('cancel');
@@ -441,7 +694,8 @@ document.addEventListener('keydown',event=>{
   }
   if(!menu.open && state.phase==='work' && event.code==='Space'&&!untimed()){
     event.preventDefault();
-    act('lock');
+    if(animation?.drive)holdTool();
+    else act('lock');
     return;
   }
   if(!menu.open && event.key.toLowerCase()==='t'&&!state.grid){
@@ -462,12 +716,18 @@ document.addEventListener('keydown',event=>{
     openMenu();
   }
 });
+document.addEventListener('keyup',e=>{
+  if(state.patrol)steer(state.patrol,e.code,false);
+  if(e.code==='Space'&&!menu.open&&animation?.drive?.held)releaseTool();
+});
+window.addEventListener('blur',stopMoving);
 el('out').onclick=()=>zoom(state.zoom-.2);
 el('in').onclick=()=>zoom(state.zoom+.2);
 el('zoom').onclick=resetCamera;
 window.addEventListener('resize',()=>{world?.resize();invalidate();});
 document.addEventListener('visibilitychange',()=>{
   previous=null;
+  stopMoving();
   pauseSound(document.hidden||menu.open);
   invalidate();
 });

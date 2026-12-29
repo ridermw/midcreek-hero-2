@@ -86,6 +86,14 @@ function leftWing(f) {
 }
 
 function gallery(f) {
+  f.box(10.84,3.05,1.4,.135,6.2,14.7,0x71818b);
+  for(const x of [9.46,9.73]){
+    f.pipe([x,2.91,-5.3],[x,2.91,8],.084,x<9.5?teal:0x8d5945);
+    for(let j=-5;j<8;j++)f.pipe([x,2.91,j],[x,2.91,j+.054],.103,alloy);
+  }
+  const east=sign(stencil('C  /  03','#182b39','#fcfdf3',512,160));
+  f.box(9.59,2.51,2.06,.082,.48,1.65,charcoal);
+  f.panel(9.545,2.51,2.06,1.36,.31,east,-Math.PI/2);
   for (const x of [-9, 10, 13]) {
     for(let j=-4;j<8;j++){
       const z = j*.89;
@@ -101,15 +109,81 @@ function gallery(f) {
 }
 
 function farRow(f) {
+  const grille=painted(512,1024,(c,w,h)=>{
+    c.fillStyle='#171e27';
+    c.fillRect(0,0,w,h);
+    for(let i=0;i<42;i++) {
+      const y=i*24+7;
+      c.fillStyle=i%4?'#303f48':'#57656a';c.fillRect(19,y,w-38,19);
+      c.fillStyle='#091823';c.fillRect(24,y+2,w-48,9);
+      for(let j=0;j<11;j++) {
+        c.fillStyle=j===10?'#abb6b6':'#192429';
+        c.fillRect(28+j*42,y+3,31,14);
+        c.fillStyle=i%4===0?'#647679':'#40535c';
+        c.fillRect(30+j*42,y+4,12,9);
+      }
+    }
+  });
+  const hardware=new MeshStandardMaterial({map:grille,bumpMap:grille,bumpScale:.001,
+    roughness:.41,metalness:.4});
+  const rand=seeded(1042);
+  const rear=sign(stencil('C / NORTH','#122734','#f0f4f0',512,120),.21);
+  f.box(0,3.1,13.8,23,6.4,.1,0x51616c,f.matte);
   for(const z of [6.45,9.71,13.13]){
     for(let j=-10;j<13;j++){
       const x = j*.8+.4;
-      f.box(x,1.08,z,.78,2.16,1.08,0x8c9aa3);
+      f.box(x,1.08,z,.781,2.16,1.08,j%4?0x53616a:0x697880);
       f.box(x,1.1,z+.555,.706,1.98,.068,0x1c3344);
-      f.box(x,2.162,z,.64,.02,.39,charcoal);
+      f.panel(x,1.095,z-.546,.705,1.964,hardware,Math.PI);
+      f.box(x,2.162,z,.64,.028,.39,charcoal);
+      for(let n=0;n<6;n++)f.box(x-.255+n*.102,2.179,z,.064,.011,.323,0x293b45);
+      if(z===6.45) {
+        for(let u=0;u<10;u++) {
+          const y=.226+u*.186;
+          f.box(x+.264,y,z-.555,.024,.026,.014,rand()>.29?0x6fdcfb:0xedaa37,f.light);
+          if(u%2===0)f.box(x,y+.069,z-.564,.591,.017,.017,0x697987, f.metal);
+        }
+        f.box(x+.329,1.036,z-.562,.02,.206,.031,alloy);
+        f.box(x,2.099,z-.557,.5,.097,.01,charcoal);
+        if(j%3===0)f.panel(x,2.099,z-.566,.464,.081,rear,Math.PI);
+        if(j%2===0) {
+          for(let i=0;i<6;i++) {
+            const y=1.885-i*.221;
+            f.cable([[x-.264,y,z-.553],[x-.25,y-.088,z-.632],[x+.036,y-.198-rand()*.27,z-.691],
+              [x+.18,y-.145,z-.656],[x+.236,y-.039,z-.549]],.009,
+              [0x309fa9,0x9b7143,0x366f8c][i%3]);
+          }
+        }
+      }
     }
   }
 }
+
+function rearPlant(f) {
+  const cable=[0x3d5b6c,0x2a6a71,0x695849,0x315d79];
+  const warning=sign(stencil('B / EXHAUST','#142333','#faf5e1',512,115));
+  for(let j=-6;j<10;j++) {
+    if(j===3)continue;
+    const x=j*.8+.4, z=-1.132;
+    f.box(x,1.08,z,.731,2.06,.051,0x101d25);
+    for(let n=0;n<17;n++) {
+      const y=.202+n*.109;
+      f.box(x,y,z-.031,.619,.102,.037,0x273944);
+      for(const side of [-1,1]) {
+        f.box(x+side*.19,y,z-.056,.128,.065,.023,0x121d25);
+        f.box(x+side*.176,y,z-.073,.02,.015,.014,side>0?0xfbb95d:0x64c9d4,f.light);
+      }
+    }
+    for(let i=0;i<6;i++) {
+      const u=x-.07+.025*i;
+      f.cable([[u,.104,z-.12],[u+.015,.8,z-.142],[u,1.53,z-.122],[u,2.12,z-.116],
+        [u,2.355,z+.04],[u,2.188,z+.23]],.012,cable[i%4],12);
+    }
+    for(const y of [.37,.93,1.58,2.04]) f.box(x,y,z-.123,.183,.037,.066,blackCable);
+    if(j%3===0)f.panel(x,1.845,z-.16,.485,.111,warning,Math.PI);
+  }
+}
+const blackCable=0x10191c;
 
 function exchanger(f) {
   const rand = seeded(457);
@@ -214,6 +288,10 @@ export function createArchitecture(scene, worn) {
   const far=fabricate(otherAisles);
   farRow(far);
   far.finish();
-  scene.add(foreground,otherAisles);
-  return {foreground,otherAisles};
+  const exhaust=new Group();
+  const back=fabricate(exhaust);
+  rearPlant(back);
+  back.finish();
+  scene.add(foreground,otherAisles,exhaust);
+  return {foreground,otherAisles,exhaust};
 }

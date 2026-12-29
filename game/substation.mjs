@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, Color, CylinderGeometry, Group, InstancedMesh, Matrix4,
+  AdditiveBlending, BoxGeometry, Color, CylinderGeometry, Group, InstancedMesh, Matrix4,
   Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, ShaderMaterial,
   Vector3,
 } from 'three';
@@ -52,10 +52,10 @@ function trench(group) {
 }
 
 function pulses(group) {
-  const timing={value:0},voltage={value:0},chosen={value:new Vector3()};
+  const timing={value:0},voltage={value:0},chosen={value:new Vector3()},echoes={value:new Vector3()};
   const flow=new Mesh(new PlaneGeometry(10.8,1.35),new ShaderMaterial({
     transparent:true,depthWrite:false,blending:AdditiveBlending,
-    uniforms:{clock:timing,volts:voltage,paths:chosen},
+    uniforms:{clock:timing,volts:voltage,paths:chosen,echoes},
     vertexShader:`
       varying vec2 coord;
       void main(){
@@ -65,7 +65,7 @@ function pulses(group) {
     fragmentShader:`
       varying vec2 coord;
       uniform float clock, volts;
-      uniform vec3 paths;
+      uniform vec3 paths,echoes;
       void main() {
         float conduit=(1.-coord.y)*3.;
         float i=clamp(floor(conduit),0.,2.);
@@ -77,8 +77,9 @@ function pulses(group) {
         float head=signal*2.;
         float echo=2.-head;
         float forward=exp(-36.*abs(head-x));
-        float reflected=step(.5,i)*exp(-36.*abs(echo-x));
-        float duplicate=step(1.5,i)*exp(-36.*abs(echo-x+.123));
+        float returns=i<.5?echoes.x:i<1.5?echoes.y:echoes.z;
+        float reflected=step(.5,returns)*exp(-36.*abs(echo-x));
+        float duplicate=step(1.5,returns)*exp(-36.*abs(echo-x+.123));
         float probe=.21+min(1.,forward+reflected+duplicate);
         float live=.42+.92*pow(fract(x*6.-clock*1.58),6.);
         float beam=mix(probe,live,volts);
@@ -94,7 +95,8 @@ function pulses(group) {
   return (g,t)=>{
     timing.value=t;
     voltage.value=g.voltage/480;
-    chosen.value.set(...g.isolated.map((isolated,i)=>isolated?.035:g.spin==null?1:i===1?1:.07));
+    echoes.value.fromArray(g.echoes);
+    chosen.value.set(...g.isolated.map(isolated=>isolated?.035:1));
   };
 }
 
@@ -109,6 +111,46 @@ function bridge(group) {
   f.finish();
 }
 
+function consoleDesk(group) {
+  const f=fabricate(group);
+  const x=-5.94, z=.29;
+  f.body(x,.046,z,.72,.091,.532,0x283840);
+  f.box(x,.542,z,.344,1.043,.242,0x859699);
+  f.body(x,1.19,z,.853,.606,.349,0x566770);
+  f.body(x,1.18,z+.184,.81,.542,.059,black);
+  f.box(x,1.421,z+.223,.724,.026,.023,0xcfcab0);
+  f.panel(x,1.329,z+.218,.681,.104,new MeshStandardMaterial({
+    map:stencil('ISLAND   /   MANUAL','#10202b','#efeac7',896,160),
+  }));
+  for(let i=-1;i<=1;i++){
+    f.box(x+i*.218,1.153,z+.227,.173,.174,.044,grey);
+    f.box(x+i*.218,1.153,z+.25,.112,.132,.016,black);
+    f.box(x+i*.218,1.153,z+.258,.054,.113,.016,0x687985);
+  }
+  for(const s of [-1,1]) {
+    f.pipe([x+s*.372,.978,z+.23],[x+s*.372,1.339,z+.23],.012,0x90a2a6);
+    f.cable([[x+s*.19,.925,z],[x+s*.16,.715,z+.055],[x+s*.143,.32,z],[x+s*.131,.01,z]],.021,black);
+  }
+  f.finish();
+  const levers=[];
+  for(let i=0;i<3;i++) {
+    const lever=new Mesh(new BoxGeometry(.132,.045,.067),new MeshStandardMaterial({color:rails[i]}));
+    const led=new Mesh(new BoxGeometry(.117,.027,.018),new MeshBasicMaterial());
+    led.position.set(x+(i-1)*.218,1.012,z+.224);
+    lever.position.set(led.position.x,1.152,z+.278);
+    group.add(lever,led);
+    levers.push({lever,led});
+  }
+  return (g,press) => {
+    levers.forEach(({lever,led},i)=>{
+      const connected=g.spin==null?!g.isolated[i]:g.ties[i];
+      lever.position.y=1.15+(connected?.044:-.044);
+      lever.position.z=.568-(g.focus===i?.034*press:0);
+      led.material.color.setHex(g.phase==='locked'||g.phase==='tripped'?0xf45633:connected?0x67ffd5:0x472d29);
+    });
+  };
+}
+
 // This is a section through the service plenum, not a literal floor opening.
 // A luminous glass edge cuts across the insulation as the generator starts.
 export function createSubstation(scene) {
@@ -119,6 +161,7 @@ export function createSubstation(scene) {
   root.add(cables);
   trench(cables);
   bridge(root);
+  const desk=consoleDesk(root);
   const lines=pulses(cables);
   const slab=new Mesh(new PlaneGeometry(11.82,1.46),new MeshStandardMaterial({
     color:0x86cdd9,metalness:.25,roughness:.13,transparent:true,opacity:.093,depthWrite:false,
@@ -149,18 +192,21 @@ export function createSubstation(scene) {
       previous=grid.banks;
     }
     lines(grid,time);
+    const pulse=reduced||grid.actionAt==null?0:Math.min(1,Math.max(0,(time-grid.actionAt)/.57));
+    const pressing=Math.sin(pulse*Math.PI)**2;
+    desk(grid,pressing);
     energy+=(grid.power-energy)*(reduced?1:1-Math.exp(-dt*5));
     for(let i=0;i<36;i++) {
       const bay=i%18;
       const index=Math.floor(bay/6);
       const wave=reduced?0:Math.exp(-Math.abs(time-arrivals[index]-(bay%6)*.08)*9);
-      const trip=grid.phase==='tripped';
+      const trip=grid.phase==='tripped'||grid.phase==='locked';
       const online=index<grid.banks;
       color.setHex(trip?0xff492b:online?0x74fddf:rails[index]);
       indicator.setColorAt(i,color.multiplyScalar((trip?1.6:online?1.16:.21)+wave*4.5));
     }
     indicator.instanceColor.needsUpdate=true;
     slab.material.opacity=.082+.036*energy;
-    return {arrivals,energy};
+    return {arrivals,energy,pressing,pulse};
   };
 }

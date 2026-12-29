@@ -2,18 +2,40 @@ const db = level => 10 ** (level/20);
 const clamp = (x,min,max) => Math.max(min,Math.min(max,x));
 let scene, enabled=false, paused=false;
 
+function openScene(Audio, deferred) {
+  let context;
+  try {
+    context=deferred ? new Audio({sinkId:{type:'none'}}) : new Audio();
+    const next=createScene(context);
+    if (deferred && context.sinkId?.type==='none') {
+      // Opening the default device in the constructor can block the main thread.
+      // Hold the clock so the opening notes wait for the real output.
+      context.suspend().then(()=>context.setSinkId('')).then(()=>{
+        if (enabled && !paused) next.gate(true,false);
+      },()=>{
+        // A browser may support the silent sink but reject output switching.
+        context.close().catch(()=>{});
+        scene=enabled ? openScene(Audio,false) : undefined;
+        if (!scene) enabled=false;
+        else {
+          scene.gate(!paused,false);
+          cue('on');
+        }
+      });
+    }
+    return next;
+  } catch {
+    context?.close?.()?.catch(()=>{});
+    if (deferred && !context) return openScene(Audio,false);
+  }
+}
+
 export function toggleSound() {
   if (!scene) {
     const Audio=globalThis.AudioContext ?? globalThis.webkitAudioContext;
     if (!Audio) return false;
-    let context;
-    try {
-      context=new Audio();
-      scene=createScene(context);
-    } catch {
-      context?.close?.()?.catch(()=>{});
-      return false;
-    }
+    scene=openScene(Audio,typeof Audio.prototype?.setSinkId==='function');
+    if (!scene) return false;
   }
   enabled=!enabled;
   scene.gate(enabled && !paused,!enabled);
@@ -328,7 +350,7 @@ function createScene(ctx) {
     }
 
     function action(g,id) {
-      if (g.phase==='tripped') {
+      if (g.phase==='tripped'||g.phase==='locked') {
         breaker(false,0,panel);
         voice(panel,694,-27,.18,{q:4,to:196,delay:.107});
         clack(panel,266,-25,.17);
@@ -338,7 +360,7 @@ function createScene(ctx) {
         const i='ABC'.indexOf(id);
         clack(sectors[i],g.isolated[i]?454:281,-25);
         voice(panel,1430,-30,.093,{to:1180,delay:.035,hold:.014});
-        for (let n=0;n<i;n++) {
+        for (let n=0;n<(g.echoes?.[i]??i);n++) {
           voice(sectors[i],1340,-31-3*n,.134,{to:1100,delay:.19+n*.155,hold:.021});
         }
       } else if (id==='start') {
@@ -525,7 +547,7 @@ function createScene(ctx) {
       lastGridEvent=state.grid?.event??0;
       return;
     }
-    const fixed=phase==='clear' || phase==='done';
+    const fixed=phase==='clear' || phase==='done' || state.survey && state.history?.at(-1)?.bay===job.bay;
     const type=fixed ? null : job.type;
     const walking=phase==='walk' && !state.reduced;
     const rolling=walking && state.route==='cart' && !state.collecting;
@@ -619,11 +641,13 @@ function createScene(ctx) {
   let suspend;
   function gate(open,discard) {
     clearTimeout(suspend);
+    const waiting=ctx.sinkId?.type==='none';
+    if (open && waiting) return;
     const now=ctx.currentTime;
     fade(master.gain,open);
     if (discard) {
       island?.reset();
-      for (const source of playing) source.stop(now+.027);
+      for (const source of playing) source.stop(waiting ? now : now+.027);
       stroke=3;
       previousBeat=undefined;
       pushing=false;

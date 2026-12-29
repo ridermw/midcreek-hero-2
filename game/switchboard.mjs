@@ -27,15 +27,16 @@ export function switchboard(el, act) {
         row.querySelector('i').style.width=Math.min(100,read[i]/max*100)+'%';
       }
     }
-    const status='Black start · '+g.banks+'/3 banks';
+    const status=g.phase==='stable'?'Black start · '+g.banks+'/3 banks':
+      'Black start · '+Math.ceil(g.demand)+' kW · '+g.trips+'/3 trips';
     if(el('call').textContent!==status)el('call').textContent=status;
     if(previousHint!==g.hint||force) {
       message.innerHTML=`<strong>${g.stage}</strong><small>${g.hint}</small>`;
-      message.classList.toggle('bad',g.phase==='tripped');
+      message.classList.toggle('bad',g.phase==='tripped'||g.phase==='locked');
       previousHint=g.hint;
     }
     const buttons=gridControls(g);
-    if(g.phase==='stable')buttons.push(
+    if(g.phase==='stable'||g.phase==='locked')buttons.push(
       {id:'again',label:'Run again',detail:'Cold start'},
       {id:'return',label:'Practice',detail:'Return to hall'});
     const key=buttons.map(b=>b.id).join(' ');

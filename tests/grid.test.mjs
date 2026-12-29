@@ -156,4 +156,42 @@ test('both paths can finish without live animation; bypass is quicker but costs 
   }
   assert.ok(staged.charge > fast.charge);
   assert.ok(staged.event > fast.event);
+  assert.ok(fast.loss < staged.loss);
+});
+
+test('the displayed single echo is the working feed, independent of its socket',()=>{
+  const positions=new Set();
+  for(const first of [.1,.49,.9])for(const second of [.1,.9]){
+    const random=[first,second];
+    const grid=createGrid(()=>random.shift());
+    const choices=gridControls(grid).slice(0,3);
+    const live=choices.find(c=>c.detail==='One echo');
+    positions.add(live.id);
+    for(const c of choices)if(c!==live)press(grid,c.id);
+    press(grid,'start');
+    const loss=grid.loss;
+    press(grid,'wait');
+    advanceGrid(grid,10);
+    assert.equal(grid.loss,loss);
+  }
+  assert.equal(positions.size,3);
+});
+
+test('rejection preserves live circuits twice, then locks out cleanly on the third overload',()=>{
+  const grid=play(running(),'pump');
+  for(let n=1;n<3;n++){
+    const previous=grid.loss;
+    press(grid,'fan','trip');
+    assert.ok(grid.loss>previous);
+    assert.equal(grid.trips,n);
+    assert.ok(grid.ties[0]);
+    press(grid,'reset');
+  }
+  press(grid,'fan','locked');
+  const frozen=saved(grid);
+  advanceGrid(grid,300);
+  blocked(grid,'reset');
+  assert.deepEqual(grid,frozen);
+  assert.equal(grid.power,0);
+  assert.ok(!grid.ties.some(Boolean));
 });

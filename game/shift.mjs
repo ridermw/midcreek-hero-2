@@ -86,7 +86,9 @@ export function incident(state) {
   const solveVariant=variant&&variant.step===state.step;
   const clue=solveVariant?variant.clue:defaultClue;
   const solution=solveVariant?variant.label:action;
-  const other=solveVariant?variant.other:distractors;
+  const other=solveVariant?variant.other:state.challenge&&type==='thermal'&&!state.step
+    ? ['Change filter','Spin up fan'] : state.challenge&&type==='coolant'&&state.step
+      ? ['Tighten clamp','Start pump'] : distractors;
   const telemetry=signatures[type][Number(alternate)][state.step];
   const symptom=state.step && type!=='coolant'?telemetry:signs[type][Number(alternate)];
   const order=state.order[state.index][state.step];
@@ -133,7 +135,7 @@ export function readings(state,bay) {
 // Integrate the approach to equilibrium analytically so a slow display cannot
 // change the cost of a repair. No time pressure while planning or inspecting.
 export function advancePlant(state, seconds) {
-  if (state.inspect!=null || state.station!=null || seconds<=0) return;
+  if (state.patrol || state.inspect!=null || state.station!=null || seconds<=0) return;
   state.shock=Math.max(0,state.shock-seconds);
   if (!['walk','repair','work'].includes(state.phase)) return;
   state.elapsed+=seconds;
@@ -165,9 +167,15 @@ export function calibration(state) {
     power:[480,'V'], fire:[0,'V'],
   }[type];
   const offset=value>=100?20:value<10?1:2;
-  const choices=[value+offset,value+(value? -offset:2*offset)];
+  const choices=[value+offset,value+(value? -offset:2*offset)].map(n=>Math.round(n*10)/10);
   choices.splice(state.order[state.index][1-state.step]%3,0,value);
-  return {value,unit,choices};
+  const clue={
+    coolant:`Test at half of ${(value*2).toFixed(1)} bar.`,
+    thermal:`Allow 4°C below the ${value+4}°C limit.`,
+    power:'Two 240 V feeds in series.',
+    fire:'The release needs a de-energized bus.',
+  }[type];
+  return {value,unit,choices,clue};
 }
 
 export function callMarks(state) {
