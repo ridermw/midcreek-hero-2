@@ -182,7 +182,7 @@ function indicators(group, entries, rand) {
       float diode=.5+.5*cos(lensCoord.y*119.38);
       float ripple=(1.-smoothstep(.009,.065,fwidth(lensCoord.y)))*diode;
       float glare=exp(-9.*dot(lensCoord.xy,lensCoord.xy));
-      outgoingLight=outgoingLight*(.12+core*(1.58+.87*glare+rail*ripple));
+      outgoingLight=outgoingLight*(.12+core*(1.79+1.21*glare+rail*ripple));
       outgoingLight+=vec3(.041,.055,.067)*core*(1.-q.y);
       #include <opaque_fragment>
     `);
@@ -196,25 +196,28 @@ function indicators(group, entries, rand) {
   light.minFilter=light.magFilter=LinearFilter;
   const lamps = entries.map(({x,y,z,bay,section}, i) => {
     const long = section === 'rail';
-    matrix.makeScale(long ? .012 : .013, long ? .47 : .0065, 1);
+    matrix.makeScale(long ? .016 : .014, long ? .47 : .007, 1);
     matrix.setPosition(x,y,z);
     pixels.setMatrixAt(i, matrix);
     pixels.setColorAt(i, color.setHex(0x62ffe1));
     return {
       bay, section, address:4*(bay+6+16*Math.max(0,Math.min(6,Math.floor((y-.17)/.267)))),
       offset: rand()*20, period: .23+rand()*.91,
-      tint: new Color(long ? 0x226b95 : rand()<.18 ? 0xffaf42 : rand()<.46 ? 0x3595ff : 0x48f59e),
+      tint: new Color(long ? 0x297fd1 : rand()<.18 ? 0xffaf42 : rand()<.46 ? 0x3595ff : 0x48f59e),
     };
   });
   pixels.instanceColor.setUsage(DynamicDrawUsage);
   pixels.frustumCulled = false;
   group.add(pixels);
-  let last = -1;
+  let last = -1, previous;
   function update(state, job, time, restored, circuit) {
-    if (time - last < .075 && time >= last && !state.reduced && !state.frozen && state.phase !== 'clear') return;
+    const key=[state.phase,job.bay,state.step,state.plant?.alert,state.plant?.load,state.plant?.trip,
+      state.grid?.event,state.storm?.live.join('')].join('/');
+    if (key===previous && time-last<.075 && time>=last && !state.reduced&&!state.replaying&&state.phase!=='clear')return;
+    previous=key;
     last = time;
     const fixed = state.phase === 'clear' || state.phase === 'done' || state.phase === 'hunt';
-    const power = job.type === 'power';
+    const power = job.type === 'power'&&state.phase!=='listen';
     const suppressed = job.type === 'fire' && (state.step || fixed);
     const t = state.reduced ? 0 : time;
     field.fill(0);
@@ -341,7 +344,10 @@ export function rackRow(group, worn, compact, inserts) {
   const lamps = indicators(group,leds,seeded(450));
   return {
     light:lamps.light,
+    returnPower:1,
     update(state, job, time, restored, circuit) {
+      const {plant,storm,grid}=state;
+      this.returnPower=plant?plant.trip?.012:plant.load:storm?storm.power:grid?grid.banks/3:1;
       updatePatches(state.sweep||state.phase==='listen'?null:state.jobs);
       lamps.update(state,job,time,restored,circuit);
     },

@@ -299,7 +299,7 @@ export async function createStage(canvas,map,marker,context) {
   const lights=luminaires(scene,compact,illumination);
   const structure=new Group();
   scene.add(structure);
-  const {foreground,otherAisles,exhaust,extractors}=createArchitecture(structure,worn);
+  const {foreground,otherAisles,exhaust,extractors,feed}=createArchitecture(structure,worn);
   await yieldFrame();
   const weather=createWeather(scene);
   await yieldFrame();
@@ -453,6 +453,7 @@ export async function createStage(canvas,map,marker,context) {
     floor.update(state,job,time,state.replaying||moving||phase==='walk'||phase==='work'||state.storm?.remaining>0||
       direct&&(state.speed>.01||state.hero.aim!=null||state.hero.keys.size>0));
     cabinets.update(state,job,time,restored,circuit);
+    feed(cabinets.returnPower);
     ceiling.update(state,job,time,dt);
     weather.update(state,job,time,dt);
     looms.update(state,job,time,dt);

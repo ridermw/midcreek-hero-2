@@ -9,7 +9,7 @@ const probeShader = `
   uniform sampler2D tubes;
   uniform sampler2D rackEmitters;
   uniform float bounceGain;
-  uniform vec2 rackDrive;
+  uniform vec3 rackDrive;
   uniform vec3 windowLight, sunlight;
   uniform vec3 shoulders, trolley;
   #ifdef ACCESS_FLOOR
@@ -70,20 +70,29 @@ const probeShader = `
   // the independent alarm rail. The gap at B10 has no emitters.
   vec3 liner(vec4 feed,float bay) {
     float bank=fract((bay+7.)*.61803);
-    vec3 circuit=mix(vec3(.039,.39,1.56),vec3(.034,1.17,.67),smoothstep(.62,.92,bank));
-    return feed.a*circuit*(.67+.68*bank)*rackDrive.x;
+    vec3 circuit=mix(vec3(.032,.46,1.62),vec3(.031,1.21,.78),smoothstep(.62,.92,bank));
+    return feed.a*circuit*(.67+.61*bank)*rackDrive.x;
   }
   vec3 aisleTransfer(vec3 p,vec3 n) {
+    if(p.z>2.1 && p.z<5.94 && p.y<2.2) {
+      float x=fract(p.x/.8);
+      float density=.47+.53*smoothstep(.12,.42,min(x,1.-x));
+      float falloff=density/(1.+.89*(5.9-p.z)*(5.9-p.z));
+      float incident=max(0.,.5*n.y+.82*n.z)*smoothstep(2.1,2.85,p.z);
+      return vec3(.013,.216,.64)*incident*falloff*rackDrive.z;
+    }
     if(p.z<-.13||p.z>2.6||p.x< -5.02||p.x>8.22||p.y>2.56)return vec3(0.);
     vec2 uv=vec2((p.x+4.8)/12.8,(p.y-.17)/1.869);
     float bay=floor(p.x/.8);
     float row=fract(uv.x*16.);
     float gap=.45+.55*smoothstep(.0,.17,min(row,1.-row));
-    float falloff=1./(1.+p.z*p.z*6.);
+    float falloff=1./(1.+p.z*p.z*3.52);
     float reach=(1.-smoothstep(1.24,2.6,p.z))*(1.-smoothstep(2.16,2.56,p.y));
     vec4 feed=texture2D(rackEmitters,uv);
-    vec3 light=feed.rgb*vec3(.62,.84,1.12)+liner(feed,bay);
-    float incidence=.29+.47*max(0.,n.z)+max(0.,n.y*(1.-.31*p.y)-n.z);
+    vec3 light=feed.rgb*vec3(.72,.88,1.12)+liner(feed,bay);
+    float rail=abs(row-.085)*.8;
+    light+=feed.rgb*3.2*exp(-18.*length(vec2(rail,p.z)));
+    float incidence=.24+.34*max(0.,n.z)+max(0.,n.y*(1.-.31*p.y)-n.z);
     // Linear guide strips wash the toe board and cast short pools on
     // the tiles. During a cut these run on the emergency circuit.
     float foot=exp(-4.5*abs(p.z-.13)-8.*p.y);
@@ -106,9 +115,9 @@ const probeShader = `
     vec2 cell=fract(vec2(behind.x*6.25,behind.y/.0889)+vec2(circuit,.14))-.5;
     vec3 tint=liner(feed,bay);
     float point=exp(-25.*dot(cell,cell));
-    float filament=.043+1.19*point+.38*exp(-31.*cell.x*cell.x);
-    float window=smoothstep(.39,.63,circuit);
-    return tint*filament*aperture*vent*(.046+window);
+    float filament=.169+1.11*point+.6*exp(-20.*cell.x*cell.x);
+    float window=smoothstep(.21,.56,circuit);
+    return tint*filament*aperture*vent*(.18+window);
   }
   #endif
 
@@ -258,7 +267,7 @@ export function indirectLight(scene,ceiling,cabinets) {
   const shoulders=new Vector3(),trolley=new Vector3();
   const windowLight=new Vector3();
   const sunlight=new Vector3();
-  const rackDrive={value:[1,0]};
+  const rackDrive={value:new Vector3(1,0,1)};
   const vest=scene.getObjectByName('High visibility vest');
   const cart=scene.getObjectByName('Field cart');
   const touched=new Set();
@@ -309,8 +318,9 @@ export function indirectLight(scene,ceiling,cabinets) {
   return (level,state)=>{
     gain.value=level;
     const p=state.plant;
-    rackDrive.value[0]=state.phase==='listen'?2.15:p&&!p.sites[2].step?1.62:.86;
-    rackDrive.value[1]=p?Math.max(p.sites[2].step?0:.34,p.alert/3):0;
+    const drive=state.phase==='listen'?4.15:p&&!p.sites[2].step?1.81:.97;
+    const emergency=p?Math.max(p.sites[2].step?0:.34,p.alert/3):0;
+    rackDrive.value.set(drive,emergency,drive*cabinets.returnPower);
     const storm=state.storm;
     const sun=storm?.rain??(state.grid?.85:.37);
     const flash=state.reduced?0:storm?.flash??0;

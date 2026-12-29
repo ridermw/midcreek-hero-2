@@ -211,26 +211,34 @@ function indicators() {
     const rand=seeded(673);
     function pilot(x,y,hue,reach) {
       const glow=c.createRadialGradient(x,y,0,x,y,reach);
-      glow.addColorStop(0,hue+'ac');
-      glow.addColorStop(.28,hue+'59');
+      glow.addColorStop(0,hue+'de');
+      glow.addColorStop(.25,hue+'63');
       glow.addColorStop(1,hue+'00');
       c.fillStyle=glow;
       c.fillRect(x-reach,y-reach,reach*2,reach*2);
       c.fillStyle=hue;
-      c.fillRect(x-3,y-2,7,4);
+      c.fillRect(x-4,y-2,9,4);
+      c.fillStyle='#cfffff8b';
+      c.fillRect(x-2,y-1,5,2);
     }
     for(let type=0;type<doors.length;type++) {
       for(let row=0;row<12;row++) {
         const y=top+pitch*row;
         if(type===3) {
           if(row===3||row===8)continue;
-          for(let k=0;k<8;k++)if(rand()>.39)pilot(57+k*30,y+47,rand()>.17?'#287aff':'#70deff',29);
+          for(let k=0;k<8;k++){
+            if(rand()<.16)continue;
+            const x=49+k*30;
+            c.fillStyle=rand()<.75?'#245ccb':'#266eb1';
+            for(let j=0;j<5;j++)c.fillRect(x+5,y+16+6*j,17,3);
+          }
+          for(let k=0;k<8;k++)if(rand()>.39)pilot(57+k*30,y+47,rand()>.17?'#287aff':'#70deff',24);
         } else if(type===2) {
           if(row%4===2)pilot(89,y+16,'#52e5dd',25);
         } else if(type===1&&row!==5&&row<10) {
-          for(let k=0;k<12;k++)if(rand()>.66)pilot(60+k*19.5,y+43,rand()>.25?'#27b7e8':'#60efa5',21);
+          for(let k=0;k<12;k++)if(rand()>.29)pilot(60+k*19.5,y+43,rand()>.25?'#27b7e8':'#60efa5',19);
         } else {
-          if(rand()>.33)pilot(63,y+45,'#39c9f0',20);
+          if(rand()>.33)pilot(63,y+45,'#39c9f0',25);
           if(rand()>.74)pilot(273,y+45,'#fbb35f',16);
         }
       }
@@ -242,10 +250,10 @@ function indicators() {
 // The observation panels are sealed parts of the existing cabinets. Intersect
 // an eye ray with a second row behind the sheet, never opening the baked hull.
 // The same rays work from below the floor in the reflected camera.
-function sightGlass(fronts,glow,worn) {
+function sightGlass(fronts,glow,worn,power) {
   const varyings='varying vec3 ray, site; varying vec2 halfPane;';
   return new ShaderMaterial({
-    uniforms:{fronts:{value:fronts},glow:{value:glow},worn:{value:worn}},
+    uniforms:{fronts:{value:fronts},glow:{value:glow},worn:{value:worn},power},
     vertexShader:varyings+`
       void main() {
         mat4 pane=modelMatrix*instanceMatrix;
@@ -258,6 +266,7 @@ function sightGlass(fronts,glow,worn) {
       }`,
     fragmentShader:varyings+`
       uniform sampler2D fronts, glow, worn;
+      uniform float power;
       vec3 brace(vec3 colour,float at,vec2 slope,vec3 hit) {
         vec2 q=vec2(site.x,site.z)+slope*at;
         float lip=min(halfPane.x-abs(q.x)-.11,2.245-q.y);
@@ -304,7 +313,7 @@ function sightGlass(fronts,glow,worn) {
             float spill=exp(-2.6*edge)*(.48+.36*cos(7.854*p.z)+.16*cos(2.94*p.z));
             float grime=textureGrad(worn,p.xz*.26,floorDx*.26,floorDy*.26).r;
             colour=vec3(.09,.125,.158)*(1.-.54*max(joint.x,joint.y))*(.81+.38*grime);
-            colour+=spill*vec3(.04,.17,.57);
+            colour+=spill*vec3(.052,.275,1.12)*power;
             colour*=smoothstep(0.,.23,min(edge,depth-p.z));
           }
         } else {
@@ -312,8 +321,8 @@ function sightGlass(fronts,glow,worn) {
           vec3 leds=textureGrad(glow,tile,dx,dy).rgb;
           float rail=1.-smoothstep(.014,.051,abs(u-.062));
           float wash=.42+.58*smoothstep(.0,.22,min(u,1.-u));
-          colour=face*vec3(.54,.74,1.08)*wash+leds*vec3(.6,1.2,1.88);
-          colour+=rail*vec3(.044,.084,.128);
+          colour=face*vec3(.54,.74,1.08)*wash+leds*vec3(.7,1.63,2.4)*power;
+          colour+=rail*vec3(.072,.149,.42)*power;
           colour*=smoothstep(.01,.26,p.y)*(1.-smoothstep(2.06,2.41,p.y));
           colour*=.57+.43*smoothstep(.0,.51,side?depth-p.z:halfPane.x-abs(p.x));
           if(!side)colour*=.61;
@@ -415,7 +424,11 @@ export function returnPanels(worn=null) {
     group.add(mesh);
     faces.length=0;
   }
-  return {face,mount,glass:sightGlass(map,glow,worn)};
+  const power={value:1};
+  return {face,mount,glass:sightGlass(map,glow,worn,power),feed(value){
+    power.value=value;
+    material.emissiveIntensity=1.72*value;
+  }};
 }
 
 // Visible bundle exits share the pitch and socket centres on the stamp.

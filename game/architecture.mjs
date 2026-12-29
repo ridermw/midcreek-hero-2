@@ -407,5 +407,5 @@ export function createArchitecture(scene, worn) {
   back.finish();
   panels.mount(exhaust);
   scene.add(foreground,closure,otherAisles,exhaust);
-  return {foreground,otherAisles,exhaust,extractors};
+  return {foreground,otherAisles,exhaust,extractors,feed:panels.feed};
 }
