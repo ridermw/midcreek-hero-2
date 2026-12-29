@@ -130,6 +130,20 @@ function farRow(f) {
   const rand=seeded(1042);
   const rear=sign(stencil('C / NORTH','#122734','#f0f4f0',512,120),.21);
   f.box(0,3.1,13.8,23,6.4,.1,0x51616c,f.matte);
+  // Close the return gallery above the cabinets as well. The camera looks
+  // straight down this cross-aisle on the first turn of the bypass.
+  f.box(1.1,3.96,7.94,17.7,3.81,.13,0x657481,f.matte);
+  for(let j=-4;j<=6;j++){
+    const x=1.59*j;
+    f.box(x,3.17,7.85,1.51,1.79,.11,j%2?0x778688:0x727d83);
+    f.box(x-.79,3.68,7.71,.081,2.84,.252,alloy,f.metal);
+    f.box(x,2.685,7.764,1.34,.593,.078,0x1b2931,f.matte);
+    for(let k=0;k<8;k++)f.box(x,2.461+.066*k,7.692,1.281,.026,.076,0x5f747c,f.metal);
+  }
+  for(const [y,z,color] of [[3.18,7.24,0x84524b],[3.43,7.38,teal]]) {
+    f.pipe([-7.4,y,z],[9.72,y,z],.078,color,f.enamel);
+    for(let j=-4;j<=6;j++)f.pipe([j*1.59,y,z],[j*1.59+.076,y,z],.089,alloy);
+  }
   for(const z of [6.45,9.71,13.13]){
     for(let j=-10;j<13;j++){
       const x = j*.8+.4;

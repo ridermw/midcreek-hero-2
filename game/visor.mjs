@@ -1,4 +1,5 @@
 import { MathUtils, Vector3 } from 'three';
+import { stride } from './motion.mjs';
 
 const {clamp,lerp,smoothstep}=MathUtils;
 const wrap=angle=>Math.atan2(Math.sin(angle),Math.cos(angle));
@@ -16,6 +17,7 @@ export function controlPoint(out,state,job) {
   const x=job.bay*.8+.4;
   if(state.grid||state.storm)return out.set(-5.94+((state.grid?.focus??state.focus??1)-1)*.218,1.15,.57);
   if(job.type==='fire')return out.set(job.target/60-.23,1.113,.522);
+  if(job.action==='Close valve')return out.set(x,.63,.265);
   if(job.action==='Boot switch')return out.set(x+.187,.961,.233);
   if(job.solution==='Change filter') {
     const slide=smoothstep(t,.17,.8);
@@ -28,12 +30,34 @@ export function controlPoint(out,state,job) {
 export function createVisor(camera) {
   const goal=new Vector3(),direction=new Vector3(),face=new Vector3();
   let bearing,dip,previous,time;
+  let spin=0,tilt=0;
+  // Limit the combined angular speed, not each axis independently. The
+  // actuator also brakes as the anchor settles to avoid a hard stop.
+  function turnTo(yaw,pitch,dt,snap) {
+    if(snap) {
+      bearing=yaw;
+      dip=pitch;
+      spin=tilt=0;
+      return;
+    }
+    for(let left=Math.min(.1,dt);left>0;){
+      const tick=Math.min(left,1/120);
+      left-=tick;
+      const dx=wrap(yaw-bearing),dy=pitch-dip;
+      const rate=Math.min(8.4,1.53/Math.max(.001,Math.hypot(dx,dy)));
+      const acceleration=1-Math.exp(-tick*21);
+      spin=lerp(spin,dx*rate,acceleration);
+      tilt=lerp(tilt,dy*rate,acceleration);
+      bearing+=spin*tick;
+      dip+=tilt*tick;
+    }
+  }
   function follow(state,job,seconds,dt,head,lookX,lookY) {
     const {phase,reduced}=state;
     const walk=phase==='walk',operating=phase==='repair'||phase==='work';
     const remote=job.type==='fire';
     const consoleDesk=Boolean(state.grid||state.storm);
-    const release=remote&&state.step&&phase==='work'?smoothstep(state.progress,.24,.45):0;
+    const release=remote&&state.step&&phase==='work'&&!state.handsOn?smoothstep(state.progress,.12,.42):0;
     const fresh=previous!==state || seconds<time || Math.abs(seconds-time)>.24;
     const snap=reduced||fresh;
     previous=state;
@@ -51,11 +75,16 @@ export function createVisor(camera) {
     const settling=eye.distanceTo(face)>.003;
     const x=job.bay*.8+.4;
     if(walk) {
-      const heading=state.heading??0;
-      goal.set(eye.x+Math.sin(heading)*2.5,1.07,eye.z+Math.cos(heading)*2.5);
-      if(state.progress>.74) {
-        goal.lerp(controlPoint(face,state,job),smoothstep(state.progress,.74,.995));
-      }
+      const gait=state.gait;
+      if(gait) {
+        const {path}=gait;
+        const ahead=stride(path,Math.min(1,state.progress+930/path.duration));
+        const left=path.duration*(1-state.progress)/1000;
+        goal.set(ahead.player/60,1.31,ahead.lane/60);
+        // Look through a turn first, then track the actual valve or switch
+        // before the boots stop. A reversal no longer spins the lens in place.
+        goal.lerp(controlPoint(face,state,job),1-smoothstep(left,.75,2.42));
+      } else controlPoint(goal,state,job);
     } else if(operating||consoleDesk) {
       controlPoint(goal,state,job);
       if(consoleDesk)goal.set(-5.94,1.16,.56);
@@ -71,23 +100,22 @@ export function createVisor(camera) {
       yaw+=wrap(angle-yaw)*release;
       pitch=lerp(pitch,Math.atan2(1.12-eye.y,x-eye.x),release);
     }
-    const speed=walk?12:operating?20:10;
-    const blend=snap?1:1-Math.exp(-dt*speed);
-    bearing=snap?yaw:bearing+wrap(yaw-bearing)*blend;
-    dip=snap?pitch:lerp(dip,pitch,blend);
-    const hand=reduced?0:.0019*Math.sin(seconds*2.1);
     const adjust=operating?.17:1;
-    camera.rotation.set(clamp(dip+hand-lookY*adjust,-1.36,1.18),
-      -bearing+lookX*adjust,.24*sway,'YXZ');
+    yaw-=lookX*adjust;
+    pitch=clamp(pitch-lookY*adjust,-1.36,1.18);
+    turnTo(yaw,pitch,dt,snap);
+    const hand=reduced?0:.0019*Math.sin(seconds*2.1);
+    camera.rotation.set(dip+hand,-bearing,.24*sway,'YXZ');
     const wide=small?88:68;
-    camera.fov=clamp((wide+(operating?6:0)-release*14)/state.zoom,small?64:45,102);
+    const lens=clamp((wide+(operating?6:0)-release*14)/state.zoom,small?64:45,102);
+    camera.fov=snap?lens:lerp(camera.fov,lens,1-Math.exp(-dt*9));
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
     camera.getWorldDirection(direction);
     const dx=x-eye.x;
     state.soundDistance=Math.hypot(dx,eye.z);
     state.soundPan=clamp((-dx*direction.z-eye.z*direction.x)/Math.max(.2,state.soundDistance),-1,1);
-    return !reduced&&(Math.abs(wrap(yaw-bearing))+Math.abs(pitch-dip)>.005||settling);
+    return !reduced&&(Math.abs(wrap(yaw-bearing))+Math.abs(pitch-dip)>.005||settling||Math.abs(lens-camera.fov)>.03);
   }
   function reset(){previous=null}
   return {follow,reset};

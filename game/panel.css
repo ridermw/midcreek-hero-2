@@ -27,7 +27,7 @@ main { position: relative; height: 100dvh; min-height: 320px; overflow: hidden; 
   color: var(--mint); background: radial-gradient(ellipse at center, #1b3743, #0b1720);
 }
 .replaying .panel:not(#review), .replaying #beacon, .replaying #move,
-.replaying #grip, .replaying #crosshair { display: none; }
+.replaying #grip, .replaying #crosshair { display: none !important; }
 #review {
   z-index: 3; bottom: var(--bottom); left: var(--left); right: var(--right);
   margin: auto; max-width: 454px; padding: 10px 12px;
@@ -39,10 +39,32 @@ main { position: relative; height: 100dvh; min-height: 320px; overflow: hidden; 
 #review input { display: block; margin: 4px auto 6px; width: 100%; height: 24px; accent-color: var(--brass); }
 #review button { flex:1; font-size:.84rem; padding:.41em; }
 #review #angle { flex:1.6; }
+#export {
+  display: flex; align-items: center; gap: 5px;
+  padding-top: 6px; margin-top: 7px; border-top: 1px solid var(--rule);
+}
+#export #captureNote { color: #bfd0db; font-size: .76rem; line-height: 1.2; }
+#review #export button, #saveClip {
+  flex: 0 0 auto; min-width: 80px; background: #133340; color: var(--mint);
+  font-size: .79rem; min-height: 44px; padding-inline: 6px; cursor: pointer;
+}
+#saveClip {
+  display: grid; place-items: center; font-weight: 700; color: var(--ink);
+  background: var(--mint); border-radius: 5px; text-decoration: none;
+}
+#review #export button:hover { background: #224b57; }
+#saveClip:focus-visible { outline: 2px solid white; outline-offset: 1px; }
 @media(max-height: 540px) {
   #review { padding: 7px 10px; }
   #review .strip { font-size:.6rem; }
   #review input { margin:0; }
+  #export { padding-top: 3px; margin-top: 4px; }
+  #review:has(#play:not([disabled])) { max-width: 560px; }
+}
+@media (max-height: 490px) and (min-width: 515px) {
+  #review { display:grid; grid-template-columns:minmax(270px,1fr) auto; gap: 0 10px; }
+  #review #export { grid-area: 1 / 2 / 4 / 3; align-content:center; flex-wrap:wrap; width:170px; margin:0; border:0; }
+  #review .strip, #review input, #review .row { grid-column: 1; }
 }
 main[aria-busy=true] .panel { visibility: hidden; }
 .panel, dialog {
@@ -159,6 +181,29 @@ button.primary:hover:enabled { background-color: #ffdc80; }
   background-color: var(--ink); border-color: #52707f; color: #f3f8fb;
 }
 #settings::backdrop { background: #061522a8; }
+#forecast {
+  width: min(472px,100vw - var(--left) - var(--right));
+  max-width: none; max-height: calc(100dvh - var(--top) - var(--bottom));
+  padding: clamp(12px,2vw,20px); background-color: var(--ink);
+  overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
+}
+#forecast::backdrop { background: #041522aa; }
+.forecast-title { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+#forecast h2 { font-size: 1.36rem; margin:0; }
+#forecastPar { color: var(--mint); font:700 .82rem var(--mono); }
+#forecast p { margin: 7px 0; color: #c5d5e1; font-size: .88rem; }
+#forecast fieldset { padding: 8px 0; margin: 0; border: none; }
+#forecast legend { color: var(--brass); font: 680 .82rem var(--mono); padding:0; }
+#forecast button { flex:1; padding:.5em; font-size:.9rem; }
+#forecast [aria-pressed=true] { color:var(--ink); background:var(--mint); }
+#forecast small { display:block; font-size:.8rem; color:#c8dde7; margin-top:6px; }
+#forecast #projection {display:block; color:var(--mint); font-size:.88rem; margin:4px 0 12px; font-weight:680; }
+#forecast .failure, #forecast #projection.failure { color: #ff9e76; }
+@media(max-height:620px){
+  #forecast fieldset { padding:5px 0; }
+  #forecast small { margin-top:3px; }
+  #forecast p, #forecast #projection { font-size:.8rem; }
+}
 #settings header { display: grid; align-items: center; gap: 14px; }
 #heading {
   display: flex; align-items: center; gap: .38em; margin: 0;
@@ -364,6 +409,9 @@ button.primary:hover:enabled { background-color: #ffdc80; }
 .watch #actions [value=coast] { border-bottom: 3px solid #fac373; }
 .watch #actions [value=cool] { border-bottom: 3px solid #75e6cf; }
 .watch #actions [value=shed] { border-bottom: 3px solid #8bc8ff; }
+.watch #actions .draft { outline: 1px solid var(--mint); outline-offset:-4px; background-color:#1c4d50; }
+.watch #actions .draft:focus-visible { outline: 3px solid white; outline-offset: 2px; }
+.watch #actions [value=plan] { color: var(--mint); border-style: dashed; }
 .watch #actions button small { white-space: nowrap; }
 .watch #actions button:only-child { max-width: 165px; }
 .watch #actions { justify-content: flex-end; }
@@ -386,7 +434,6 @@ button.primary:hover:enabled { background-color: #ffdc80; }
   .island #actions { min-width: 244px; }
   .island #dispatch { width: auto; }
   .watch #actions button:only-child { max-width: none; }
-  .watch #actions:has([value=shed]) button:last-child { grid-column: 1/-1; }
   .watch #actions:has(:only-child) { min-width: 128px; }
 }
 @media (max-width: 620px) {
@@ -408,9 +455,23 @@ button.primary:hover:enabled { background-color: #ffdc80; }
   --band: #ffcd57;
   position: absolute; pointer-events: none; transform: translate(-50%,-50%);
   width: clamp(68px, 11vmin, 124px); aspect-ratio: 1;
-  background: conic-gradient(from -48deg, var(--band) var(--turn,0deg), #f7fcff66 0);
-  border-radius: 50%; mask: radial-gradient(closest-side, transparent 90%, black 92% 98%, transparent 100%);
+  filter: drop-shadow(0 1px 2px #051b2caa);
 }
+#grip i, #grip b {
+  position: absolute; inset: 0; border-radius: 50%;
+  mask: radial-gradient(closest-side, transparent 90%, black 92% 98%, transparent 100%);
+}
+#grip i { background: conic-gradient(var(--band) var(--turn,0deg), #f7fcff61 0); }
+#grip b {
+  inset: -7px; transform: scale(var(--give,1));
+  background: conic-gradient(transparent var(--start), var(--mint) 0 var(--end), transparent 0);
+}
+#grip::after {
+  content: attr(data-action); position: absolute; top: 50%; left: 100%;
+  margin-left: 9px; color: #fff; background: #0d2033db; font: 700 .82rem var(--mono);
+  border-radius: 4px; padding: .17em .36em; transform: translateY(-50%);
+}
+#grip.active::after, #grip.window::after { display: none; }
 #grip.window { --band: var(--mint); }
 #actions button[value=drive] { min-width: 86px; touch-action: none; user-select: none; border-color: var(--mint); }
 #actions button[value=auto] { min-width: 53px; }

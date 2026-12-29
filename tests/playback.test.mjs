@@ -93,12 +93,14 @@ test('an outage can be scrubbed in the visor without advancing the live battery 
   const recorder=flightRecorder(),state=createShift();
   const storm=state.storm=createStorm(()=>.99);
   state.phase='storm';
+  state.rotorTurns=2.5;
   stormAction(storm,'start');
   stormAction(storm,'skip');
   recorder.remember(state,1);
   stormAction(storm,'shed');
   recorder.remember(state,1.01);
   advanceStorm(storm,2);
+  state.rotorTurns=4;
   recorder.remember(state,3.01);
   const live=structuredClone(storm);
   recorder.open(false);
@@ -106,6 +108,7 @@ test('an outage can be scrubbed in the visor without advancing the live battery 
   recorder.seek(.51);
   const replay=recorder.sample().state;
   assert.equal(replay.replayAngle,3);
+  assert.equal(replay.rotorTurns,2.875);
   assert.deepEqual(replay.storm.live,[0,1,1]);
   assert.ok(replay.storm.flywheel>storm.flywheel && replay.storm.flywheel<100);
   replay.storm.live.fill(1);

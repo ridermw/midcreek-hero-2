@@ -1,10 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advanceStorm, createStorm, stormAction, stormControls } from '../game/storm.mjs';
+import { advanceStorm, createStorm, previewStorm, stormAction, stormControls, wheelTurns } from '../game/storm.mjs';
 
 const hot = () => createStorm(() => .99);
 const orders = ['coast', 'cool', 'shed'];
 const routes = orders.flatMap(a => orders.flatMap(b => orders.map(c => [a, b, c])));
+
+test('the wheel runs at decision time and follows stored energy through discharge and recharge', () => {
+  const s = hot();
+  stormAction(s, 'start');
+  stormAction(s, 'skip');
+  const before = structuredClone(s);
+  assert.equal(wheelTurns(100, 100, .5), .5);
+  assert.deepEqual(s, before);
+  stormAction(s, 'cool');
+  let revolutions = 0;
+  for (let i = 0; i < 90; i++) {
+    const from = s.flywheel;
+    advanceStorm(s, 1 / 60);
+    revolutions += wheelTurns(from, s.flywheel, 1 / 60);
+  }
+  assert.ok(Math.abs(revolutions - 1) < 1e-9);
+  assert.equal(wheelTurns(0, 0, 4), 0);
+  assert.equal(wheelTurns(0, 100, 4), 8 / 3);
+});
 
 function forecast(mask, a, b) {
   const draws = Array.from({ length: 6 }, (_, i) => mask & (1 << i) ? .75 : .25);
@@ -117,6 +136,47 @@ test('small frames, long frames and fast-forward agree through every trip and fi
   }
 });
 
+test('plan readings match each live cut before recharging, including trips and the final grade', () => {
+  for (const route of routes) {
+    const s = hot(), before = structuredClone(s);
+    const cuts = previewStorm(s, route);
+    assert.deepEqual(s, before);
+    stormAction(s, 'start');
+    for (let i = 0; i < route.length; i++) {
+      stormAction(s, 'skip');
+      assert.deepEqual(previewStorm(s, Object.freeze(route.slice(i))), cuts.slice(i));
+      stormAction(s, route[i]);
+      advanceStorm(s, s.remaining);
+      const { stage, phase, service, charge, temp } = s;
+      if (phase === 'recovery' && stage < 3) {
+        assert.deepEqual(cuts[i], { stage, phase, service, charge, temp });
+        continue;
+      }
+      if (phase === 'recovery') stormAction(s, 'skip');
+      assert.deepEqual(cuts[i], { stage, phase: s.phase, service, charge, temp, score: s.score, grade: s.grade });
+      assert.equal(cuts.length, i + 1);
+      assert.deepEqual(previewStorm(s, orders), []);
+      break;
+    }
+  }
+});
+
+test('preview never supplies an order, skips a gap or replaces a committed cut', () => {
+  const s = hot(), cuts = previewStorm(s, orders);
+  assert.deepEqual(previewStorm(s, []), []);
+  assert.deepEqual(previewStorm(s, ['coast']), cuts.slice(0, 1));
+  assert.deepEqual(previewStorm(s, ['coast', 'skip', 'shed']), cuts.slice(0, 1));
+  stormAction(s, 'start');
+  advanceStorm(s, 2);
+  assert.deepEqual(previewStorm(s, orders), cuts);
+  stormAction(s, 'skip');
+  stormAction(s, 'coast');
+  advanceStorm(s, 1.5);
+  const live = structuredClone(s);
+  assert.deepEqual(previewStorm(s, orders.slice(1)), cuts.slice(1));
+  assert.deepEqual(s, live);
+});
+
 test('holding either service or reserve equal rewards preserving more of the other', () => {
   const saved = run(forecast(0, 2, 1), ['coast', 'coast', 'shed']);
   const spent = run(forecast(0, 2, 1), ['coast', 'cool', 'shed']);
@@ -132,9 +192,9 @@ test('holding either service or reserve equal rewards preserving more of the oth
   for (const s of [saved, spent, oneCut, twoCuts]) assert.equal(s.phase, 'won');
 });
 
-test('every generated storm has multiple solutions, but no fixed dispatch wins them all', t => {
+test('every generated storm has an attainable par and multiple solutions, but no universal dispatch', t => {
   // Exhaust the duration and heat draws and both shuffle draws.
-  const forecasts = new Set(), leaders = new Set(), grades = new Set();
+  const forecasts = new Set(), leaders = new Set(), grades = new Map();
   const common = new Set(routes);
   let fewest = Infinity, most = 0, lowestBest = 100, highestBest = 0;
   for (let mask = 0; mask < 64; mask++) for (let a = 0; a < 3; a++) for (let b = 0; b < 2; b++) {
@@ -145,7 +205,9 @@ test('every generated storm has multiple solutions, but no fixed dispatch wins t
     const wins = [];
     for (const route of routes) {
       const s = run(structuredClone(start), route);
+      assert.equal(s.par, start.par);
       if (s.phase === 'lost') {
+        assert.equal(s.grade, 'F');
         common.delete(route);
         continue;
       }
@@ -154,18 +216,27 @@ test('every generated storm has multiple solutions, but no fixed dispatch wins t
       assert.ok(s.charge > 0 && s.charge <= 100 && s.temp < 40);
       const idle = s.forecast.reduce((n, f, i) => n + (route[i] === 'shed' ? f.seconds : 0), 0);
       assert.equal(s.loss, idle);
-      wins.push({ route, score: s.score });
-      grades.add(s.grade);
+      wins.push({ route, score: s.score, grade: s.grade });
     }
     assert.ok(wins.length >= 2, key);
     const best = Math.max(...wins.map(w => w.score));
-    for (const w of wins) if (w.score === best) leaders.add(w.route[0]);
+    assert.equal(start.par, best, key);
+    for (const { route, score, grade } of wins) {
+      const deficit = best - score;
+      if (!deficit) leaders.add(route[0]);
+      assert.equal(grade === 'A+', deficit === 0);
+      if (grades.has(deficit)) assert.equal(grade, grades.get(deficit));
+      grades.set(deficit, grade);
+    }
     fewest = Math.min(fewest, wins.length);
     most = Math.max(most, wins.length);
     lowestBest = Math.min(lowestBest, best);
     highestBest = Math.max(highestBest, best);
   }
-  t.diagnostic(`${forecasts.size} forecasts · ${fewest}–${most} winning routes · best scores ${lowestBest}–${highestBest} · ${[...grades]}`);
+  const scale = [...grades].sort(([a], [b]) => a - b).map(([, grade]) => grade);
+  assert.deepEqual(scale.filter((grade, i) => grade !== scale[i - 1]), ['A+', 'A', 'B', 'C']);
+  assert.deepEqual([lowestBest, highestBest], [71, 83]);
+  t.diagnostic(`${forecasts.size} forecasts · ${fewest}–${most} winning routes · par ${lowestBest}–${highestBest}`);
   assert.equal(common.size, 0);
   assert.deepEqual(leaders, new Set(orders));
 });

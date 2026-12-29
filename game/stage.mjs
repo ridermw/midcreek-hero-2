@@ -27,6 +27,7 @@ import { indirectLight } from './radiance.mjs';
 import { createHandset } from './handset.mjs';
 import { createHandover } from './handover.mjs';
 import { createWeather } from './weather.mjs';
+import { createBufferBank } from './buffer.mjs';
 
 const { clamp, smoothstep } = MathUtils;
 
@@ -112,9 +113,11 @@ function luminaires(scene, compact, illumination) {
       fault.intensity=2.7+flash*47;
       const recovering=storm.phase==='recovery';
       const sweep=4-storm.remaining;
-      bridge.position.set(recovering?Math.min(7,-5.2+sweep*4.5):-5.6,1.37,1.64);
+      const braking=storm.stage===2&&!recovering;
+      bridge.position.set(recovering?Math.min(7,-5.2+sweep*4.5):braking?-1.55:-5.6,
+        braking?2.16:1.37,braking?3.27:1.64);
       bridge.color.setHex(storm.phase==='lost'?0xff6039:storm.power>.5?0x84eeff:0xffba50);
-      bridge.intensity=recovering?3.51*Math.max(0,1-sweep*.23):.88;
+      bridge.intensity=recovering?3.51*Math.max(0,1-sweep*.23):braking?2.1+storm.flywheel*.019:.88;
     } else if(circuit){
       const {grid}=state;
       const trip=grid.phase==='tripped'||grid.phase==='locked';
@@ -271,6 +274,7 @@ export async function createStage(canvas,map,marker,context) {
   const path=routeLines(hall);
   const alarm=beacon(marker,lens,canvas);
   const substation=createSubstation(scene);
+  const buffer=createBufferBank(scene);
   await yieldFrame();
   let lastMap, current, upper, lower, ratio, frames=0, late=0, cool=0;
 
@@ -339,6 +343,7 @@ export async function createStage(canvas,map,marker,context) {
     const time=reduced?0:ms/1000;
     const restored=fixed?reduced?10:Math.max(0,time-(state.restoredAt??time)):Infinity;
     const circuit=substation(state,time,dt);
+    buffer.update(state);
     if(circuit) {
       const pressing=circuit.pulse>0&&circuit.pulse<1;
       crew.update({...state,grid:state.grid??state.storm,phase:pressing?'work':'repair',progress:circuit.pulse,step:0},
@@ -346,7 +351,8 @@ export async function createStage(canvas,map,marker,context) {
     } else crew.update(state,job,time,dt);
     const moving=lens.follow(state,job,time,dt,crew.visor);
     const eye=Boolean(state.patrol)&&!lens.transitioning();
-    const ceilingVisible=eye||usesVisor(state)||state.replayAngle===1||lens.watchLevel();
+    const interior=eye||usesVisor(state)||lens.watchLevel();
+    const ceilingVisible=interior||state.replayAngle===1;
     if(ceilingVisible)lens.camera.layers.enable(2);
     else lens.camera.layers.disable(2);
     if(eye)lens.camera.layers.enable(3);
@@ -356,9 +362,9 @@ export async function createStage(canvas,map,marker,context) {
     mainRow.visible=hall.visible=station==null;
     exhaust.visible=Boolean(state.patrol);
     damage.visible=!circuit;
-    foreground.visible=eye||usesVisor(state)||lens.watchLevel()||!lens.transitioning()&&station==null && lens.camera.position.y>2.26 && !(job.type==='fire'&&
+    foreground.visible=interior||!lens.transitioning()&&station==null && lens.camera.position.y>2.26 && !(job.type==='fire'&&
       (phase==='repair'||phase==='work'));
-    otherAisles.visible=eye||lens.watchLevel()||!lens.transitioning()&&station==null && lens.camera.position.y>3.84 &&
+    otherAisles.visible=interior||!lens.transitioning()&&station==null && lens.camera.position.y>3.84 &&
       !(inspect!=null||phase==='repair'||phase==='work'||phase==='walk');
     const scan=scanner(state,job,time,dt);
     lights(state,job,time,dt,restored,scan,circuit,lens.camera);
@@ -399,9 +405,9 @@ export async function createStage(canvas,map,marker,context) {
   }
   const pin=new Vector3();
   function contact(state,job) {
-    if(usesVisor(state)&&job.action==='Suppress'&&state.progress>.24)return;
     controlPoint(pin,state,job);
-    return lens.project(pin.x,pin.y,pin.z);
+    const point=lens.project(pin.x,pin.y,pin.z);
+    if(Math.abs(point[2])<=1&&point[0]>=0&&point[0]<=canvas.clientWidth&&point[1]>=0&&point[1]<=canvas.clientHeight)return point;
   }
   return {
     draw, resize, pickRack, contact, ripple, orbit:lens.orbit, home:lens.home,tug:looms.tug,

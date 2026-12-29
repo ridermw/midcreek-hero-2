@@ -1032,6 +1032,9 @@ function equipment(parent) {
   // Each tool's origin is its business end, not the centre of the glove.
   return {
     'Close valve':part(parent,'Valve key',p=>{
+      p.bar(steel(0x606968),.034,[0,0,.009],[0,0,-.037],12);
+      p.bar(alloy,.035,[0,0,.008],[0,0,.001],12);
+      p.bar(amber,.0345,[0,0,-.022],[0,0,-.016],12);
       p.bar(alloy,.022,[0,0,0],[0,0,-.092],8);
       p.bar(rail,.014,[-.151,0,-.092],[.151,0,-.092]);
       for (const s of sides) p.bar(coral,.018,[s*.071,0,-.092],[s*.158,0,-.092]);
@@ -1440,6 +1443,7 @@ function workHands(root,tools,p,state,target,pelvis,job) {
   switch (p.tool) {
     case 'Close valve': {
       const stroke = ease(.18,.74,t);
+      tip.z=.264;
       q.multiply(rot(0,0,.68*sin(stroke*3*tau-.5)));
       grip.set(-.111,0,-.092);
       paired = true;
@@ -1508,7 +1512,7 @@ function workHands(root,tools,p,state,target,pelvis,job) {
   }
   const center = local(root,tip).addScaledVector(grip.clone().applyQuaternion(q),scale);
   if (tool) {
-    const draw = ease(.12,1,p.reach);
+    const draw = ease(.12,.79,p.reach);
     const stowed = pelvis.position.clone().add(v(-.262,.003,.094));
     center.lerp(stowed,1-draw);
     center.y += .087*sin(draw*PI);

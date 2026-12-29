@@ -103,7 +103,7 @@ function panel(g, display) {
   };
   if (g.phase === 'stable') {
     const path = g.route === 'bypass' ? 'Bypass' : 'Staged start';
-    return ['Hall restored', `${path} · ${Math.round(g.charge)}% reserve · ${g.loss} lost units`, []];
+    return ['Hall restored', `${path} · ${Math.round(g.charge)}% reserve · ${g.trips} of 3 trips`, []];
   }
   if (g.phase==='locked') {
     return ['Protection lockout','Third overload. Restart and let each surge settle.',[]];

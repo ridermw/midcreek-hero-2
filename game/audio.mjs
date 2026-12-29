@@ -873,6 +873,10 @@ function createScene(ctx) {
         voice(ui,1620,-25,.19,{q:1.8});
         pip(659,.025); pip(988,.112); break;
       case 'menu': clack(ui,485,-26); break;
+      case 'detent':
+        clack(crew,random(298,347),-31);
+        voice(crew,random(1400,1980),-35,.048,{q:3,to:2310,delay:.018});
+        break;
       case 'splash':
         voice(rack,random(1400,2400),-24,.16,{q:.64,to:3600,attack:.007});
         bead(rack,random(650,970),-25,.013);

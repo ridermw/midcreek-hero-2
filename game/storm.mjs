@@ -3,6 +3,7 @@
 // Clock runs in warning/outage/recovery only. "skip" stops at the next choice or result.
 // stage: 1–3; time, remaining: elapsed watch / remaining phase seconds.
 // forecast: [{seconds, heat}]; flywheel, charge, service, score: 0–100.
+// par is the highest winning score for the entire forecast.
 // power is the utility feed (not server output); event is the current status heading.
 
 const warning = 4, recovery = 4, limit = 40, minimum = 80;
@@ -13,9 +14,17 @@ const policies = {
   shed: { label: '2 on · Shed', draw: 4, hint: 'One bank idle until utility power returns.' },
 };
 
-function reset(forecast) {
+// A charged rotor keeps turning while the operator considers an order.
+// Integrate speed = sqrt(E/Emax) over the visible interval, not the
+// dispatch clock: a skipped cut must not teleport the rotor.
+export function wheelTurns(before, after, seconds) {
+  const a = Math.sqrt(before / 100), b = Math.sqrt(after / 100);
+  return a + b ? seconds * 2 / 3 * (a + b - a * b / (a + b)) : 0;
+}
+
+function reset(forecast, par = 0) {
   return {
-    forecast, work: forecast.reduce((n, f) => n + 3 * f.seconds, 0),
+    forecast, par, work: forecast.reduce((n, f) => n + 3 * f.seconds, 0),
     phase: 'brief', stage: 1, time: 0, remaining: 0, origin: null, plan: null,
     power: 1, live: [1, 1, 1], charge: 100, flywheel: 100, temp: 22, rain: .15, flash: 0,
     loss: 0, service: 100, score: 0, grade: '',
@@ -33,7 +42,9 @@ export function createStorm(random = Math.random) {
     const j = Math.floor(random() * (i + 1));
     [forecast[i], forecast[j]] = [forecast[j], forecast[i]];
   }
-  return reset(forecast);
+  const s = reset(forecast);
+  s.par = bestScore(fork(s));
+  return s;
 }
 
 const front = s => s.forecast[s.stage - 1];
@@ -97,7 +108,8 @@ function finish(s, trip) {
   const won = !trip && s.service >= minimum;
   enter(s, won ? 'won' : 'lost');
   s.score = Math.round(.8 * s.service + .2 * s.charge);
-  s.grade = !won ? 'F' : s.score >= 80 ? 'A+' : s.score >= 75 ? 'A' : s.score >= 70 ? 'B' : 'C';
+  const deficit = s.par - s.score;
+  s.grade = !won ? 'F' : deficit === 0 ? 'A+' : deficit <= 3 ? 'A' : deficit <= 7 ? 'B' : 'C';
   s.event = trip || (won ? `Storm passed · ${s.grade}` : 'Service missed');
   if (trip === 'Heat trip') s.hint = '40°C shut the hall. Cool earlier or shed a bank.';
   else if (trip) s.hint = 'The battery ran dry. Shed a bank on a long cut.';
@@ -171,7 +183,7 @@ export function stormAction(s, id) {
   if (!stormControls(s).some(c => c.id === id)) return s;
   if (id === 'start') warn(s);
   else if (id === 'skip') advanceStorm(s, 60);
-  else if (id === 'retry') Object.assign(s, reset(s.forecast));
+  else if (id === 'retry') Object.assign(s, reset(s.forecast, s.par));
   else {
     s.plan = dispatch(s, id);
     enter(s, 'outage', s.plan.duration);
@@ -182,4 +194,41 @@ export function stormAction(s, id) {
     s.hint = policies[id].hint;
   }
   return s;
+}
+
+// Only the bank vector is changed in place. Forecast, plan and origin are read-only.
+const fork = s => ({ ...s, live: [...s.live] });
+
+function toDecision(s) {
+  if (s.phase === 'brief') stormAction(s, 'start');
+  if (s.remaining) stormAction(s, 'skip');
+  return s.phase === 'decision';
+}
+
+function bestScore(s) {
+  if (!toDecision(s)) return s.phase === 'won' ? s.score : 0;
+  let best = 0;
+  for (const { id, disabled } of stormControls(s)) {
+    if (!disabled) best = Math.max(best, bestScore(stormAction(fork(s), id)));
+  }
+  return best;
+}
+
+// Order IDs from the next decision, stopping at the first gap or result.
+// Each {stage, phase, service, charge, temp} samples the cut before recharge.
+// phase is recovery, or won/lost with score and grade from the actual finish.
+export function previewStorm(s, remainingOrders = []) {
+  const sim = fork(s), cuts = [];
+  toDecision(sim);
+  for (const id of remainingOrders) {
+    if (sim.phase !== 'decision') break;
+    stormAction(sim, id);
+    if (sim.phase !== 'outage') break;
+    advanceStorm(sim, sim.remaining);
+    const { stage, phase, service, charge, temp } = sim;
+    const cut = { stage, phase, service, charge, temp };
+    if (!toDecision(sim)) Object.assign(cut, { phase: sim.phase, score: sim.score, grade: sim.grade });
+    cuts.push(cut);
+  }
+  return cuts;
 }

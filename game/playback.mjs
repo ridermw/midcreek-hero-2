@@ -6,13 +6,13 @@ const seconds=18, fps=30;
 const slots=fps*seconds+1;
 const period=1/fps;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-const fields=['player','lane','cycle','progress','speed','distance','pressure','shock','wet','heading','elapsed'];
+const fields=['player','lane','cycle','progress','speed','distance','pressure','shock','wet','heading','elapsed','rotorTurns'];
 const patrolFields=['x','z','vx','vz','pitch','yaw','speed','cycle','distance'];
 const gridFields=['spin','power','frequency','voltage','temp','charge','surge','demand'];
 const stormFields=['time','remaining','flash','rain','charge','power','temp','flywheel','loss','service'];
 const gaitFields=['time','beat','d','acceleration'];
 const cuts=['phase','index','step','route','collecting','station','inspect','scan','traced','surveyed',
-  'ponytail','reduced','zoom','errors','attempted','precision','prepared','restoredAt','visor'];
+  'ponytail','reduced','zoom','errors','attempted','precision','prepared','restoredAt','visor','handsOn'];
 
 // A switch, survey or repair can change between two ordinary motion samples.
 // Capture that instant even at high frame rates, and never blend across it.

@@ -110,14 +110,21 @@ export function createLens(canvas) {
       const drop=next==='outage'?MathUtils.smoothstep(u,0,.53):next==='recovery'?1-MathUtils.smoothstep(u,0,1):0;
       const approach=next==='warning'?MathUtils.smoothstep(u,.32,1):next==='brief'?0:1;
       const endX=stage===1?-.51:stage===2?1.76:4.09;
-      const eyeX=reduced?1.78:mix(1.83,endX,approach)+drop*2.69;
-      const eyeY=reduced?1.43:mix(1.69,.82,drop);
-      const aimX=reduced?-4.43:mix(-5.04,endX-2.25,drop);
-      const aimY=reduced?1.42:mix(1.73,.616,drop);
-      const speed=!below||yaw===undefined||reduced||state.replaying?0:6;
-      camera.position.set(spring(0,camera.position.x,eyeX,dt,speed),spring(1,camera.position.y,eyeY,dt,speed),2.88);
-      aim.set(spring(4,aim.x,aimX,dt,speed),spring(5,aim.y,aimY,dt,speed),1.164);
-      camera.fov=limit((compact?83:56)/state.zoom,compact?63:39,94);
+      const elapsed=storm.origin?storm.time-storm.origin.time:0;
+      // Track a full discharge on the middle front, then pull back along
+      // the live trench. Reduced motion keeps the original wide view.
+      const wheel=stage!==2||reduced?0:next==='warning'?MathUtils.smoothstep(u,.31,.98):
+        next==='decision'?1:next==='outage'?1-MathUtils.smoothstep(elapsed,2.36,4.61):0;
+      const eyeX=reduced?1.78:mix(mix(1.83,endX,approach)+drop*2.69,-.67,wheel);
+      const eyeY=reduced?1.43:mix(mix(1.69,.82,drop),1.52,wheel);
+      const aimX=reduced?-4.43:mix(mix(-5.04,endX-2.25,drop),-2.023,wheel);
+      const aimY=reduced?1.42:mix(mix(1.73,.616,drop),1.401,wheel);
+      const speed=!below||yaw===undefined||reduced||state.replaying?0:7;
+      camera.position.set(spring(0,camera.position.x,eyeX,dt,speed),spring(1,camera.position.y,eyeY,dt,speed),
+        spring(2,camera.position.z,mix(2.88,compact?1.17:1.84,wheel),dt,speed));
+      aim.set(spring(4,aim.x,aimX,dt,speed),spring(5,aim.y,aimY,dt,speed),
+        spring(6,aim.z,mix(1.164,4.31,wheel),dt,speed));
+      camera.fov=limit(((compact?83:56)-wheel*(compact?6:2))/state.zoom,compact?63:39,94);
       camera.lookAt(aim);
       camera.rotateY(orbitX*.73);
       camera.rotateX(-orbitY*.73);
@@ -125,7 +132,7 @@ export function createLens(canvas) {
       camera.updateMatrixWorld();
       watchLevel=true;
       yaw=0;
-      return !reduced&&(Math.abs(camera.position.x-eyeX)+Math.abs(aim.x-aimX)>.006);
+      return !reduced&&(Math.abs(camera.position.x-eyeX)+Math.abs(aim.x-aimX)+Math.abs(aim.z-mix(1.164,4.31,wheel))>.006);
     }
     const fire = job.type==='fire';
     const release=fire && state.step===1 && working;

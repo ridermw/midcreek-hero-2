@@ -1,15 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createShift, incident } from '../game/shift.mjs';
+import { lockBand } from '../game/instruments.mjs';
 import { driveFor, driveStep, stroke } from '../game/drive.mjs';
 import { canStand, patrolStep, resetPatrol, steer, stopPatrol } from '../game/patrol.mjs';
 
+function advanceDrive(drive,frames=60){
+  for(let i=0;i<frames;i++)driveStep(drive,1/60);
+  return drive.travel;
+}
+
 test('a seated tool waits for effort, coasts on release, and finishes without more input',()=>{
   const drive=driveFor(incident(createShift()));
-  for(let i=0;i<30;i++)driveStep(drive,1/60);
-  const seated=drive.travel;
-  for(let i=0;i<30;i++)driveStep(drive,1/60);
-  assert.equal(drive.travel,seated);
+  const seated=advanceDrive(drive,30);
+  assert.equal(advanceDrive(drive,30),seated);
   stroke(drive,0,0,Math.PI*.6);
   driveStep(drive,1/60);
   const pushed=drive.travel;
@@ -17,8 +21,7 @@ test('a seated tool waits for effort, coasts on release, and finishes without mo
   driveStep(drive,1/60);
   assert.ok(drive.travel>pushed);
   drive.finish=true;
-  for(let i=0;i<60;i++)driveStep(drive,1/60);
-  assert.equal(drive.travel,1);
+  assert.equal(advanceDrive(drive),1);
 });
 
 test('one shaft follows the same clock at 30 Hz and 120 Hz',()=>{
@@ -43,6 +46,80 @@ test('a reset lifts the transfer handle while a replacement filter slides down',
     stroke(drive,0,sign*.22,0);
     assert.ok(driveStep(drive,.05)>stop);
   }
+});
+
+test('each challenge control has a reachable drag and a usable held release window',()=>{
+  const gestures={
+    'Close valve':[0,0,Math.PI], 'Fit seal':[0,0,2.25], 'Tighten clamp':[0,0,2.5],
+    'Clear vent':[.3,0], 'Change filter':[0,.23], 'Spin up fan':[0,0,2.6],
+    'Use backup':[0,.19], 'Reset feed':[0,-.19], 'Boot switch':[0,.14],
+    'Isolate rack':[0,0,Math.PI/2], 'Suppress':[0,.15],
+  };
+  for(const roll of [.01,.99]){
+    const state=createShift(true,true,()=>roll);
+    for(const index of state.jobs.keys())for(const step of [0,1]){
+      Object.assign(state,{index,step});
+      const job=incident(state),{start,end}=lockBand(state);
+      const [dx,dy,angle=0]=gestures[job.solution];
+      const hand=driveFor(job),button=driveFor(job);
+      advanceDrive(hand,15);
+      for(let i=0;i<18;i++){
+        stroke(hand,(i<9?dx:-dx)/18,dy/18,angle/18);
+        driveStep(hand,1/60);
+      }
+      assert.ok(hand.travel>=start&&hand.travel<=end,job.solution);
+      button.held=true;
+      let inBand=0;
+      for(let i=0;i<60;i++){
+        driveStep(hand,1/30);
+        const t=driveStep(button,1/30);
+        if(t>=start&&t<=end)inBand++;
+      }
+      assert.ok(hand.travel>=start&&hand.travel<=end,job.solution+' after coasting');
+      assert.ok(inBand/30>=.25,job.solution+' held');
+      assert.equal(button.travel,.87,job.solution);
+    }
+  }
+});
+
+test('a vertical swipe cannot turn a collar or brush the vent',()=>{
+  for(const solution of ['Clear vent','Tighten clamp']){
+    const drive=driveFor({solution});
+    const seated=advanceDrive(drive);
+    stroke(drive,0,.4,0);
+    assert.equal(advanceDrive(drive),seated);
+  }
+});
+
+test('a ratchet catches the same tooth across split and coalesced turns',()=>{
+  function turn(events){
+    const clamp=driveFor({solution:'Tighten clamp'});
+    advanceDrive(clamp,15);
+    for(let i=0;i<events;i++){
+      stroke(clamp,0,0,-1.4/events);
+      driveStep(clamp,1/60);
+    }
+    advanceDrive(clamp);
+    assert.ok(clamp.detent>1);
+    return clamp.travel;
+  }
+  assert.ok(Math.abs(turn(1)-turn(18))<1e-8);
+});
+
+test('a plunger unloads on early release without losing travel, then snaps through',()=>{
+  const drive=driveFor({solution:'Boot switch'});
+  stroke(drive,0,.07);
+  const before=advanceDrive(drive);
+  stroke(drive,0,.01);
+  driveStep(drive,1/60);
+  assert.ok(drive.load>.5);
+  const compressed=advanceDrive(drive);
+  assert.ok(drive.load<.01&&compressed>before);
+  stroke(drive,0,-.1);
+  assert.equal(advanceDrive(drive),compressed);
+  stroke(drive,0,.01);
+  assert.ok(advanceDrive(drive)-compressed>4*(compressed-before));
+  assert.equal(drive.detent,1);
 });
 
 test('the observer can walk along the row, cannot cross a rack, and stops on pause',()=>{
