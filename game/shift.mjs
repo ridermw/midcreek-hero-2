@@ -1,3 +1,5 @@
+import { instruments, lockBand } from './instruments.mjs';
+
 export const faults = {
   coolant: {
     name:'Coolant leak', readings:[100,30,60,90],
@@ -48,13 +50,6 @@ const variants={
   thermal:{step:0,label:'Change filter',other:['Clear vent','Spin up fan'],clue:'Inlet clear. The filter is clogged.'},
   power:{step:0,label:'Reset feed',other:['Use backup','Boot switch'],clue:'Primary feed ready. Backup locked out.'},
 };
-const signs={
-  coolant:['Split at the joint.','Seal sound. Collar shifted.'],
-  thermal:['Airflow low. Intake blocked.','Airflow low. Intake clear.'],
-  power:['Primary line tripped.','Primary stable. Backup locked.'],
-  fire:['Panel lit. Zone evacuated.'],
-};
-
 export function createShift(ponytail = true, challenge = false, random = Math.random) {
   const jobs=challenge ? [...training, ['thermal',0], ['coolant',1]] : training;
   if (challenge) {
@@ -90,12 +85,12 @@ export function incident(state) {
     ? ['Change filter','Spin up fan'] : state.challenge&&type==='coolant'&&state.step
       ? ['Tighten clamp','Start pump'] : distractors;
   const telemetry=signatures[type][Number(alternate)][state.step];
-  const symptom=state.step && type!=='coolant'?telemetry:signs[type][Number(alternate)];
+  const sample=instruments[type][Number(alternate)][state.step];
   const order=state.order[state.index][state.step];
   const choices=order>=3 ? [...other].reverse() : [...other];
   choices.splice(order%3,0,solution);
   const target=type==='fire' ? -342 : bay*48+50;
-  return { ...fault,type,bay,target,rack:`B${String(bay+7).padStart(2,'0')}`,clue,choices,solution,action,alternate,telemetry,symptom };
+  return { ...fault,type,bay,target,rack:`B${String(bay+7).padStart(2,'0')}`,clue,choices,solution,action,alternate,telemetry,sample,symptom:sample.caption };
 }
 
 export function routes(state) {
@@ -148,7 +143,8 @@ export function advancePlant(state, seconds) {
 export function calibrate(state, setpoint) {
   if (state.phase!=='work' || state.attempted) return;
   state.attempted=true;
-  const hit=setpoint==null ? state.progress>=.46 && state.progress<=.76 : setpoint===calibration(state).value;
+  const {start,end}=lockBand(state);
+  const hit=setpoint==null ? state.progress>=start && state.progress<=end : setpoint===calibration(state).value;
   if (hit) {
     state.precision=true;
     state.precise++;
@@ -161,21 +157,25 @@ export function calibrate(state, setpoint) {
 }
 
 export function calibration(state) {
-  const {type,alternate}=incident(state);
-  const [value,unit]={
-    coolant:alternate?[4.6,'bar']:[2.8,'bar'], thermal:alternate?[24,'°C']:[20,'°C'],
-    power:[480,'V'], fire:[0,'V'],
-  }[type];
+  const {type,sample}=incident(state);
+  const value=sample.target,unit={coolant:'bar',thermal:'°C',power:'V',fire:'V'}[type];
   const offset=value>=100?20:value<10?1:2;
   const choices=[value+offset,value+(value? -offset:2*offset)].map(n=>Math.round(n*10)/10);
   choices.splice(state.order[state.index][1-state.step]%3,0,value);
-  const clue={
+  const clue=state.challenge?sample.rule:{
     coolant:`Test at half of ${(value*2).toFixed(1)} bar.`,
     thermal:`Allow 4°C below the ${value+4}°C limit.`,
     power:'Two 240 V feeds in series.',
     fire:'The release needs a de-energized bus.',
   }[type];
   return {value,unit,choices,clue};
+}
+
+export function survey(state,bay) {
+  if(!state.patrol || state.patrol.z<=0 || !['ready','route','repair'].includes(state.phase))return false;
+  if(state.jobs[state.index][1]!==bay)return false;
+  state.surveyed=true;
+  return true;
 }
 
 export function callMarks(state) {
@@ -257,10 +257,10 @@ export function arrive(state) {
       state.step++;
       state.phase='repair';
     } else {
-      const {type,bay,target}=incident(state);
+      const {type,bay,target,alternate}=incident(state);
       const marks=callMarks(state);
       state.marks+=marks.score;
-      state.history.push({type,bay,target,errors:state.jobErrors,locked:state.locked,pressure:state.pressure,marks});
+      state.history.push({type,bay,target,alternate,errors:state.jobErrors,locked:state.locked,pressure:state.pressure,marks});
       state.phase=state.index+1===state.jobs.length?'done':'clear';
     }
   }

@@ -10,11 +10,11 @@ const telemetry=[
 
 export function switchboard(el, act) {
   const group=el('actions'), message=el('message');
-  let previous='', meterTime=0, previousHint='';
+  let previous='', meterTime=0, previousMessage='';
   function show(g,clock,force=false){
     if(!force && clock<meterTime)return;
     meterTime=clock+.1;
-    const read=[g.voltage,g.frequency,g.temp,g.charge];
+    const read=[g.voltage,g.frequency,g.temp,g.drill?Math.floor(g.charge):g.charge];
     if(force||!el('gauges').classList.contains('switches')) {
       el('gauges').className='switches';
       el('gauges').innerHTML=telemetry.map(([name,,color])=>
@@ -28,14 +28,17 @@ export function switchboard(el, act) {
         row.querySelector('i').style.width=Math.min(100,read[i]/max*100)+'%';
       }
     }
-    const status=g.drill ? 'Drill · '+g.loss+' bank-s · '+g.trips+'/3 trips' :
+    const status=g.drill ? (g.spin===null?'Drill':g.drill.name)+' · '+g.loss+' bank-s · '+g.trips+'/3 trips' :
       g.phase==='stable'?'Black start · '+g.banks+'/3 banks':
         'Black start · '+Math.ceil(g.demand)+' kW · '+g.trips+'/3 trips';
     if(el('call').textContent!==status)el('call').textContent=status;
-    if(previousHint!==g.hint||force) {
-      message.innerHTML=`<strong>${g.stage}</strong><small>${g.hint}</small>`;
+    const goal=g.drill&&g.phase!=='locked' ?
+      `<small>A+ at ${g.drill.par}. Add 1 per point below ${g.drill.reserveTarget}% reserve.</small>` : '';
+    const html=`<strong>${g.stage}</strong><small>${g.hint}</small>${goal}`;
+    if(previousMessage!==html||force) {
+      message.innerHTML=html;
       message.classList.toggle('bad',g.phase==='tripped'||g.phase==='locked');
-      previousHint=g.hint;
+      previousMessage=html;
     }
     const buttons=g.drill?drillControls(g):gridControls(g);
     if(g.phase==='stable'||g.phase==='locked')buttons.push(
@@ -66,8 +69,12 @@ export function switchboard(el, act) {
           const curve=['M3 14H77','M3 14H22l4-9 5 17 5-8H77','M3 14H13l4-9 5 17 5-8H42l4-9 5 17 5-8H77'][n];
           b.lastChild.innerHTML=`<svg aria-hidden="true" viewBox="0 0 80 26"><path d="${curve}"/></svg>`;
         }
-        b.setAttribute('aria-label',label+', '+detail);
       }else if(b.lastChild.textContent!==detail)b.lastChild.textContent=detail;
+      if(g.drill||echo>=0){
+        const spoken=detail.replace(/^(\d+) \+ (\d+) kW$/, '$1 kilowatts running, $2 kilowatts inrush');
+        const name=label+', '+spoken;
+        if(b.getAttribute('aria-label')!==name)b.setAttribute('aria-label',name);
+      }
       b.classList.toggle('primary',!disabled&&['reset','start','sync','again','release'].includes(id));
       b.classList.toggle('open',g.isolated['ABC'.indexOf(id)]===true);
       b.disabled=Boolean(disabled);

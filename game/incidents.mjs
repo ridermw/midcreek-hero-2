@@ -522,14 +522,16 @@ function coolant(parent, kit) {
   water.impact = { value:new THREE.Vector2() };
   water.drip = { value:-1 };
   water.strikes = { value:null };
-  return ({ a, b, t, x, errors, archive, pressure: strain }) => {
+  return ({ a, b, t, x, errors, archive, alternate, pressure: strain }) => {
     const close = ramp(.18, .74, a);
     const fit = ramp(.22, .74, b);
     wheel.rotation.z = .49 - tau * 1.23 * close;
-    gauge.rotation.z = -.35 + 4.2 * close;
-    seal.position.z = .181 + .122 * (1 - fit);
-    seal.rotation.y = 1.2 * (1 - fit);
-    const pressure = (1 - ramp(.26, .83, a)) * (1 + .17 * strain);
+    const bar = alternate ? 4.6 : 2.8;
+    gauge.rotation.z = 3.85 - bar*.81 * (1-close);
+    seal.position.z = .181 + (alternate ? .023 : .122) * (1 - fit);
+    seal.rotation.y = (alternate ? -.59 : 1.2) * (1 - fit);
+    seal.rotation.z = alternate ? -.18*(1-fit) : 0;
+    const pressure = (1 - ramp(.26, .83, a)) * (1 + .17 * strain) * sqrt(bar/2.8);
     const range = pressure * flight(.46, .44 * pressure);
     landing.set(-.35 * range, .21 + 1.7 * range);
     water.impact.value.set(landing.x - slick.position.x, landing.y - slick.position.z);
@@ -551,7 +553,7 @@ function coolant(parent, kit) {
     status.setHex(fit > .9 ? good : close > .85 ? yellow : bad);
     if (pressure > 0) spray(kit.drops, x, t, pressure, kit.seeds, landing);
     park(archive);
-    seal.visible = !archive && b > .18;
+    seal.visible = !archive && (alternate || b > .18);
   };
 }
 
@@ -635,12 +637,26 @@ function thermal(parent, kit) {
   }
   const wheel = rotor.build(fan, kit.finish, 0, 0, .192);
   const filter = film(fan, kit, .51, .51, 0, 0, .21, lint);
+  const cartridge = new Assembly();
+  for (const s of [-1,1]) {
+    cartridge.box(nickel, s*.258, 0, 0, .021, .5, .024);
+    cartridge.box(steel, 0, s*.256, 0, .538, .023, .024);
+  }
+  for(let i=0;i<34;i++) {
+    cartridge.box(i%2?0xa69370:0x726853, -.24+i*.01455, 0, .002, .0144, .486, .007);
+  }
+  cartridge.box(yellow,0,-.23,.025,.163,.036,.033,.006);
+  const drawer = cartridge.build(fan,kit.finish,0,0,.263);
   const residue = film(parent, kit, 1.05, .59, 0, .006, .451, specks, true);
-  return ({ a, b, t, dt, x, errors, reduced, archive, pressure, after }) => {
+  return ({ a, b, t, dt, x, errors, reduced, archive, alternate, pressure, after }) => {
     const clear = ramp(.17, .8, a), spin = ramp(.23, .84, b);
     const speed = (1 - clear) * (1.54 + 1.12*sin(6*t)) + spin * 11;
     wheel.rotation.z -= dt * speed;
-    filter.visible = clear < 1 || spin > 0 && !reduced && !archive;
+    drawer.visible = alternate && clear<1;
+    drawer.position.y = -.39*clear;
+    drawer.position.z = .263+.095*clear;
+    drawer.rotation.x = -.26*clear;
+    filter.visible = (!alternate && clear < 1) || spin > 0 && !reduced && !archive;
     filter.material.uniforms.strength.value = clear;
     filter.material.uniforms.wear.value = spin;
     residue.visible = clear > 0;
@@ -649,7 +665,7 @@ function thermal(parent, kit) {
     status.setHex(spin > .68 ? good : clear > .92 ? yellow : bad);
     park(archive);
     if (!archive && after < 1.25) airflow(kit,x,t,spin,1+.46*pressure,after);
-    if (!reduced && clear > 0 && a < 1) for (let i = 0; i < 31; i++) {
+    if (!alternate && !reduced && clear > 0 && a < 1) for (let i = 0; i < 31; i++) {
       const { a: side, b: depth, c } = kit.seeds[i];
       const u = (a - .15 - c*.46)*2.45;
       if (u < 0 || u > 1) continue;
@@ -683,6 +699,8 @@ function power(parent, kit) {
   box.add(new THREE.ShapeGeometry(bolt), black, -.181, .035, .176);
   box.box(black, .174, .109, .174, .093, .087, .008);
   const feed = lamp(panel, .174, .109, .179, .071, .061);
+  const pilotA=lamp(panel,-.055,.26,.172,.062,.012);
+  const pilotB=lamp(panel,.055,.26,.172,.062,.012);
   const lever = new Assembly();
   for (const sign of [-1,1]) lever.box(steel, sign*.068, 0, .033, .023, .027, .083, .004);
   lever.box(yellow, 0, 0, .072, .205, .053, .047, .009);
@@ -709,9 +727,11 @@ function power(parent, kit) {
   const ports = led.build(panel, new THREE.MeshBasicMaterial({color:good, toneMapped:false}));
   const park = parkable(panel, kit.finish);
   const singe = film(panel, kit, .165, .085, -.146, .221, .173, specks);
-  return ({ a, b, errors, archive }) => {
+  return ({ a, b, errors, archive, alternate }) => {
     const transfer = ramp(.31,.62,a);
-    handle.rotation.x = -.85 + transfer * 1.76;
+    pilotA.setHex(alternate ? good : bad);
+    pilotB.setHex(alternate ? bad : good);
+    handle.rotation.x = (alternate?-1:1) * (-.85 + transfer * 1.76);
     feed.setHex(transfer < .72 ? bad : good);
     button.position.z = .219 - .014 * (ramp(.25,.43,b)-ramp(.52,.67,b));
     button.material.color.setHex(b > .41 ? good : transfer > .72 ? yellow : 0x344351);
@@ -870,7 +890,7 @@ export function createIncidents(scene, reflection, compact) {
       if (!fixed) part.restored = null;
       else part.restored ??= active ? state.restoredAt ?? time : -Infinity;
       part.animate({
-        x, t, dt:delta, reduced, target:item.target, archive:!active,
+        x, t, dt:delta, reduced, target:item.target, alternate:item.alternate, archive:!active,
         a:fixed || state.step ? 1 : progress,
         b:fixed ? 1 : state.step ? progress : 0,
         after:fixed ? reduced ? Infinity : Math.max(0, time-part.restored) : 0,

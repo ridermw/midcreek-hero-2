@@ -1,12 +1,13 @@
 import { createWorld } from './world.mjs';
-import { createShift, incident, respond, arrive, routes, readings, advancePlant, calibrate, calibration, trace } from './shift.mjs';
+import { createShift, incident, respond, arrive, routes, readings, advancePlant, calibrate, calibration, survey, trace } from './shift.mjs';
+import { lockBand } from './instruments.mjs';
 import { bays } from './hall.mjs';
 import { stations } from './facility.mjs';
 import { toolIcon } from './tools.mjs';
 import { journey, stride } from './motion.mjs';
 import { toggleSound, cue, pauseSound, updateSound } from './audio.mjs';
 import { createGrid, advanceGrid, gridAction } from './grid.mjs';
-import { createDrill, drillAction } from './drill.mjs';
+import { createDrill, drillAction, drillProfiles } from './drill.mjs';
 import { switchboard } from './switchboard.mjs';
 import { look, patrolStep, pointAt, resetPatrol, steer, stopPatrol } from './patrol.mjs';
 import { driveFor, driveStep, stroke } from './drive.mjs';
@@ -85,8 +86,8 @@ function patrolControls(job,force=false) {
   const active=focus===job.bay && !['clear','done'].includes(state.phase);
   el('crosshair').classList.toggle('found',Boolean(rack));
   el('call').textContent='Survey · '+(state.ponytail?'Max':'Jo')+' · '+(state.scan?'Meter':'Hall 01');
-  const note=p.sample!=null?active?job.telemetry:'Stable power and airflow.':rack?
-    active?'Sample the fault or return to dispatch.':'Sample the rack or drag a cable loop.':
+  const note=p.sample!=null?active?job.symptom:'Stable power and airflow.':rack?
+    active?state.challenge?'Sample for a wider lock band.':'Sample the fault or return to dispatch.':'Sample the rack or drag a cable loop.':
     'Move with WASD or the pad. Drag to look.';
   el('message').innerHTML=`<strong>${rack??'Service aisle'}${active?' · Alarm':''}</strong><small>${note}</small>`;
   const group=el('actions');
@@ -111,7 +112,7 @@ function sample(bay) {
   pointAt(p,bay);
   p.sample=bay;
   state.scan=true;
-  if(incident(state).bay===bay&&!['clear','done','lost'].includes(state.phase))state.surveyed=true;
+  survey(state,bay);
   state.inspect=null;
   feedback('sample');
   controls();
@@ -130,7 +131,9 @@ function leaveFloor() {
 function progressMeter() {
   el('meter').lastElementChild.style.left=`${state.progress*100}%`;
   const button=el('actions').firstElementChild;
-  if(!state.attempted)button.classList.toggle('window',state.progress>=.46 && state.progress<=.76);
+  const {start,end}=animation.band;
+  const inBand=state.progress>=start&&state.progress<=end;
+  if(!state.attempted)button.classList.toggle('window',inBand);
   if(animation.drive){
     const hand=el('grip');
     const center=world.contact?.(state,incident(state));
@@ -139,7 +142,7 @@ function progressMeter() {
       hand.style.left=center[0]+'px';
       hand.style.top=center[1]+'px';
       hand.style.setProperty('--turn',state.progress*360+'deg');
-      hand.classList.toggle('window',state.progress>=.46&&state.progress<=.76);
+      hand.classList.toggle('window',inBand);
     }
   }
 }
@@ -148,7 +151,7 @@ function releaseTool(auto=false) {
   const drive=animation?.drive;
   if(!drive||drive.finish)return;
   drive.held=false;
-  if(!auto&&state.progress<.46)return;
+  if(!auto&&state.progress<animation.band.start)return;
   drive.finish=true;
   if(!auto) {
     const hit=calibrate(state);
@@ -240,7 +243,7 @@ function act(choice) {
   }
   if(choice==='drive'&&animation?.drive){
     const drive=animation.drive;
-    if(state.progress>=.46)releaseTool();
+    if(state.progress>=animation.band.start)releaseTool();
     else stroke(drive,0,.15,1.4);
     return;
   }
@@ -275,9 +278,10 @@ function act(choice) {
       state.restoredAt=clock;
       try {
         const grid=state.grid;
-        const key=(grid.drill?'midcreek.drill.':'midcreek.outage.')+grid.route;
+        const key=grid.drill?'midcreek.drill.v2.'+grid.drill.profile:'midcreek.outage.'+grid.route;
+        const score=grid.drill?.score??grid.loss;
         const saved=Number(localStorage.getItem(key));
-        if(!saved||grid.loss<saved)localStorage.setItem(key,String(grid.loss));
+        if(!saved||score<saved)localStorage.setItem(key,String(score));
       } catch { /* Playing offline never requires storage. */ }
     }
     if(result==='trip'||result==='locked')state.shock=1;
@@ -347,7 +351,11 @@ function act(choice) {
       const path=journey(state.player,target,state.route==='cart',state.parked,routes(state).foot>2,bypass);
       animation={elapsed:0, path, duration:path.duration};
     } else if (state.phase==='work') {
-      animation={elapsed:0, duration:actionDuration[incident(state).action]};
+      const band=lockBand(state);
+      animation={elapsed:0,duration:actionDuration[incident(state).action],band};
+      const zone=el('meter').firstElementChild;
+      zone.style.left=band.start*100+'%';
+      zone.style.width=(band.end-band.start)*100+'%';
       if(el('manual').checked&&!untimed())animation.drive=driveFor(incident(state));
     }
     if (state.phase==='walk'||state.phase==='work') state.scan=false;
@@ -416,18 +424,20 @@ function controls() {
   const dial=calibration(state);
   const workTools=job.choices.map(label=>[label,label]);
   if(untimed())workTools.push(['setpoint',state.prepared===false?'Setpoint':state.prepared+' '+dial.unit]);
-  const diagnosis=state.traced||state.surveyed?job.telemetry:state.challenge?job.symptom:job.clue;
+  const diagnosis=state.traced?job.telemetry:state.challenge?job.symptom:
+    job.clue+' '+job.sample.channel+' '+job.sample.reading+'.';
   const [title,description,buttons]=setting?[
-    'Choose a setpoint', dial.clue,
+    'Choose a setpoint', state.challenge?job.symptom+' · '+dial.clue:dial.clue,
     [...dial.choices.map(n=>[String(n),n+' '+dial.unit]),['cancel','Back']],
   ]:station?[
     station.name,station.detail,[['previous','Previous'],['next','Next'],['return','Return']],
   ]:inspecting?[
     `B${String(state.inspect+7).padStart(2,'0')} · ${active?job.name:'Online'}`,
-    active?state.traced?'Trace: '+job.telemetry:'Active call. Use Trace to sample the fault.':'No active faults on this rack.',
+    active?state.traced?'Trace: '+job.telemetry:job.symptom:'No active faults on this rack.',
     [['previous','Previous'],['next','Next'],['tour','Tour'],['return','Return']],
   ]:{
-    ready:[current,state.scan?'Tap the warm rack to trace the fault.':job.type==='fire'?'Use the remote panel at the exit.':'Tap the alarm to dispatch.',
+    ready:[current,state.scan?'Tap the warm rack for help (costs a mark).':job.type==='fire'?'Use the remote panel at the exit.':
+      state.challenge?state.surveyed?'Sample logged. Wide lock band.':world.orbit?'Floor: sample for a wider lock band.':'Inspect to read the instruments.':'Tap the alarm to dispatch.',
       [['dispatch',job.type==='fire'?'Go to console':'Go to rack'],['crew',state.ponytail?'Crew: Jo':'Crew: Max']]],
     route:[`${job.rack} · ${path.load}`,path.blocked?'Cart inside the cordon. Take the outer aisle.':state.challenge?`${state.cartCharges} cart charges left. Choose a route.`:job.type==='fire'?'Use the outer aisle to reach the exit.':'Walk directly or take the cart ramp.',
       [['foot','On foot'+cost('foot')],['cart',path.blocked?'Cordon':'Cart ramp'+cost('cart')]]],
@@ -656,9 +666,12 @@ function openMenu() {
     const staged=Number(localStorage.getItem('midcreek.outage.staged'));
     const bypass=Number(localStorage.getItem('midcreek.outage.bypass'));
     if(staged||bypass)el('record').textContent+=` Best loss: staged ${staged||'—'} / bypass ${bypass||'—'}.`;
-    const timed=Number(localStorage.getItem('midcreek.drill.staged'));
-    const fast=Number(localStorage.getItem('midcreek.drill.bypass'));
-    if(timed||fast)el('record').textContent+=` Drill: staged ${timed||'—'} / bypass ${fast||'—'} bank-s.`;
+    const scores=[];
+    for(const {key,name} of drillProfiles) {
+      const score=Number(localStorage.getItem('midcreek.drill.v2.'+key));
+      if(score>0)scores.push(name+' '+score);
+    }
+    if(scores.length)el('record').textContent+=' Drill: '+scores.join(' / ')+'.';
   } catch { /* Storage is optional. */ }
   menu.showModal();
 }
@@ -697,7 +710,7 @@ function startMode(mode) {
   state=createShift(state.ponytail,mode==='challenge');
   state.reduced=reduced.matches;
   if(mode==='grid'||mode==='drill') {
-    state.grid=mode==='drill'?createDrill():createGrid(Math.random);
+    state.grid=mode==='drill'?createDrill(Math.random,'random'):createGrid(Math.random);
     state.phase='grid';
     state.player=-342;
     state.parked=-312;

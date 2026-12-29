@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { advanceGrid, createGrid, gridAction } from '../game/grid.mjs';
-import { createDrill, drillAction, drillControls } from '../game/drill.mjs';
+import { createDrill, drillAction, drillControls, drillProfiles } from '../game/drill.mjs';
 
 const fresh = () => createDrill(() => .99);
 const saved = g => JSON.parse(JSON.stringify(g));
@@ -21,6 +21,21 @@ function blocked(g, id) {
   assert.equal(drillAction(g, id), undefined);
   assert.deepEqual(g, before);
 }
+
+test('fixtures stay deterministic; a random drill draws one profile then the line echoes', () => {
+  assert.deepEqual(createDrill(), fresh());
+  const keys = new Set();
+  for (const [i, profile] of drillProfiles.entries()) {
+    const draws = [(i + .5) / drillProfiles.length, .1, .9];
+    const g = createDrill(() => draws.shift(), 'random');
+    const echoes = [.1, .9];
+    assert.deepEqual(g, createDrill(() => echoes.shift(), profile.key));
+    assert.ok(g.stage.includes(profile.name));
+    assert.ok(g.hint.includes(`${g.temp}°C`) && g.hint.includes(`${g.charge}%`));
+    keys.add(g.drill.profile);
+  }
+  assert.equal(keys.size, drillProfiles.length);
+});
 
 test('all six pulse layouts can be solved by text alone; disabled commands cost nothing', () => {
   const layouts = new Set();
@@ -73,7 +88,7 @@ test('only commands advance the island; saves and repeated reads preserve both r
   }
 });
 
-test('a fast bypass buys lower downtime with real reserve; loss determines the grade', () => {
+test('a fast bypass buys lower downtime with real reserve; extra switches lower the grade', () => {
   const slow = play(fresh(), ...staged), fast = play(fresh(), ...bypass);
   assert.equal(slow.route, 'staged');
   assert.equal(fast.route, 'bypass');
@@ -83,6 +98,15 @@ test('a fast bypass buys lower downtime with real reserve; loss determines the g
   const extra = play(fresh(), 'A', 'A', ...bypass);
   assert.equal(extra.loss, fast.loss + 6);
   assert.equal(extra.drill.grade, 'A');
+});
+
+test('at equal outage, returning to the bus earlier preserves more reserve and improves the grade', () => {
+  const loaded = play(createDrill(undefined, 'heat'), ...cooled, 'wait', 'wait', 'wait', 'bypass', 'all');
+  const early = play(saved(loaded), 'wait', 'release', 'wait4', 'wait4', 'sync');
+  const late = play(loaded, 'wait4', 'release', 'wait4', 'sync');
+  assert.equal(early.loss, late.loss);
+  assert.ok(early.charge > late.charge && early.drill.score < late.drill.score);
+  assert.deepEqual([early.drill.grade, late.drill.grade], ['A+', 'A']);
 });
 
 test('a cool bank can still trip on residual inrush; the first two banks stay live', () => {
@@ -112,29 +136,94 @@ test('two rejected transfers can recover or cancel the bypass; the third locks o
   blocked(g, 'reset');
 });
 
-test('every alternative offered along either route still permits a safe finish', () => {
-  for (const path of [staged, bypass]) {
-    const g = fresh();
-    for (const id of path) {
-      for (const choice of drillControls(g)) {
-        if (choice.disabled) {
-          blocked(g, choice.id);
+// Uniform-cost search through the public commands. No scripted paths or par
+// values guide it. Raw loss is a lower bound on every future final score.
+function search(start) {
+  const queue = [[[start, []]]], seen = new Set(), best = {}, fastest = {};
+  for (let loss = 0; loss < queue.length; loss++) {
+    if (best.staged && best.bypass && loss > Math.max(best.staged.score, best.bypass.score)) break;
+    assert.ok(loss <= 90, `Missing route for ${start.drill.name}`);
+    for (const [g, path] of queue[loss] ?? []) {
+      const key = [g.phase, g.trips, g.isolated, g.spin, g.ties, g.banks, g.bypass,
+        g.route, g.surge, g.temp, g.charge, g.frequency, g.voltage].join('|');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const open = drillControls(g).filter(c => !c.disabled);
+      assert.ok(open.length, `No exit from ${g.stage}`);
+      // Once the bus can carry all three banks, delaying release can only
+      // postpone charging. Otherwise this zero-loss wait loop is unbounded.
+      const canReturn = g.banks === 3 && open.some(c => c.id === 'release');
+      for (const { id } of open) {
+        if (canReturn && id !== 'release') continue;
+        const next = saved(g), steps = path.concat(id);
+        const outcome = drillAction(next, id);
+        assert.ok(outcome);
+        if (outcome === 'locked') continue;
+        if (outcome !== 'stable') {
+          (queue[next.loss] ??= []).push([next, steps]);
           continue;
         }
-        const branch = saved(g);
-        drillAction(branch, choice.id);
-        for (let step = 0; branch.phase !== 'stable'; step++) {
-          assert.ok(step < 40, `Stuck at ${branch.stage} after ${choice.id}`);
-          const open = drillControls(branch).filter(c => !c.disabled);
-          const next = open.find(c => ['start', 'reset', 'release', 'sync'].includes(c.id))
-            ?? open.find(c => 'ABC'.includes(c.id) && branch.isolated['ABC'.indexOf(c.id)] === (c.detail === 'One echo'))
-            ?? open.find(c => branch.surge < 1 && ['pump', 'fan', 'bank1', 'bank2', 'bank3'].includes(c.id))
-            ?? open.find(c => c.id === 'wait');
-          assert.ok(next, `No exit from ${branch.stage}`);
-          play(branch, next.id);
+        const { route, charge } = next;
+        const score = next.loss + Math.max(0, start.drill.reserveTarget - Math.floor(charge));
+        assert.equal(next.drill.score, score);
+        fastest[route] = Math.min(fastest[route] ?? Infinity, next.loss);
+        const prior = best[route];
+        if (!prior || score < prior.score || (score === prior.score && next.trips < prior.end.trips)) {
+          best[route] = { score, steps, end: next };
         }
       }
-      play(g, id);
     }
   }
+  return { best, fastest };
+}
+
+function checkExits(g, steps) {
+  for (const id of steps) {
+    for (const choice of drillControls(g)) {
+      if (choice.disabled) {
+        blocked(g, choice.id);
+        continue;
+      }
+      const branch = saved(g);
+      drillAction(branch, choice.id);
+      for (let step = 0; branch.phase !== 'stable'; step++) {
+        assert.ok(step < 40, `Stuck at ${branch.stage} after ${choice.id}`);
+        const open = drillControls(branch).filter(c => !c.disabled);
+        const next = open.find(c => ['start', 'reset', 'release', 'sync'].includes(c.id))
+          ?? open.find(c => 'ABC'.includes(c.id) && branch.isolated['ABC'.indexOf(c.id)] === (c.detail === 'One echo'))
+          ?? open.find(c => branch.surge < 1 && ['pump', 'fan', 'bank1', 'bank2', 'bank3'].includes(c.id))
+          ?? open.find(c => c.id === 'wait');
+        assert.ok(next, `No exit from ${branch.stage}`);
+        play(branch, next.id);
+      }
+    }
+    play(g, id);
+  }
+}
+
+test('all profiles have two recoverable routes; both speed and reserve can decide the winner', () => {
+  const winners = new Set(), quickest = new Set();
+  let reserveDecides = false;
+  for (const { key } of drillProfiles) {
+    const g = createDrill(undefined, key);
+    const { best, fastest } = search(g);
+    for (const route of ['staged', 'bypass']) {
+      assert.ok(best[route], `${key}: no ${route} plan`);
+      assert.equal(best[route].end.trips, 0);
+      checkExits(saved(g), best[route].steps);
+    }
+    const [winner, other] = Object.values(best).sort((a, b) => a.score - b.score);
+    assert.equal(winner.score, g.drill.par, key);
+    assert.equal(winner.end.drill.grade, 'A+');
+    assert.notEqual(other.end.drill.grade, 'A+');
+    winners.add(winner.end.route);
+    if (fastest.staged !== fastest.bypass) {
+      const first = fastest.staged < fastest.bypass ? 'staged' : 'bypass';
+      quickest.add(first);
+      if (first !== winner.end.route) reserveDecides = true;
+    }
+  }
+  assert.equal(quickest.size, 2);
+  assert.equal(winners.size, 2);
+  assert.ok(reserveDecides);
 });

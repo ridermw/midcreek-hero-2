@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createShift, incident, respond, arrive, readings, advancePlant, trace, calibration, calibrate, routes } from '../game/shift.mjs';
+import { createShift, incident, respond, arrive, readings, advancePlant, trace, survey, calibration, calibrate, routes } from '../game/shift.mjs';
 
 function challengeCall(type,alternate=false) {
   const state=createShift(true,true,()=>alternate ? .99 : 0);
@@ -121,6 +121,51 @@ test('rushing an action cannot skip the walk or a repair animation',()=>{
   arrive(state);
   assert.equal(state.phase,'repair');
   assert.equal(incident(state).solution,'Fit seal');
+});
+
+test('field sampling widens the lock band only for the measured alarm and preserves diagnosis credit',()=>{
+  const state=challengeCall('thermal',true);
+  const job=incident(state);
+  state.patrol={z:-1};
+  assert.equal(survey(state,job.bay),false);
+  state.patrol.z=1.8;
+  assert.equal(survey(state,job.bay+1),false);
+  assert.equal(survey(state,job.bay),true);
+  state.patrol=null;
+  startRepair(state);
+  for(const [pick,early] of [['Change filter',.45],['Spin up fan',.52]]){
+    respond(state,pick);
+    state.progress=early;
+    assert.equal(calibrate(state),true);
+    arrive(state);
+  }
+  assert.equal(state.history[0].marks.score,2);
+  respond(state,'next');
+  assert.equal(state.surveyed,false);
+  const solo=challengeCall('thermal',true);
+  startRepair(solo);
+  respond(solo,'Change filter');
+  solo.progress=.45;
+  assert.equal(calibrate(solo),false);
+});
+
+test('measurements identify the failing component before the assisted explanation',()=>{
+  for(const alternate of [true,false]) {
+    for(const type of ['coolant','thermal','power']) {
+      const state=challengeCall(type,alternate);
+      startRepair(state);
+      if(type==='coolant'){
+        respond(state,'Close valve');
+        arrive(state);
+      }
+      const {sample,symptom,solution}=incident(state);
+      assert.doesNotMatch(symptom,/clogged|blocked|shifted|loose|split|locked|saturated/i);
+      const measured=Number.parseFloat(sample.reading);
+      if(type==='thermal')assert.equal(solution,measured>100?'Change filter':'Clear vent');
+      if(type==='power')assert.equal(solution,measured===0?'Use backup':'Reset feed');
+      if(type==='coolant')assert.equal(solution,Number.parseFloat(sample.reference.slice(5))>.5?'Tighten clamp':'Fit seal');
+    }
+  }
 });
 
 test('a wrong tool costs one mistake, leaves the rack active and allows recovery',()=>{

@@ -9,7 +9,7 @@ const loads = { pump, fan, bank1: bank, bank2: bank, bank3: bank, all };
 const pilot = 4, full = pilot + pump.run + fan.run + all.run;
 const lines = ['A', 'B', 'C'];
 
-export function createGrid(random) {
+export function createGrid(random, { temp = 38, charge = 42 } = {}) {
   const echoes=[0,1,2];
   if (random) {
     for(let i=2;i>0;i--) {
@@ -22,7 +22,7 @@ export function createGrid(random) {
     echoes,trips:0,loss:0,
     isolated: [false, false, false], spin: null, trip: 0,
     ties: [false, false, false], banks: 0, bypass: false, route: null,
-    voltage: 0, frequency: 0, temp: 38, charge: 42, surge: 0,
+    voltage: 0, frequency: 0, temp, charge, surge: 0,
   };
   refresh(grid);
   return grid;
@@ -40,6 +40,11 @@ const peak = (g, load) => Math.ceil(steady(g) + g.surge + load.run + load.surge)
 const surgeEnergy = (surge, t) => -surge * decay * Math.expm1(-t / decay);
 const bridgeTime = (surge, spare) => surge > spare ? decay * Math.log(surge / spare) : 0;
 const cellCost = (surge, spare, t) => (surgeEnergy(surge, t) - spare * t) * 100 / (cell * efficiency);
+
+export function bypassReserve(g) {
+  const surge = g.surge + all.surge, spare = rating - full;
+  return Math.ceil(cellCost(surge, spare, bridgeTime(surge, spare)));
+}
 
 export function advanceGrid(g, seconds) {
   if (g.spin === null || g.phase === 'stable' || g.phase==='locked' || !Number.isFinite(seconds) || seconds <= 0) return;
@@ -90,9 +95,12 @@ function refresh(g) {
 const choice = (id, label, detail, disabled = false) => ({ id, label, detail, disabled });
 const wait = () => choice('wait', 'Wait 4 s', 'Advance clock');
 
-function panel(g) {
-  const load = (id, label, disabled) =>
-    choice(id, label, `${peak(g, loads[id])} / ${limit(g)} kW`, disabled);
+function panel(g, display) {
+  const load = (id, label, disabled) => {
+    const spec = loads[id];
+    const detail = display === 'nameplate' ? `${spec.run} + ${spec.surge} kW` : `${peak(g, spec)} / ${limit(g)} kW`;
+    return choice(id, label, detail, disabled);
+  };
   if (g.phase === 'stable') {
     const path = g.route === 'bypass' ? 'Bypass' : 'Staged start';
     return ['Hall restored', `${path} · ${Math.round(g.charge)}% reserve · ${g.loss} lost units`, []];
@@ -147,8 +155,7 @@ function panel(g) {
     const controls = [load(`bank${next}`, `Load bank ${next}`, hot)];
     let hint = 'Stage under 100 kW, or spend reserve for a faster 130 kW bypass.';
     if (!g.banks) {
-      const surge = g.surge + all.surge, spare = rating - full;
-      const cost = Math.ceil(cellCost(surge, spare, bridgeTime(surge, spare)));
+      const cost = bypassReserve(g);
       const warm = g.temp > 27;
       if (!warm && g.charge < cost) hint = `Stage the banks or let reserve recharge to ${cost}% for the bypass.`;
       controls.push(load('all', 'Load all', hot),
@@ -166,8 +173,8 @@ function panel(g) {
     [choice('sync', 'Lock grid', '480 V · 60 Hz', !ready), ...(ready ? [] : [wait()])]];
 }
 
-export function gridControls(grid) {
-  return panel(grid)[2];
+export function gridControls(grid, display) {
+  return panel(grid, display)[2];
 }
 
 export function gridAction(g, id) {

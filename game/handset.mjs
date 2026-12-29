@@ -14,8 +14,7 @@ const channels = [
   ['Network', '#6fcaff', 'M9 2h6v6H9zM11 8h2v4h7v4h-2v-2H6v2H4v-4h7zM2 16h6v6H2zm14 0h6v6h-6z'],
 ];
 
-// Draw the lowest margin on the dial; the other three remain visible in rack order.
-function lcd(c, bay, status, values, primary, sampled) {
+function lcd(c, bay, status, values, primary, sampled, probe) {
   const white = '#f5ffff', mint = '#78ffdf';
   const accent = channels[primary][1];
   function text(str, x, y, size, color, align, max) {
@@ -55,7 +54,7 @@ function lcd(c, bay, status, values, primary, sampled) {
     c.lineWidth = 32;
     c.stroke();
   }
-  const n = values[primary];
+  const n = probe ? Math.round(probe.deflection*100) : values[primary];
   arc(100, '#26414c');
   c.shadowColor = accent;
   c.shadowBlur = 17;
@@ -73,12 +72,18 @@ function lcd(c, bay, status, values, primary, sampled) {
   c.fillStyle = white;
   c.fill(new Path2D('M152 0L207-18V18Z'));
   c.restore();
-  text(n + '%', 0, -9, 148, white, 'center', 296);
-  text(channels[primary][0].toUpperCase(), 0, 90, 58, accent, 'center', 267);
+  text(probe?.reading ?? n + '%', 0, -9, probe?100:148, white, 'center', 296);
+  text((probe?.channel ?? channels[primary][0]).toUpperCase(), 0, 90, 58, accent, 'center', 267);
   c.restore();
 
   let y = 556;
-  for (let i = 0; i < 4; i++) {
+  if(probe) {
+    text(probe.reference,352,555,78,white,'center',612);
+    text(probe.extra,352,677,78,mint,'center',612);
+    c.fillStyle='#1b3541';
+    c.fillRect(30,758,644,83);
+    text('SAMPLE   /   HOLD',352,804,46,mint,'center',585);
+  } else for (let i = 0; i < 4; i++) {
     if (i === primary) continue;
     c.fillStyle = '#29414b';
     c.fillRect(30, y - 54, 644, 4);
@@ -416,11 +421,12 @@ export function createHandset(camera) {
     const alarm = bay === job.bay && !['clear', 'done'].includes(state.phase);
     const status = patrol.selected == null ? 'CALL' : alarm ? 'ALARM' : 'STABLE';
     const values = readings(state, bay);
-    const next = [bay, status, patrol.sample, ...values].join('/');
+    const probe=alarm && patrol.sample===bay ? job.sample : null;
+    const next = [bay, status, patrol.sample, probe?.caption, ...values].join('/');
     if (next !== last) {
       last = next;
       primary = values.indexOf(Math.min(...values));
-      lcd(screen.image.getContext('2d'), bay, status, values, primary, patrol.sample != null);
+      lcd(screen.image.getContext('2d'), bay, status, values, primary, patrol.sample != null, probe);
       screen.needsUpdate = true;
       values.forEach((n, i) => leds.setColorAt(i, new T.Color(channels[i][1]).multiplyScalar(.16 + n * .014)));
       leds.instanceColor.needsUpdate = true;
