@@ -451,7 +451,7 @@ export async function createStage(canvas,map,marker,context) {
       // A held take uses the original garment and stance time, while the
       // chronograph reads the shared plant. It never advances either solver.
       const at=frame.clock+Math.max(0,state.plant.time-state.plant.finishAt);
-      lead.update(frame,task,at,0);
+      lead.update(frame,task,at,0,state);
       leadTracks.update(frame,task,at,0);
     }
     const moving=lens.follow(state,job,time,cameraDt,crew.visor,lead.visor);

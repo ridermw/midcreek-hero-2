@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dock, pose, stride, travel } from './motion.mjs';
 import { createFooting, soleOffset } from './footing.mjs';
-import { riseTime } from './hero.mjs';
+import { operatorPosition, riseTime } from './hero.mjs';
 import { valveStroke } from './drive.mjs';
 import { seeded } from './fabrication.mjs';
 import { readChronograph } from './chronograph.mjs';
@@ -690,21 +690,46 @@ function boot(p) {
   }
   p.shell(rubber,[[.01,.061,.131,.061],[.018,.066,.136,.061],[.035,.065,.135,.062]],16,.54);
   p.shell(leather(0x422d23),[[.034,.066,.136,.062],[.044,.065,.134,.062]],16,.56);
-  p.shell(tan,[[.042,.063,.132,.062],[.064,.065,.13,.062],[.082,.063,.121,.057],
-    [.092,.061,.101,.041],[.106,.057,.074,.013],[.137,.055,.065,.001],[.17,.061,.069]],16,.65);
-  p.shell(hide,[[.142,.061,.069],[.148,.066,.074],[.167,.066,.074],[.176,.059,.068]],12);
-  p.wire(hide,.004,[[-.059,.055,.122],[-.046,.084,.131],[0,.092,.136],[.046,.084,.131],[.059,.055,.122]]);
+  const upper=p.shell(tan,[[.042,.063,.132,.062],[.064,.065,.13,.062],[.082,.063,.121,.057],
+    [.092,.061,.101,.041],[.106,.057,.074,.013],[.133,.054,.062,.001],[.145,.049,.057]],16,.65);
+  const collar=[[.133,.052,.062,.47],[.137,.06,.069,1.17],[.141,.062,.071,1.04],
+    [.143,.061,.07,.25],[.148,.064,.073,.48],[.16,.065,.074,.54],
+    [.166,.061,.07,.71],[.168,.056,.064,.31]];
+  const round=x=>Math.sign(x)*Math.abs(x)**.77;
+  p.panel(hide,collar.map(([y,w,d,t])=>samples(16,i=>{
+    const a=i*tau/16;
+    return [w*round(sin(a)),y,d*round(cos(a)),t,.12];
+  })),true,true);
+  // Cut the quarter and toe cap on the same last as the upper.
+  const skin=upper.attributes.position;
+  const cover=(k,tint,wear)=>[skin.getX(k)*1.022,skin.getY(k),skin.getZ(k)*1.021,tint,wear];
+  const quarter=samples(7,j=>samples(9,i=>cover(j*16+i+4,i%8 ? 1 : .76,.11)));
+  const tuck=k=>[skin.getX(k)*.997,skin.getY(k),skin.getZ(k),.42,.1];
+  p.panel(leather(0x75462e),quarter.map((row,j)=>[tuck(j*16+4),...row,tuck(j*16+12)]));
+  p.panel(leather(0x70442d),samples(4,j=>[tuck(j*16+13),
+    ...samples(7,i=>cover(j*16+(i+13)%16,j===3?.72:1,.32)),tuck(j*16+3)]));
+  const tongue=[[.098,.123],[.108,.093],[.121,.085],[.133,.077],[.142,.069]];
+  p.panel(hide,tongue.map(([y,z])=>[-1,-.75,-.36,0,.36,.75,1].map(u=>
+    [.045*u,y,z-.025*u**4,.68+.44*Math.abs(u),.26])));
   for (const s of sides) {
-    p.box(hide,s*.056,.092,-.017,.012,.079,.035,0,rot(.32));
+    for (let j=1;j<6;j++) {
+      const edge=s>0?0:8;
+      const [x,y,z]=quarter[j-1][edge],[u,h,d]=quarter[j][edge];
+      const length=hypot(h-y,d-z), n=Math.round(length/.011);
+      for(let i=0;i<n;i++)p.strip(0xc99a62,[.1,.78].flatMap(t=>sides.map(k=>{
+        const v=(i+t)/n, offset=s*k*.00075/length;
+        return [lerp(x,u,v)+s*.001,lerp(y,h,v)+offset*(d-z),lerp(z,d,v)-.005-offset*(h-y)];
+      })));
+    }
     for(let i=0;i<17;i++){
       const z=-.044+.012*i;
       const x=s*(.065-.32*Math.max(0,z-.128));
       p.strip(0xc89856,[.044,.046].flatMap(y=>sides.map(t=>[x,y,z-s*t*.003])));
     }
     for (let i=0;i<4;i++) {
-      const y = .1+i*.011, z = .111-i*.013;
-      p.bar(0x30241c,.003,[s*.033,y,z],[-s*.033,y+.01,z-.011],5);
-      p.oval(brass,s*.033,y,z,.005,.005,.005,null,6);
+      const [y,z]=tongue[i],[h,d]=tongue[i+1];
+      if(i<3)p.bar(0x30241c,.003,[s*.033,y,z],[-s*.033,h,d],5);
+      p.oval(brass,s*.033,y,z-.004,.0055,.0055,.005,null,6);
     }
   }
 }
@@ -795,11 +820,11 @@ function hingedPanel(p,c,rows,weights,wrap=false) {
 // controls the depth of each pleat as the fabric packs behind the knee.
 const trouserFits=new Map();
 function trousers(p,s) {
-  const cut=[[-.376,.073,.077,.004,-.003,.66],
-    [-.372,.077,.08,.005,-.003,1.15],[-.365,.078,.082,.005,-.006,1.17],
-    [-.354,.079,.082,.007,-.008],[-.341,.069,.074,.004,-.002,.67],
-    [-.322,.075,.079,.002,.012,1.07],[-.301,.066,.069,0,.01,.73],
-    [-.275,.066,.071,-.001,-.004],[-.198,.067,.079,-.01],
+  const cut=[[-.348,.044,.047,0,0,.37],
+    [-.337,.05,.054,0,0,.45],[-.331,.062,.067,.001,-.001,.72],
+    [-.327,.069,.072,.001,-.0015,1.1],[-.318,.07,.073,.001,-.0015,1.06],
+    [-.307,.066,.069,0,-.001,.64],[-.292,.075,.078,.002,.008,1.12],
+    [-.267,.066,.071,0,.005,.84],[-.198,.067,.079,-.01],
     [-.143,.075,.088,-.013,.009],[-.106,.071,.078,-.004,.011,.87],
     [-.089,.072,.077,-.003,.008,.82,-.034],[-.072,.076,.081,.002,-.006,1.06,.067],
     [-.055,.076,.078,0,-.008,1,.069],[-.041,.073,.074,0,-.006,.61,-.063],
@@ -824,6 +849,7 @@ function trousers(p,s) {
       uv.setXY(i,(.5+x+.638*z)/finishes.length,y-.34*z-1);
     }
   }
+  topstitch(p,rings[4]);
   // Share a short strip of bend shapes between the live and recorded
   // crew. Recomputing all the fold normals at frame rate costs more.
   if(!trouserFits.has(s)){
@@ -852,10 +878,19 @@ function trousers(p,s) {
     }));
   }
   const fits=trouserFits.get(s), last=fits.length-1;
-  topstitch(p,rings[2]);
-  let previous;
-  return (mesh,angle)=>{
-    if(angle===previous)return;
+  // Seat the rolled hem inside the collar. Follow ankle tilt but not the
+  // boot's axial twist, and fade that correction out below the calf.
+  const axis=v(),prior=v(),q=new T.Quaternion(),matrix=new T.Matrix4();
+  const bind=fits[0].position;
+  const weights=Float32Array.from({length:bind.length/3},(_,i)=>clamp((-bind[i*3+1]-.2)/.132,0,1));
+  let previous,stretch;
+  return (mesh,angle,shoe)=>{
+    axis.copy(up).applyQuaternion(shoe.quaternion).applyQuaternion(q.copy(mesh.quaternion).invert());
+    const same=angle===previous;
+    if(same&&stretch===mesh.scale.y&&axis.equals(prior))return;
+    prior.copy(axis);
+    stretch=mesh.scale.y;
+    const m=matrix.makeRotationFromQuaternion(q.setFromUnitVectors(up,axis)).elements;
     if(previous===undefined)mesh.geometry.boundingSphere=new T.Sphere(v(),.5);
     previous=angle;
     const t=clamp(-last*angle/PI,0,last), k=min(last-1,Math.floor(t));
@@ -863,8 +898,25 @@ function trousers(p,s) {
     for(const key of ['position','normal']){
       const attr=mesh.geometry.attributes[key];
       const a=fits[k][key], b=fits[k+1][key];
-      for(let i=0;i<a.length;i++)attr.array[i]=a[i]+(b[i]-a[i])*(t-k);
-      attr.addUpdateRange(0,a.length);
+      const offset=key==='position'?shin:0, scale=offset?1/stretch:stretch;
+      const out=attr.array;
+      for(let i=0,j=0;i<a.length;i+=3,j++) {
+        const w=weights[j], x=a[i], y=a[i+1], z=a[i+2];
+        if(w) {
+          const h=y+offset;
+          out[i]=x+w*(m[0]*x+m[4]*h+m[8]*z-x);
+          out[i+1]=y+w*((m[1]*x+m[5]*h+m[9]*z)*scale-h);
+          out[i+2]=z+w*(m[2]*x+m[6]*h+m[10]*z-z);
+        } else {
+          out[i]=x+(b[i]-x)*(t-k);
+          out[i+1]=y+(b[i+1]-y)*(t-k);
+          out[i+2]=z+(b[i+2]-z)*(t-k);
+        }
+      }
+      if(same) {
+        attr.clearUpdateRanges();
+        attr.needsUpdate=true;
+      } else attr.addUpdateRange(0,a.length);
     }
   };
 }
@@ -892,8 +944,9 @@ function leg(parent,s) {
       return [w*edge*sin(1.25*u),y*(1-.27*u*u),d*edge*cos(1.25*u),tint];
     })),[.02,.055,.08,.14,.31,.65,.84,.9,.97,1]);
   });
-  return { s,upper,lower,bend:angle=>{fit(lower,angle);fold(lower,angle);},
-    boot:part(parent,'Boot',boot),plant:v(),from:v(),pitch:0,lift:0 };
+  const shoe=part(parent,'Boot',boot);
+  return { s,upper,lower,bend:angle=>{fit(lower,angle);fold(lower,angle,shoe);},
+    boot:shoe,plant:v(),from:v(),pitch:0,lift:0 };
 }
 
 const umber = [0x40271e,7];
@@ -1132,7 +1185,7 @@ function clearShoulders(point,from,radius) {
   point.z=min(from.z+safe,shoulderLimit(x,point.y,radius));
 }
 
-function hair(frame,node,pivot,regard) {
+function hair(frame,node,pivot) {
   const along=[0,.055,.115,.18,.25,.34,.44,.55,.66,.76,.85,.925,.977,1];
   const n=10;
   // Offset in the gathered bundle, cut length, fullness, bend frequency.
@@ -1188,7 +1241,7 @@ function hair(frame,node,pivot,regard) {
   let active=false;
   function advance(time,dt,reset) {
     const a=node.rotation, b=pivot.rotation;
-    const pose=[time,a.x,a.y,a.z,b.x,b.y,b.z,...regard.toArray()];
+    const pose=[time,a.x,a.y,a.z,b.x,b.y,b.z];
     anchor.setFromMatrixPosition(tail.matrixWorld);
     if(reset) {
       drift.setScalar(0);
@@ -1243,7 +1296,6 @@ function hair(frame,node,pivot,regard) {
     if(pose && state.replaying && !state.hero?.free) {
       node.rotation.set(pose[1],pose[2],pose[3],'YXZ');
       pivot.rotation.set(pose[4],pose[5],pose[6],'YXZ');
-      regard.fromArray(pose,7);
     }
     tail.updateWorldMatrix(true,false);
     torso.updateWorldMatrix(false,false);
@@ -1258,7 +1310,7 @@ function hair(frame,node,pivot,regard) {
     // The recorder retains this immutable sample. Reconstruct short
     // between-sample arcs without stepping, or overwriting, the live springs.
     const age=pose?clamp(time-pose[0],0,1/30):0;
-    let k=10, index=0;
+    let k=7, index=0;
     for(const path of rings) {
       for(const axis of [upper,tip]) {
         if(pose)axis.fromArray(pose,k).addScaledVector(point.fromArray(pose,k+3),age);
@@ -1305,6 +1357,7 @@ function hair(frame,node,pivot,regard) {
 }
 
 const visorSeat=v(0,.019,.048);
+const shadeFace=surface.onBeforeCompile;
 
 function head(parent) {
   const node = group(parent,'Head');
@@ -1314,7 +1367,22 @@ function head(parent) {
   pivot.position.copy(visorSeat);
   const frame=group(pivot,'Skull');
   frame.position.copy(visorSeat).negate();
-  const faces = faceForms.map((build,i)=>part(frame,i?'Jo':'Max',build));
+  const skin=surface.clone(), expression={value:0};
+  skin.onBeforeCompile=function(shader) {
+    shadeFace.call(this,shader);
+    shader.uniforms.expression=expression;
+    shader.vertexShader='uniform float expression;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      // Move the inner brow and lip corners with the skin, not the shared mesh.
+      float x=abs(position.x);
+      float brow=smoothstep(.004,.012,position.y)*(1.-smoothstep(.02,.03,position.y))*
+        (1.-smoothstep(.021,.046,x));
+      float lips=(1.-smoothstep(.003,.016,abs(position.y+.069)))*
+        smoothstep(.005,.023,x)*(1.-smoothstep(.028,.041,x));
+      transformed.y+=expression*smoothstep(.057,.073,position.z)*(.0013*brow+.0018*lips);
+    `);
+  };
+  const faces = faceForms.map((build,i)=>part(frame,i?'Jo':'Max',build,true,skin));
   const eyeSurface=surface.clone();
   eyeSurface.onBeforeCompile=surface.onBeforeCompile;
   const regard=v();
@@ -1332,11 +1400,10 @@ function head(parent) {
     }
   },false,safetyGlass());
   part(frame,'Hard hat and hearing protection',helmet);
-  return {node,faces,...hair(frame,node,pivot,regard),pivot,regard};
+  return {node,faces,...hair(frame,node,pivot),pivot,regard,expression};
 }
 
-// The eyes acquire the callout before the chin follows. Keep both angles
-// small on a cross-aisle turn and let the existing watch check take priority.
+// Keep both head angles small and let the watch check take priority.
 function attend(head,focus,beat,walk,progress,service,check,reduced,smooth) {
   const range=hypot(focus.x,focus.z);
   const glance=ease(.21,.46,beat)*(1-ease(1.98,2.34,beat))+
@@ -1349,12 +1416,52 @@ function attend(head,focus,beat,walk,progress,service,check,reduced,smooth) {
   const turnTo=head.pivot.rotation;
   turnTo.set(smooth(turnTo.x,pitch*.39,7),smooth(turnTo.y,yaw*.45,8),
     smooth(turnTo.z,-yaw*.062,6),'YXZ');
-  const shift=clamp(yaw-turnTo.y,-.27,.27);
-  const lift=clamp(turnTo.x-pitch,-.13,.13);
+}
+
+// Resolve from the recorded clock and pose, never from the last rendered eye.
+// The relay lead is sampled with zero dt, even as the other operator passes.
+function expression(head,state,job,time,target,check,other) {
+  if(state.reduced) {
+    head.expression.value=0;
+    head.regard.setScalar(0);
+    return;
+  }
+  const {hero,phase,plant,ponytail:jo}=state;
+  const beat=(time+(jo?0:1.16))%8.7;
+  const hold=(a,b)=>ease(a,a+.071,beat)*(1-ease(b,b+.092,beat));
+  const label=hold(.31,.68)+hold(4.74,5.41);
+  const checkBack=hold(1.45,1.87)-hold(5.93,6.31);
+  const clear=phase==='clear'||phase==='done'||state.grid?.phase==='stable'||state.grid?.phase==='won';
+  const age=clear?time-(state.restoredAt??time):
+    state.event===2&&plant?.finishAt!=null?plant.time-plant.finishAt:0;
+  const easeOff=ease(.08,.68,age), sigh=easeOff*(1-ease(1.24,2.81,age));
+  const strain=min(1,(job.type==='fire'?.76:plant?.46:.36)+.2*(state.pressure??0)+
+    .13*(plant?.alert??0)+.4*(state.shock??0));
+  head.expression.value=lerp(-strain,.24,easeOff)+.69*sigh;
+  const working=phase==='work'||phase==='repair';
+  let x=.00091*checkBack, y=(working?-.00108:0)+.00076*label;
+  if(hero?.free) {
+    const yaw=PI-hero.yaw, dx=target.x-state.player/60, dz=target.z-state.lane/60;
+    const bearing=turn(atan2(dx,dz)-yaw);
+    const look=label*(1-ease(.45,1.08,Math.abs(bearing)));
+    x+=.0016*clamp(turn(yaw-hero.bodyYaw),-.6,.6)+.0105*look*clamp(bearing,-.26,.26);
+    y=look*clamp(atan2(target.y-(jo?1.55:1.65),hypot(dx,dz))-hero.pitch,-.16,.13)*.01;
+    if(other?.hero&&!hero.pushing) {
+      const [u,v]=operatorPosition(other);
+      const a=u-state.player/60, b=v-state.lane/60, distance=hypot(a,b);
+      const side=a*cos(yaw)-b*sin(yaw), front=a*sin(yaw)+b*cos(yaw);
+      const glance=ease(.03,.48,front)*(1-ease(1.12,jo?1.98:2.27,distance))*
+        ease(.05,.7,(state.speed??0)+(other.speed??0));
+      const rise=(jo?.1:-.1)-.43*(other.servicePose?.[3]??0);
+      x=lerp(x,.0105*clamp(atan2(side,front),-.31,.31),glance);
+      y=lerp(y,.01*clamp(atan2(rise,distance)-hero.pitch,-.16,.14),glance);
+    }
+  }
+  const watch=hero?.free?check:state.servicePose?.[5]??Number(!!state.scan);
   const closing=beat-(beat<2?.78:beat<5.24?3.97:7.13);
-  const blink=reduced?0:1-ease(0,closing<0?.058:.114,Math.abs(closing));
-  head.regard.set(smooth(head.regard.x,shift*.0105,29),smooth(head.regard.y,lift*.008,27),
-    lerp(.063*interest,1,blink));
+  const blink=1-ease(0,closing<0?.058:.114,Math.abs(closing));
+  const lids=.046+.053*strain+.106*sigh;
+  head.regard.set(lerp(x,-.0007,watch),lerp(y,-.00153,watch),lerp(lids,1,blink));
 }
 
 // The inner lip sits on the forearm, while the other end follows the palm.
@@ -2566,7 +2673,7 @@ export function createRig(scene,recorded=false) {
     };
   }
 
-  function update(state,job,time,dt) {
+  function update(state,job,time,dt,other=state.partner) {
     if(state.replaying)resume??=suspend();
     else if(resume) {
       resume();
@@ -2761,6 +2868,7 @@ export function createRig(scene,recorded=false) {
     const response=free ? (_,value)=>value : smooth;
     if (free) focus.set(sin(view),-sin(dip),cos(view));
     attend(head,focus,beat,p.walk,state.progress??0,service,check,reduced,response);
+    expression(head,state,job,time,target,check,other);
     head.faces[0].visible = !jo;
     head.faces[1].visible = head.tail.visible = jo;
     head.drape(torso,state,time,dt,reset);
