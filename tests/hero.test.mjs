@@ -1,0 +1,232 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { arrive, createShift, incident, respond } from '../game/shift.mjs';
+import { steer, stopPatrol } from '../game/patrol.mjs';
+import { enableHero, heroStep, engage, stepAway, faceGoal, objective } from '../game/hero.mjs';
+import { flightRecorder } from '../game/playback.mjs';
+
+function shift(challenge=false) {
+  const state=createShift(true,challenge,()=>.01);
+  enableHero(state,incident(state));
+  return state;
+}
+
+function walk(state,keys,seconds,fps=60) {
+  for(const key of keys)steer(state.hero,key,true);
+  const job=incident(state);
+  for(let i=0;i<Math.round(seconds*fps);i++)heroStep(state,job,1/fps);
+  for(const key of keys)steer(state.hero,key,false);
+}
+
+test('WASD moves the selected technician past an alarm before and after dispatch, not a surveyor',()=>{
+  for(const visor of [false,true]){
+    const state=shift(true);
+    state.jobs[0]=['coolant',0];
+    state.visor=visor;
+    state.hero.yaw=Math.PI/2;
+    const start=state.player;
+    walk(state,['KeyW'],1);
+    assert.ok(state.player>start+60);
+    assert.equal(state.phase,'ready');
+    assert.equal(state.energy,32);
+    assert.ok(!state.patrol);
+    respond(state,'dispatch');
+    respond(state,'foot');
+    state.visor=!visor;
+    walk(state,['KeyW'],2);
+    assert.ok(state.player>incident(state).target+30);
+    assert.equal(state.phase,'walk');
+    assert.equal(state.energy,30);
+  }
+});
+
+test('diagonal contact slides along cabinets, with the same stop at 30 and 120 Hz',()=>{
+  const positions=[];
+  for(const fps of [30,120]){
+    const state=shift();
+    state.hero.yaw=0;
+    walk(state,['KeyW','KeyD'],2,fps);
+    assert.ok(state.lane/60>=.72&&state.lane/60<.74);
+    assert.ok(state.player>0&&state.player/60<.25);
+    stopPatrol(state.hero);
+    const {distance}=state;
+    walk(state,[],.5,fps);
+    assert.equal(state.distance,distance);
+    assert.equal(state.speed,0);
+    positions.push(state.player);
+  }
+  assert.ok(Math.abs(positions[0]-positions[1])<1e-6);
+});
+
+test('a new fire permits escape, not entry; the outer aisle reaches the remote panel',()=>{
+  const state=shift();
+  state.index=3;
+  state.hero.yaw=0;
+  const start=state.player;
+  walk(state,['KeyD'],.5);
+  assert.equal(state.player,start);
+  walk(state,['KeyS'],1.1);
+  walk(state,['KeyA'],2.5);
+  assert.ok(state.player<-320);
+  const across=shift();
+  across.index=3;
+  across.player=-72;
+  across.lane=174;
+  across.hero.yaw=0;
+  walk(across,['KeyW'],2);
+  assert.ok(across.lane/60>=2.22);
+  across.phase='clear';
+  walk(across,['KeyW'],1);
+  assert.ok(across.lane/60<1);
+});
+
+test('service needs a deliberate, facing approach; walking away preserves isolation and its cost',()=>{
+  const state=shift(true);
+  state.jobs[0]=['coolant',0];
+  const job=incident(state);
+  respond(state,'dispatch');
+  respond(state,'foot');
+  assert.equal(engage(state,job),false);
+  state.player=job.target-11;
+  state.lane=-120;
+  assert.equal(engage(state,job),false);
+  state.lane=64;
+  state.hero.yaw=Math.PI;
+  assert.equal(engage(state,job),false);
+  faceGoal(state,job);
+  walk(state,[],1);
+  assert.equal(objective(state,job).ready,true);
+  assert.equal(state.phase,'walk');
+  const before=state.player;
+  assert.equal(engage(state,job),true);
+  assert.equal(state.player,before);
+  walk(state,[],.6);
+  assert.equal(state.phase,'repair');
+  assert.equal(state.player,job.target);
+  respond(state,'Close valve');
+  assert.equal(stepAway(state),false);
+  arrive(state);
+  assert.equal(stepAway(state),true);
+  assert.equal(state.step,1);
+  assert.equal(engage(state,incident(state)),true);
+  walk(state,[],.4);
+  assert.equal(state.phase,'repair');
+  assert.equal(state.energy,29);
+});
+
+test('the cart stays behind until the handle is taken and the brake leaves it where it was parked',()=>{
+  const state=shift(true);
+  state.jobs[0]=['thermal',0];
+  const h=state.hero,job=incident(state);
+  const pickup=h.cartX;
+  respond(state,'dispatch');
+  respond(state,'cart');
+  assert.equal(state.cartCharges,1);
+  assert.equal(objective(state,job).kind,'take');
+  assert.equal(engage(state,job),false);
+  faceGoal(state,job);
+  walk(state,[],1.4);
+  assert.equal(h.cartX,pickup);
+  assert.equal(engage(state,job),true);
+  walk(state,[],.45);
+  assert.equal(h.pushing,true);
+  assert.equal(engage(state,job),false);
+  walk(state,['KeyA'],1.6);
+  assert.ok(h.cartX>pickup+1.8);
+  assert.equal(objective(state,job).kind,'park');
+  assert.equal(engage(state,job),true);
+  const parked=[h.cartX,h.cartZ,h.cartYaw];
+  assert.equal(h.pushing,false);
+  faceGoal(state,job);
+  walk(state,[],1.5);
+  if(!objective(state,job).close)walk(state,['KeyW'],.58);
+  faceGoal(state,job);
+  walk(state,[],1.5);
+  assert.equal(engage(state,job),true);
+  walk(state,[],.7);
+  assert.equal(state.phase,'repair');
+  assert.deepEqual([h.cartX,h.cartZ,h.cartYaw],parked);
+  assert.equal(state.energy,29);
+  assert.equal(state.cartCharges,1);
+});
+
+test('replay follows the recorded detour and shortest look angle without steering the live hero',()=>{
+  const state=shift(),recorder=flightRecorder();
+  const h=state.hero;
+  h.yaw=Math.PI-.04;
+  h.cartX=-2;
+  state.footing=Object.freeze([1.1,.73,-2]);
+  recorder.remember(state,1);
+  h.yaw=-Math.PI+.04;
+  h.cartX=-1.8;
+  state.footing=Object.freeze([1.3,.83,-1.88]);
+  state.lane+=12;
+  recorder.remember(state,1.1);
+  state.visor=true;
+  h.yaw=.5;
+  recorder.remember(state,1.2);
+  assert.ok(recorder.open(false));
+  recorder.seek(.05);
+  const shot=recorder.sample().state;
+  assert.equal(shot.lane,70);
+  assert.ok(Math.abs(shot.hero.yaw-Math.PI)<1e-6);
+  assert.ok(Math.abs(shot.hero.cartX+1.9)<1e-6);
+  assert.ok(Math.abs(shot.footing[2]+1.94)<1e-6);
+  assert.equal(shot.visor,undefined);
+  shot.hero.yaw=2;
+  assert.equal(h.yaw,.5);
+  recorder.seek(0);
+  assert.equal(recorder.sample().state.hero.cartX,-2);
+});
+
+test('aiming close to a low valve shows the fixture, not the top of the rack',()=>{
+  const state=shift();
+  state.player=incident(state).target;
+  state.visor=true;
+  faceGoal(state,incident(state));
+  walk(state,[],1.4);
+  const d=Math.hypot(state.player/60-.4,state.lane/60-.23);
+  assert.ok(Math.abs(1.6+Math.tan(state.hero.pitch)*d-.63)<.15);
+  assert.equal(state.phase,'ready');
+});
+
+test('parking a heavy kit cannot close the only bypass between the fire cordon and the field case',()=>{
+  const state=shift(true);
+  state.jobs[0]=['power',-5];
+  const job=incident(state);
+  state.phase='walk';
+  state.route='cart';
+  const h=state.hero;
+  Object.assign(h,{pushing:true,cartX:-3.28,cartZ:2.61});
+  assert.equal(engage(state,job),false);
+  h.cartX=-2.13;
+  h.cartZ=2.12;
+  assert.equal(engage(state,job),true);
+  state.index=1;
+  state.jobs[1]=['fire',-5];
+  state.player=75;
+  state.lane=183;
+  h.yaw=-Math.PI/2;
+  walk(state,['KeyW'],2.7);
+  assert.ok(state.player<-165);
+  state.lane=151;
+  walk(state,['KeyW'],1.82);
+  assert.ok(state.player<-328);
+});
+
+test('looking around does not drive a stationary trolley or push it out of its brake zone',()=>{
+  const state=shift();
+  const job=incident(state),h=state.hero;
+  respond(state,'dispatch');
+  respond(state,'cart');
+  faceGoal(state,job);
+  walk(state,[],1.5);
+  assert.equal(engage(state,job),true);
+  walk(state,[],.5);
+  const start=[h.cartX,h.cartZ,state.player,state.lane];
+  faceGoal(state,job);
+  walk(state,[],1.4);
+  assert.deepEqual([h.cartX,h.cartZ,state.player,state.lane],start);
+  walk(state,['KeyW'],1.8);
+  assert.equal(objective(state,job).ready,true);
+});

@@ -176,7 +176,7 @@ export function raisedFloor(scene, renderer, worn, compact) {
   floorLight.needsUpdate=true;
   const canReflect = renderer.extensions.has('EXT_color_buffer_float');
   const floor = new Reflector(new PlaneGeometry(48, 48), {
-    textureWidth: compact ? 320 : 640, textureHeight: compact ? 320 : 448, multisample: 0,
+    textureWidth: 1, textureHeight: 1, multisample: 0,
   });
   const mirror = floor.material;
   const refresh = floor.onBeforeRender;
@@ -263,15 +263,17 @@ export function raisedFloor(scene, renderer, worn, compact) {
         ${canReflect ? `
         vec2 uv = mirrored.xy/mirrored.w;
         uv += (.003*vec2(grain.r-.5,tracks.r-.5)+slope*.012)*(1.-slick);
-        float fresnel = pow(1.-clamp(dot(normal, normalize(vViewPosition)),0.,1.),4.);
-        float dryGloss = (.135+.106*polish+.42*fresnel)*(1.-.53*paint)*(1.-recess);
-        float gloss = mix(dryGloss,.37+.46*fresnel,slick)*occlusion;
-        float blur = mix(clamp(roughnessFactor*4.68,1.6,3.9),.18,slick);
+        float grazing = pow(1.-clamp(dot(normal, normalize(vViewPosition)),0.,1.),5.);
+        float f0 = mix(.04,.0204,slick);
+        float reflectance = mix(f0,1.,grazing);
+        float film = mix(.62+.38*polish,1.,slick);
+        float gloss = reflectance*film*(1.-.59*paint)*(1.-recess)*occlusion;
+        float blur = mix(clamp(roughnessFactor*5.3,1.8,4.7),.58,slick);
         vec3 bounced = textureLod(mirrorImage, uv, blur).rgb;
         // Compress the dry reflection of the white diffusers, not colored LEDs.
         float glare = max(0.,dot(bounced,vec3(.213,.715,.072))-.85);
         bounced /= 1.+(.53-.19*polish)*(1.-slick)*glare;
-        outgoingLight = mix(outgoingLight, min(bounced,vec3(4.1)), gloss);
+        outgoingLight = mix(outgoingLight, min(bounced,vec3(9.)), gloss);
         ` : ''}
         #include <opaque_fragment>`);
   };
@@ -282,6 +284,14 @@ export function raisedFloor(scene, renderer, worn, compact) {
 
   let last = -Infinity;
   let dirty = true;
+  function resize(width,height) {
+    if(!canReflect)return;
+    // Keep the film isotropic in portrait as well as landscape. Bound its
+    // pixel cost independently of adaptive main-view resolution changes.
+    const scale=Math.min(1,devicePixelRatio*.67,Math.sqrt((compact?245760:648000)/Math.max(1,width*height)));
+    floor.getRenderTarget().setSize(Math.max(1,Math.ceil(width*scale)),Math.max(1,Math.ceil(height*scale)));
+    dirty=true;
+  }
   floor.onBeforeRender = function (...args) {
     if (canReflect && dirty) {
       // The reflected camera inherits the layer mask on its first draw. Do
@@ -309,7 +319,7 @@ export function raisedFloor(scene, renderer, worn, compact) {
       last = seconds;
     }
   }
-  return { update, reflection:canReflect?{texture,matrix:mirror.uniforms.textureMatrix.value}:undefined };
+  return { update, resize, reflection:canReflect?{texture,matrix:mirror.uniforms.textureMatrix.value}:undefined };
 }
 
 // Build a linear, high-dynamic-range light probe for the indoor metalwork.

@@ -1,5 +1,5 @@
 import { createWorld } from './world.mjs';
-import { createShift, incident, respond, arrive, routes, readings, advancePlant, calibrate, calibration, survey, trace } from './shift.mjs';
+import { createShift, incident, respond, arrive, routes, readings, advancePlant, calibrate, calibration, survey, trace, reservePlan } from './shift.mjs';
 import { lockBand } from './instruments.mjs';
 import { bays } from './hall.mjs';
 import { stations } from './facility.mjs';
@@ -12,6 +12,7 @@ import { switchboard } from './switchboard.mjs';
 import { createStorm, advanceStorm, stormAction, wheelTurns } from './storm.mjs';
 import { watchPanel } from './watch.mjs';
 import { look, patrolStep, pointAt, resetPatrol, steer, stopPatrol } from './patrol.mjs';
+import { enableHero, heroStep, objective, engage, faceGoal, stepAway, stopHero } from './hero.mjs';
 import { dragStroke, driveFor, driveStep, stroke } from './drive.mjs';
 import { flightRecorder, attachReview } from './playback.mjs';
 import { replayCapture } from './capture.mjs';
@@ -25,6 +26,8 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 let state = createShift();
 const menu=el('settings');
 const forecast=el('forecast');
+const guided=el('guided');
+guided.checked=new URLSearchParams(location.search).has('guided');
 const gridPanel=switchboard(el,act);
 const watch=watchPanel(el,act);
 const probe=probePanel(el,act);
@@ -37,6 +40,7 @@ let best=-1;
 const marks={timed:-1,setpoint:-1};
 let setting=false;
 let patrolKey;
+let pilotKey;
 function untimed() { return reduced.matches || el('untimed').checked; }
 function motionPreference() {
   el('untimed').disabled=reduced.matches;
@@ -95,6 +99,40 @@ function feedback(event) {
   const job=incident(state);
   cue(event,state,{...job,solution:job.action});
 }
+
+function assignHero() {
+  if(canvas.dataset.renderer==='webgl2'&&!guided.checked&&!state.sweep&&!state.grid&&!state.storm)
+    enableHero(state,incident(state));
+}
+
+function inControl() {
+  return state.hero&&!state.patrol&&state.inspect==null&&state.station==null&&!setting&&!animation;
+}
+
+function pilotControls(job,force=false) {
+  const h=state.hero;
+  const goal=objective(state,job);
+  const key=[goal.kind,goal.close,goal.ready,h.align,h.lamp,h.cartZ<1.83,h.cartZ>2.34,state.lane<0].join('/');
+  if(!force&&key===pilotKey)return;
+  pilotKey=key;
+  const take=goal.kind==='take',park=goal.kind==='park';
+  const action=take?'Take cart':park?'Brake':job.type==='fire'?'Console':'Repair';
+  const hint=h.align?'Taking position.':goal.ready?'Press Space or tap '+action+'.':
+    goal.close?'Turn to face '+goal.label+' with R or Face.':
+    state.lane<0?'Go around the end of the row.':
+    take?'Walk to the handle on the rack side.':
+    park?h.cartZ<1.83?'Wheel the cart away from the racks.':
+      h.cartZ>2.34?'Pull back toward the racks. Leave room to pass.':'Park the cart in the mint box.':
+    job.type==='fire'?'Stay in the outer aisle to the exit.':'Walk to '+job.rack+'. Drag to look or press R.';
+  el('message').lastElementChild.textContent=hint;
+  const [use,face,lamp]=el('actions').children;
+  use.lastChild.textContent=action;
+  use.setAttribute('aria-disabled',String(!goal.ready||h.align));
+  face.disabled=lamp.disabled=h.align;
+  lamp.setAttribute('aria-pressed',String(h.lamp));
+  el('crosshair').classList.toggle('found',goal.ready);
+}
+
 function patrolControls(job,force=false) {
   const p=state.patrol;
   const focus=p.selected;
@@ -289,8 +327,15 @@ function frame(time) {
     }
   }
   const job=incident(state);
-  const walking=state.patrol&&patrolStep(state,job,dt);
+  const aligning=state.hero?.align;
+  const walking=state.patrol?patrolStep(state,job,dt):heroStep(state,job,dt);
+  if(aligning&&!state.hero.align) {
+    feedback(state.phase);
+    controls();
+    return;
+  }
   if(state.patrol)patrolControls(job);
+  else if(state.hero&&state.phase==='walk')pilotControls(job);
   const active=animation || walking || moving || state.storm?.remaining>0 || state.pulse>=0&&state.pulse<testDuration ||
     state.shock>0 || state.restoredAt!=null && clock-state.restoredAt<3.8;
   if (active || time-lastPaint>=32) {
@@ -314,7 +359,10 @@ function act(choice,bay) {
     const event=probeAction(state,choice,bay);
     if(!event)return;
     feedback(event);
-    if(!state.sweep)resetCamera();
+    if(!state.sweep){
+      if(!state.hero)assignHero();
+      resetCamera();
+    }
     controls();
     return;
   }
@@ -368,6 +416,23 @@ function act(choice,bay) {
     }
     controls();
     return;
+  }
+  if(inControl()&&state.hero.free) {
+    if(state.hero.align)return;
+    if(choice==='face'||choice==='engage'||choice==='lamp') {
+      const job=incident(state);
+      if(choice==='engage') {
+        if(!engage(state,job))return;
+        feedback('menu');
+      } else if(choice==='face')faceGoal(state,job);
+      else {
+        state.hero.lamp=!state.hero.lamp;
+        feedback('menu');
+      }
+      if(state.phase==='walk')pilotControls(job,true);
+      invalidate();
+      return;
+    }
   }
   if(choice==='grid'||state.grid&&choice==='again') {
     startMode(state.grid?.drill?'drill':'grid');
@@ -446,6 +511,7 @@ function act(choice,bay) {
   if (choice==='again') {
     state = createShift(state.ponytail,state.challenge,Math.random,state.hunt);
     state.reduced=reduced.matches;
+    assignHero();
     zoom(1);
   } else if (choice==='crew') {
     state.ponytail=!state.ponytail;
@@ -453,7 +519,7 @@ function act(choice,bay) {
     respond(state,choice);
     const { target }=incident(state);
     feedback(state.hint?'wrong':choice==='dispatch'?choice:state.phase);
-    if (state.phase==='walk') {
+    if (state.phase==='walk'&&!state.hero) {
       const bypass=incident(state).type==='fire';
       const path=journey(state.player,target,state.route==='cart',state.parked,routes(state).foot>2,bypass);
       animation={elapsed:0, path, duration:path.duration};
@@ -489,7 +555,11 @@ function invalidate() {
 function controls() {
   const grid=Boolean(state.grid||state.storm);
   const searching=Boolean(state.sweep);
+  el('call').classList.remove('deficit');
   const patrol=Boolean(state.patrol);
+  if(state.hero)state.hero.free=['ready','route','walk','clear','done'].includes(state.phase);
+  const direct=inControl()&&(state.hero.free||state.phase==='repair');
+  const piloting=Boolean(direct&&state.phase==='walk');
   const drive=animation?.drive;
   el('grip').hidden=!drive||drive.finish||untimed()||!world.contact;
   canvas.parentNode.classList.toggle('island',grid);
@@ -497,9 +567,12 @@ function controls() {
   canvas.parentNode.classList.toggle('hunting',searching);
   el('probe').hidden=!searching;
   canvas.parentNode.classList.toggle('patrol',patrol);
-  el('move').hidden=el('crosshair').hidden=!patrol;
+  canvas.parentNode.classList.toggle('piloting',piloting);
+  el('move').hidden=!patrol&&!direct;
+  el('crosshair').hidden=!patrol&&!(direct&&state.hero.free&&state.visor);
+  if(!patrol)el('crosshair').classList.remove('found');
   el('floor').hidden=grid||searching||canvas.dataset.renderer!=='webgl2';
-  el('floor').disabled=Boolean(animation||setting||state.station!=null);
+  el('floor').disabled=Boolean(animation||setting||state.station!=null||piloting);
   el('floor').setAttribute('aria-pressed',String(patrol));
   el('visor').hidden=canvas.dataset.renderer!=='webgl2'||patrol||state.station!=null||state.inspect!=null;
   el('visor').setAttribute('aria-pressed',String(Boolean(state.visor)));
@@ -547,13 +620,18 @@ function controls() {
   const inspecting=state.inspect!=null;
   const station=stations[state.station];
   const active=state.inspect===job.bay && !['clear','done'].includes(state.phase);
-  el('inspect').disabled=Boolean(animation||setting);
+  el('inspect').disabled=Boolean(animation||setting||piloting);
   el('scan').disabled=Boolean(animation||setting||station);
   el('scan').setAttribute('aria-pressed',String(state.scan));
-  el('sector').textContent=station?'TOUR':state.scan?'TRACE':state.visor?'VISOR':'ROW B';
+  el('sector').textContent=station?'TOUR':state.scan?'TRACE':state.visor?'VISOR':direct?'WALK':'ROW B';
   el('meter').hidden=state.phase!=='work'||untimed();
-  const call=state.challenge?`Challenge · ${state.energy} energy · ${state.index+1}/${tasks}`:
+  const plan=state.challenge&&reservePlan(state);
+  const short=plan&&plan.margin<0&&state.phase!=='lost';
+  const choosing=state.phase==='route'&&!inspecting&&!station;
+  const reserve=short?` · Short ${-plan.margin}`:choosing?` · Need ${plan.minimum}`:'';
+  const call=state.challenge?`Challenge · ${state.energy} energy · ${state.index+1}/${tasks}${reserve}`:
     `${state.hunt?'Heat hunt':'Practice'} · Call 0${state.index+1} / 0${tasks}`;
+  el('call').classList.toggle('deficit',Boolean(short));
   el('call').textContent=station?'Facility tour':inspecting?state.scan?'Trace · Rack telemetry':'Rack inspection':setting?'Untimed precision':call;
   el('inspect').setAttribute('aria-pressed',String(inspecting || Boolean(station)));
   const dial=calibration(state);
@@ -570,12 +648,16 @@ function controls() {
     active?state.traced?'Trace: '+job.telemetry:job.symptom:'No active faults on this rack.',
     [['previous','Previous'],['next','Next'],['tour','Tour'],['return','Return']],
   ]:{
-    ready:[current,state.scan?'Tap the warm rack for help (costs a mark).':job.type==='fire'?'Use the remote panel at the exit.':
+    ready:[current,state.scan?'Tap the warm rack for help (costs a mark).':direct?'WASD or pad to move. Drag to look.':
+      job.type==='fire'?'Use the remote panel at the exit.':
       state.challenge?state.surveyed?'Sample logged. Wide lock band.':world.orbit?'Floor: sample for a wider lock band.':'Inspect to read the instruments.':'Tap the alarm to dispatch.',
-      [['dispatch',job.type==='fire'?'Go to console':'Go to rack'],['crew',state.ponytail?'Crew: Jo':'Crew: Max']]],
-    route:[`${job.rack} · ${path.load}`,path.blocked?'Cart inside the cordon. Take the outer aisle.':state.challenge?`${state.cartCharges} cart charges left. Choose a route.`:job.type==='fire'?'Use the outer aisle to reach the exit.':'Walk directly or take the cart ramp.',
-      [['foot','On foot'+cost('foot')],['cart',path.blocked?'Cordon':'Cart ramp'+cost('cart')]]],
-    walk:[current,job.type==='fire'?'Heading to the exit panel.':state.route==='cart'?'Taking the cart ramp.':'Taking the service aisle.',[['busy','Walking…']]],
+      [['dispatch',direct?'Dispatch':job.type==='fire'?'Go to console':'Go to rack'],['crew',state.ponytail?'Crew: Jo':'Crew: Max']]],
+    route:[`${job.rack} · ${path.load}`,path.blocked?'Cart inside the cordon. Take the outer aisle.':state.challenge?
+      short?'Not enough to finish. Keep practicing or restart.':`${plan.heavy} heavy kits left · ${state.cartCharges} cart charges`:
+      job.type==='fire'?'Use the outer aisle to reach the exit.':direct?'Carry the kit or collect the cart.':'Walk directly or take the cart ramp.',
+      [['foot','On foot'+cost('foot')],['cart',path.blocked?'Cordon':(direct?'Cart':'Cart ramp')+cost('cart')]]],
+    walk:piloting?[current,'',[['engage','Repair'],['face','Face'],['lamp','Lamp']]]:
+      [current,job.type==='fire'?'Heading to the exit panel.':state.route==='cart'?'Taking the cart ramp.':'Taking the service aisle.',[['busy','Walking…']]],
     repair:[current,state.hint||diagnosis,workTools],
     work:untimed()?[job.solution,state.precision?'Setpoint matched.':'Automatic calibration.',[['busy','Working…']]]
       :drive?[job.solution,(world.contact?grips[drive.kind][1]+' or hold':'Hold')+' '+drive.label+'. Release on mint.',[['drive',drive.label],['auto','Auto']]]
@@ -596,6 +678,15 @@ function controls() {
     button.append(label);
     button.value=choice;
     button.disabled=choice==='cart' && (path.blocked||state.challenge && !state.cartCharges);
+    if(choosing&&state.challenge&&!button.disabled) {
+      const {margin}=reservePlan(state,choice);
+      if(margin<0) {
+        button.className='deficit';
+        const warning=document.createElement('small');
+        warning.textContent=`Short by ${-margin}`;
+        button.append(warning);
+      } else if(reservePlan(state,'foot').margin<0)button.className='primary';
+    }
     button.setAttribute('aria-disabled',String(button.disabled || choice==='busy'));
     if(choice==='drive'){
       button.onpointerdown=e=>{
@@ -610,6 +701,7 @@ function controls() {
     return button;
   });
   group.replaceChildren(...controls);
+  if(piloting)pilotControls(job,true);
   if (focused) (controls.find(button=>button.value===focused)??controls[0]).focus({preventScroll:true});
   gaugesFor(job);
   invalidate();
@@ -625,6 +717,7 @@ el('visor').onclick=()=>{
 el('floor').onclick=()=>{
   if(state.patrol)return leaveFloor();
   if(el('floor').hidden||el('floor').disabled)return;
+  stopHero(state);
   resetPatrol(state,incident(state));
   state.inspect=null;
   state.scan=false;
@@ -632,6 +725,7 @@ el('floor').onclick=()=>{
   controls();
 };
 el('inspect').onclick=()=>{
+  stopHero(state);
   world.home?.();
   state.inspect=state.inspect==null && state.station==null?incident(state).bay:null;
   state.station=null;
@@ -648,20 +742,30 @@ el('scan').onclick=()=>{
   controls();
 };
 let dragging;
+let lastPick=-Infinity;
+function cableAt(e) {
+  if(!world.pickCable||state.reduced||state.sweep||state.grid||state.storm||replaying||animation)return null;
+  if(!state.patrol&&state.inspect==null&&!(state.hero?.free&&state.visor))return null;
+  return world.pickCable(e.offsetX,e.offsetY);
+}
 function stopMoving() {
   if(animation?.drive)animation.drive.held=false;
   stopPatrol(state.patrol);
+  stopHero(state);
   el('move').firstElementChild.style.transform='';
   dragging=null;
+  canvas.classList.remove('pullable');
 }
 const pad=el('move');
 function thumb(e) {
-  if(!state.patrol||!pad.hasPointerCapture(e.pointerId))return;
+  if(replaying||!pad.hasPointerCapture(e.pointerId)||(!state.patrol&&!inControl()))return;
   const box=pad.getBoundingClientRect();
   const x=e.clientX-(box.x+box.width/2),y=e.clientY-(box.y+box.height/2);
   const scale=Math.max(box.width*.34,Math.hypot(x,y));
-  state.patrol.axis=[x/scale,y/scale];
-  state.patrol.sample=null;
+  if(!state.patrol&&state.phase==='repair'&&Math.hypot(x,y)>5&&stepAway(state))controls();
+  const subject=state.patrol??state.hero;
+  subject.axis=Math.hypot(x,y)>4?[x/scale,y/scale]:[0,0];
+  if(state.patrol)subject.sample=null;
   pad.firstElementChild.style.transform=`translate(${x/scale*24}px,${y/scale*24}px)`;
   invalidate();
 }
@@ -669,6 +773,7 @@ pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);thumb(e)};
 pad.onpointermove=thumb;
 pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=()=>{
   if(state.patrol)state.patrol.axis=[0,0];
+  if(state.hero)state.hero.axis=[0,0];
   pad.firstElementChild.style.transform='';
 };
 function bindScene() {
@@ -685,13 +790,19 @@ function bindScene() {
       canvas.setPointerCapture(e.pointerId);
       return;
     }
-    const cable=!state.sweep&&(state.patrol||state.inspect!=null)&&!state.reduced&&world.tug?
-      world.pickRack(e.offsetX,e.offsetY):null;
+    const cable=cableAt(e);
     dragging={id:e.pointerId,x:e.clientX,y:e.clientY,used:false,cable};
     canvas.setPointerCapture(e.pointerId);
   };
   canvas.onpointermove=e=>{
-    if(!dragging||dragging.id!==e.pointerId)return;
+    if(!dragging) {
+      if(e.pointerType==='mouse'&&e.timeStamp-lastPick>64) {
+        lastPick=e.timeStamp;
+        canvas.classList.toggle('pullable',cableAt(e)!=null);
+      }
+      return;
+    }
+    if(dragging.id!==e.pointerId)return;
     const dx=e.clientX-dragging.x,dy=e.clientY-dragging.y;
     if(dragging.tool) {
       if(!animation?.drive)return;
@@ -708,11 +819,15 @@ function bindScene() {
     if(!world.orbit)return;
     if(!dragging.used&&Math.hypot(dx,dy)<5)return;
     const {cable}=dragging;
+    if(cable!=null&&!dragging.used)feedback('pluck');
     dragging={id:e.pointerId,x:e.clientX,y:e.clientY,used:true,cable};
     if(cable!=null)world.tug(cable,dx/12,dy/12);
-    if(state.patrol) {
+    else if(state.patrol) {
       state.patrol.sample=null;
       look(state.patrol,dx*2.37/canvas.clientWidth,dy*1.87/canvas.clientHeight);
+    } else if(inControl()&&state.hero.free){
+      state.hero.aim=null;
+      look(state.hero,-dx*3.79/canvas.clientWidth,-dy*2.08/canvas.clientHeight);
     } else world.orbit(dx,dy);
     invalidate();
   };
@@ -726,6 +841,8 @@ function bindScene() {
     const tap=dragging&&!dragging.used;
     dragging=null;
     if(!tap||state.station!=null||animation||setting)return;
+    if(inControl()&&state.phase==='walk'&&objective(state,incident(state)).ready&&
+        world.hitsRack(e.offsetX,e.offsetY))return act('engage');
     if(state.sweep)return act('select',world.pickRack(e.offsetX,e.offsetY));
     if(world.ripple?.(e.offsetX,e.offsetY)) {
       feedback('splash');
@@ -734,8 +851,9 @@ function bindScene() {
     }
     const bay=world.pickRack(e.offsetX,e.offsetY);
     if(state.patrol)return sample(bay);
-    if(state.inspect!=null||state.scan) {
+    if(state.inspect!=null||state.scan&&state.phase!=='walk') {
       if(bay==null)return;
+      stopHero(state);
       state.inspect=bay;
       if(trace(state,bay))feedback('sample');
       world.home?.();
@@ -752,6 +870,7 @@ function bindScene() {
 function resetCamera() {
   world.home?.();
   if(state.patrol)resetPatrol(state,incident(state));
+  else if(inControl()&&state.hero.free)faceGoal(state,incident(state));
   zoom(1);
 }
 function fallback() {
@@ -761,6 +880,12 @@ function fallback() {
   canvas=replacement;
   el('beacon').hidden=true;
   el('advanced').hidden=true;
+  el('travelPref').hidden=el('heroGuide').hidden=el('cartGuide').hidden=true;
+  if(state.hero) {
+    state.hero=null;
+    state.lane=64;
+    if(state.phase==='walk')arrive(state);
+  }
   state.visor=false;
   el('visor').hidden=el('visorGuide').hidden=true;
   el('angle').hidden=el('angle').disabled=true;
@@ -793,6 +918,7 @@ async function start() {
     fallback();
   }
   state.reduced=reduced.matches;
+  assignHero();
   // Finish all first-frame work behind the curtain, including driver programs
   // not covered by compileAsync (shadow, reflection and resolve passes).
   try {
@@ -896,6 +1022,7 @@ function startMode(mode) {
     state.lane=64;
     feedback(state.phase+':entry');
   }
+  assignHero();
   menu.close();
   resetCamera();
   controls();
@@ -938,6 +1065,29 @@ document.addEventListener('keydown',event=>{
     act('cancel');
     return;
   }
+  if(!menu.open&&inControl()){
+    const key=event.code;
+    if(state.phase==='repair'&&(['KeyW','KeyA','KeyS','KeyD'].includes(key)||key==='Escape')){
+      event.preventDefault();
+      stepAway(state);
+      controls();
+      if(key==='Escape')return;
+    }
+    if(state.hero.free&&!state.hero.align) {
+      if(steer(state.hero,key,true)) {
+        event.preventDefault();
+        if(['ArrowLeft','ArrowRight','KeyQ','KeyE'].includes(key))state.hero.aim=null;
+        invalidate();
+        return;
+      }
+      if(key==='KeyR'||key==='KeyL')return act(key==='KeyR'?'face':'lamp');
+      if(key==='Space'&&state.phase==='walk'){
+        event.preventDefault();
+        act('engage');
+        return;
+      }
+    }
+  }
   if(!menu.open && state.phase==='work' && event.code==='Space'&&!untimed()){
     event.preventDefault();
     if(animation?.drive)holdTool();
@@ -965,6 +1115,7 @@ document.addEventListener('keydown',event=>{
 });
 document.addEventListener('keyup',e=>{
   if(state.patrol)steer(state.patrol,e.code,false);
+  if(state.hero)steer(state.hero,e.code,false);
   if(e.code==='Space'&&!menu.open&&animation?.drive?.held)releaseTool();
 });
 window.addEventListener('blur',stopMoving);

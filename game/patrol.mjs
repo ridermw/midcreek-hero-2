@@ -44,44 +44,55 @@ export function look(patrol,dx,dy) {
   patrol.pitch=clamp(patrol.pitch+dy,-1.19,.98);
 }
 
-// A swept observer capsule. All obstacles are in the same metres as the
-// production meshes, with a small standing radius included in the bounds.
+// Static clearance in metres includes a standing radius. The lens and
+// trolley use different clearances against this same equipment.
+export function clearHall(x,z,extra=0) {
+  if(x< -6.39+extra||x>8.69-extra||z< -2.91+extra||z>3.16-extra)return false;
+  if(z> -1.57-extra&&z<.72+extra&&x> -5.19-extra&&x<8.4+extra)return false;
+  if(z< -2.57+extra&&x> -5.16-extra&&x< -3.14+extra)return false;
+  if(z>2.73-extra&&x> -4.87-extra&&x< -3.29+extra)return false;
+  return Math.hypot(x+5.93,z-.52)>=.535+extra;
+}
+
+export function fireClearance(x,z,state,job) {
+  if(job.type!=='fire'||state.phase==='clear'||state.phase==='done')return Infinity;
+  return Math.hypot(x-(job.bay*.8+.4),z-.11)-2.11;
+}
+
 export function canStand(x,z,state,job) {
-  if (x< -6.39||x>8.69||z< -2.91||z>3.16)return false;
-  if(z> -1.57&&z<.72&&x> -5.19&&x<8.4)return false;
-  if(z< -2.57&&x> -5.16&&x< -3.14)return false;
-  if(z>2.73&&x> -4.87&&x< -3.29)return false;
-  if(Math.hypot(x+5.93,z-.52)<.535)return false;
+  if(!clearHall(x,z))return false;
   if(Math.hypot(x-state.player/60,z-state.lane/60)<.45)return false;
-  const trolley=(state.parked??state.player)/60;
-  if(Math.hypot(x-trolley+.18,z-1.92)<.72)return false;
-  if(job.type==='fire'&&!['clear','done'].includes(state.phase)&&
-    Math.hypot(x-(job.bay*.8+.4),z-.11)<2.11)return false;
-  return true;
+  const cartX=state.hero?.cartX??((state.parked??state.player)/60-.18);
+  return Math.hypot(x-cartX,z-(state.hero?.cartZ??1.92))>=.72&&fireClearance(x,z,state,job)>=0;
+}
+
+export function walkInput(p,dt,reduced) {
+  const key=name=>Number(p.keys.has(name));
+  const turn=key('ArrowRight')-key('ArrowLeft');
+  const tilt=key('KeyE')-key('KeyQ');
+  const settle=reduced?0:1-Math.exp(-dt/.047);
+  p.yaw+=1.69*(turn*dt+(p.turn-turn)*.047*settle);
+  p.pitch=clamp(p.pitch+1.02*(tilt*dt+(p.tilt-tilt)*.047*settle),-1.19,.98);
+  p.turn+=(turn-p.turn)*(reduced?1:settle);
+  p.tilt+=(tilt-p.tilt)*(reduced?1:settle);
+  const forward=key('KeyW')+key('ArrowUp')-key('KeyS')-key('ArrowDown')-p.axis[1];
+  const right=key('KeyD')-key('KeyA')+p.axis[0];
+  const norm=Math.max(1,Math.hypot(forward,right));
+  const sf=Math.sin(p.yaw),cf=Math.cos(p.yaw);
+  return {x:(forward*sf+right*cf)/norm,z:(right*sf-forward*cf)/norm};
 }
 
 export function patrolStep(state,job,dt) {
   const p=state.patrol;
-  const key=name=>Number(p.keys.has(name));
-  const turn=key('ArrowRight')-key('ArrowLeft');
-  const tilt=key('KeyE')-key('KeyQ');
-  const settle=state.reduced?0:1-Math.exp(-dt/.047);
-  p.yaw+=1.69*(turn*dt+(p.turn-turn)*.047*settle);
-  p.pitch=clamp(p.pitch+1.02*(tilt*dt+(p.tilt-tilt)*.047*settle),-1.19,.98);
-  p.turn+=(turn-p.turn)*(state.reduced?1:settle);
-  p.tilt+=(tilt-p.tilt)*(state.reduced?1:settle);
-  const forward=key('KeyW')+key('ArrowUp')-key('KeyS')-key('ArrowDown')-p.axis[1];
-  const right=key('KeyD')-key('KeyA')+p.axis[0];
-  const pace=walkSpeed/Math.max(1,Math.hypot(forward,right));
+  const input=walkInput(p,dt,state.reduced);
+  const aimX=input.x*walkSpeed,aimZ=input.z*walkSpeed;
   const sf=Math.sin(p.yaw),cf=Math.cos(p.yaw);
-  const aimX=(forward*sf+right*cf)*pace;
-  const aimZ=(right*sf-forward*cf)*pace;
   const start=p.distance;
   // Split hitches at corners so diagonal motion slides along the equipment.
   for(let remaining=dt;remaining>0;) {
     const tick=Math.min(1/120,remaining);
     remaining-=tick;
-    const drag=1-Math.exp(-tick*(state.reduced?75:(forward||right)?9.6:13));
+    const drag=1-Math.exp(-tick*(state.reduced?75:(aimX||aimZ)?9.6:13));
     p.vx+=(aimX-p.vx)*drag;
     p.vz+=(aimZ-p.vz)*drag;
     const dx=p.vx*tick,dz=p.vz*tick;

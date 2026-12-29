@@ -136,7 +136,7 @@ export function createTracks(parent) {
     lastTime = time;
     if (state.reduced || state.frozen || dt <= 0 || state.station != null || state.inspect != null) return;
 
-    const walking = state.phase === 'walk';
+    const walking = state.hero?.free ? state.speed>.015 : state.phase === 'walk';
     parent.updateWorldMatrix(true, false);
     inverse.copy(parent.matrixWorld).invert();
     state.wet = 0;
@@ -168,7 +168,7 @@ export function createTracks(parent) {
     for (const wheel of wheels) {
       hub.setFromMatrixPosition(locate(wheel.node));
       const grounded = abs(hub.y-.057) < .012;
-      const rolling = grounded && walking && state.route === 'cart' && !state.collecting;
+      const rolling = grounded && walking && (state.hero ? state.hero.pushing : state.route === 'cart' && !state.collecting);
       const dx = hub.x-wheel.x, dz = hub.z-wheel.z;
       const distance = hypot(dx, dz);
       if (!rolling || !wheel.rolling || distance > .6) {

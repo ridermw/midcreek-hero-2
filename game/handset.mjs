@@ -407,16 +407,22 @@ export function createHandset(camera) {
   leds.setColorAt(0, new T.Color(0));
   for (let i = 0; i < 4; i++) leds.setMatrixAt(i, new T.Matrix4().makeTranslation((i - 1.5) * 10, 74, 21));
 
-  let last, sample, tap, primary, draw = 0, sway = 0, bob = 0;
+  let last, primary;
   function update(state, job, time, dt) {
     const { patrol, reduced, scan } = state;
-    const active = patrol && scan;
-    const raised = draw > 0;
-    draw = !patrol || reduced ? Number(Boolean(active)) : clamp(draw + dt * (active ? 2.8 : -5), 0, 1);
+    // The observer owns the continuing pose; changing replay lenses may
+    // hide the observer entirely while the playhead remains paused.
+    const raised = patrol?.draw > 0;
+    if (patrol && !state.replaying) {
+      patrol.draw = reduced ? Number(scan) : clamp((patrol.draw??0) + dt * (scan ? 2.8 : -5), 0, 1);
+      if (!raised || (patrol.lastSample !== patrol.sample && patrol.sample != null))
+        patrol.tap = time + (1 - patrol.draw) * .2;
+      patrol.lastSample = patrol.sample;
+    }
+    const draw = patrol?.draw??0;
     root.visible = draw > 0;
     if (!root.visible) {
       root.position.set(0, -1, -.34);
-      sway = bob = 0;
       return;
     }
     const bay = patrol.selected ?? job.bay;
@@ -434,19 +440,20 @@ export function createHandset(camera) {
       leds.instanceColor.needsUpdate = true;
     }
 
-    if (!raised || (sample !== patrol.sample && patrol.sample != null)) tap = time + (1 - draw) * .2;
-    sample = patrol.sample;
-    const age = time - tap;
+    const age = time - patrol.tap;
     const press = reduced ? 0 : smoothstep(age, 0, .1) * (1 - smoothstep(age, .16, .32));
     thumb.rotation.set(0, -.19 * (1 - press), -.14 * press);
     button.position.z = -2.4 * press;
     light.color.setScalar(1 + .74 * press);
     const notch = -(primary - 1.5) * 1.24;
-    dial.rotation.z = reduced || !raised ? notch : damp(dial.rotation.z, notch, 14, dt);
-
-    const pace = patrol.speed ?? 0, cycle = patrol.cycle ?? 0;
-    sway = reduced ? 0 : damp(sway, pace * sin(cycle - .5) + .18 * sin(time * 1.7), 12, dt);
-    bob = reduced ? 0 : damp(bob, pace * cos(2 * cycle - .85) + .24 * sin(time * 2.03), 15, dt);
+    if (!state.replaying) {
+      const pace = patrol.speed ?? 0, cycle = patrol.cycle ?? 0;
+      patrol.dial = reduced || !raised ? notch : damp(patrol.dial??notch, notch, 14, dt);
+      patrol.sway = reduced ? 0 : damp(patrol.sway??0, pace * sin(cycle - .5) + .18 * sin(time * 1.7), 12, dt);
+      patrol.bob = reduced ? 0 : damp(patrol.bob??0, pace * cos(2 * cycle - .85) + .24 * sin(time * 2.03), 15, dt);
+    }
+    dial.rotation.z = patrol.dial??notch;
+    const {sway=0,bob=0}=patrol;
     const low = clamp((620 - innerHeight) / 250, 0, 1);
     const aspect = camera.aspect, view = 2 / camera.projectionMatrix.elements[5];
     const extent = Math.min(.44 + .13 * low, .62 * aspect);

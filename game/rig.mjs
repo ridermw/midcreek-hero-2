@@ -2,6 +2,7 @@ import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dock, pose, stride, travel } from './motion.mjs';
+import { createFooting, soleOffset } from './footing.mjs';
 import { seeded } from './fabrication.mjs';
 
 // All lengths are metres. Bones point down -Y; the technician looks along +Z.
@@ -1144,7 +1145,7 @@ function cart(scene) {
     wheel.position.set(0,tyre,-.021);
     wheels.push({fork,wheel,last:v()});
   }
-  return {frame,wheels};
+  return {frame,wheels,liveYaw:0};
 }
 
 function equipment(parent) {
@@ -1267,19 +1268,31 @@ const barAngle = ([u,w]) => atan2(u+w/.63,w/.63-u);
 const dockYaw = barAngle(dock);
 
 function steer(cart,p,state,walk,reset,contact) {
-  const yaw = p.push ? walk?.bar ?? barAngle(state.offset??dock) : dockYaw;
+  const yaw = state.hero?.cartYaw ?? (p.push ? walk?.bar ?? barAngle(state.offset??dock) : dockYaw);
   const frame = cart.frame;
-  const base = p.push ? walk?.center ?? v(state.player/60,0,state.lane/60)
-    : v((state.parked??state.player)/60,0,64/60);
-  const rotation = turn(yaw-frame.rotation.y);
+  const recorded = state.hero?.free && state.footing;
+  const rotation = turn(yaw-(recorded ? cart.liveYaw : frame.rotation.y));
+  if (!state.replaying) cart.liveYaw=yaw;
   frame.rotation.y = yaw;
-  frame.position.copy(base).add(v(.87*sin(yaw),0,.87*cos(yaw)));
+  if (state.hero) frame.position.set(state.hero.cartX,0,state.hero.cartZ);
+  else {
+    const base = p.push ? walk?.center ?? v(state.player/60,0,state.lane/60)
+      : v((state.parked??state.player)/60,0,64/60);
+    frame.position.copy(base).add(v(.87*sin(yaw),0,.87*cos(yaw)));
+  }
   contact(2,frame.position.x,frame.position.z,.97,1.09,yaw);
   cart.wheels.forEach(({fork,wheel,last},i)=>{
     const current = onBone(frame,fork.position.clone());
     const dx = current.x-last.x, dz = current.z-last.z;
     const distance = hypot(dx,dz);
-    if (!reset && distance>.00001) {
+    // On a scrub, use the captured angles. On resuming live play, resume
+    // from its last sample, not the location of the replay playhead.
+    if (recorded) {
+      const index=recorded.length-10-2*(cart.wheels.length-i);
+      fork.rotation.y=recorded[index];
+      wheel.rotation.x=recorded[index+1];
+    }
+    if (!(recorded && state.replaying) && !reset && distance>.00001) {
       // A caster trails the swivel in world space and can roll in reverse.
       // Integrate the change of heading over distance, not render frames.
       fork.rotation.y -= rotation;
@@ -1289,7 +1302,7 @@ function steer(cart,p,state,walk,reset,contact) {
       fork.rotation.y += steering;
       wheel.rotation.x += (dx*sin(heading)+dz*cos(heading))/tyre;
     }
-    last.copy(current);
+    if (!state.replaying || !state.hero) last.copy(current);
     const hub = onBone(frame,onBone(fork,wheel.position.clone()));
     contact(3+i,hub.x,hub.z,.125,.172,yaw+fork.rotation.y);
   });
@@ -1340,21 +1353,6 @@ function centerline(path) {
     }
     return center;
   };
-}
-
-// Test the heel, instep and toe in the walking frame. Only adjust a
-// prospective landing or a swinging foot, never the one bearing weight.
-const sole=[-.034,.061,.156];
-function soleOffset(point,angle,planted,side,yaw,scale) {
-  const gap=point.clone().sub(planted.position).applyAxisAngle(up,-yaw).divideScalar(scale);
-  const a=angle-yaw, b=planted.angle-yaw;
-  let spread=0;
-  for (const p of sole) for (const q of sole) {
-    const x=gap.x+p*sin(a)-q*sin(b);
-    const z=gap.z+p*cos(a)-q*cos(b);
-    spread=max(spread,(.16-side*x)*Math.exp(-(z*z)/(.16*.16)));
-  }
-  return v(cos(yaw),0,-sin(yaw)).multiplyScalar(side*scale*min(.24,spread));
 }
 
 function planWalk(path,legs,scale,startYaw,reset) {
@@ -1486,10 +1484,14 @@ function walkFoot(f,root,{prints,first},beat,speed) {
   if (trailing>.21) f.pitch=lerp(f.pitch,max(f.pitch,.61*ease(.21,.48,trailing)),ease(.21,.29,trailing));
 }
 
+// Set the whole kneeling stance back from the coupling. The jet falls
+// across the toe as pressure drops; moving just the boot leaves Max's
+// kneepad in the full-pressure stream. The tool stays on its fixture.
+const kneelingHip=-.113;
 function restFoot(f,root,stance) {
   const {target,angle,kneel,grid,elapsed,lead,pivot}=stance;
   const back = kneel && f.s<0;
-  const position = v(f.s*(kneel?.138:.121),0,kneel?(back?-.546:.259):f.s*.046)
+  const position = v(f.s*(kneel?.138:.121),0,kneel?kneelingHip+(back?-.481:.324):f.s*.046)
     .multiplyScalar(root.scale.x).applyAxisAngle(up,angle).add(target);
   const span=grid ? .31 : pivot ? .25 : .28;
   let delay=grid ? (f.s<0 ? .16 : 0) : f.s===lead ? 0 : span;
@@ -1724,10 +1726,13 @@ export function createRig(scene) {
   const {root,pelvis,torso,head,legs,arms,tools} = technician(scene);
   const visor=v();
   head.node.traverse(node=>node.layers.set(5));
+  torso.layers.set(5);
+  for (const limb of arms) limb.upper.layers.set(5);
   torso.getObjectByName('Neck').layers.set(5);
   const trolley = cart(scene);
   const kit = part(root,'Service case',fieldKit);
   const contact = shade(scene);
+  const footing = createFooting();
   let previousTime, approach = 0, lowering = 0, speed = 0, load = 0, check = 0;
   let yaw = 0, grip = 0, sway = 0, pendulum = 0;
   let plan, stance;
@@ -1743,20 +1748,21 @@ export function createRig(scene) {
     const reduced = state.reduced;
     const reset = previousTime==null || time<previousTime || reduced ||
       hypot(x-root.position.x,z-root.position.z)>1.25;
-    dt = previousTime===time ? 0 : clamp(dt,0,state.grid?.067:.1);
+    dt = previousTime===time && !(reduced && state.hero?.free) ? 0 : clamp(dt,0,state.grid?.067:.1);
     previousTime = time;
     if (reduced) time = 0;
     const smooth = (old,value,rate) => reset ? value : lerp(old,value,1-Math.exp(-dt*rate));
     const move = (old,value,rate) => reset ? value : old+clamp(value-old,-rate*dt,rate*dt);
     root.scale.setScalar(jo?1:1.066);
-    const gait = p.walk && state.gait;
+    const gait = !state.hero?.free && p.walk && state.gait;
     if (!gait) plan=null;
     else if (reset || plan?.path!==gait.path) {
       const idle=job.target<gait.path.legs[0].u ? -.91 : 1.19;
       plan=planWalk(gait.path,legs,root.scale.x,reset ? idle : yaw,reset);
     }
-    const walk = plan?.frame(gait.time,gait.d);
+    const walk = state.hero?.free ? {center:v(x,0,z),yaw:state.hero.bodyYaw} : plan?.frame(gait.time,gait.d);
     const cartYaw = steer(trolley,p,state,walk,reset,contact);
+    const free = footing(state,dt,root.scale.x,legs,heavy,trolley.wheels);
     const heading = walk?.heading ?? state.heading ?? (state.away?-PI/2:PI/2);
     const workZ = job.type==='fire' ? 1.01 : .58;
     const idleYaw = job.target<state.player ? -.91 : 1.19;
@@ -1776,27 +1782,32 @@ export function createRig(scene) {
     }
     const settle=stance?.pivot ? .75 : .56;
     if (stance) stance.elapsed=max(stance.elapsed+dt,state.grid ? 0 : arriving*settle);
-    approach = max(arriving,move(approach,+service,state.grid ? 2.27 : 1/settle));
-    lowering = max(coolant?arriving:0,move(lowering,+(service&&coolant),state.grid ? 1.72 : 1/(settle+.1)));
+    approach = free ? 0 : max(arriving,move(approach,+service,state.grid ? 2.27 : 1/settle));
+    lowering = free ? 0 : max(coolant?arriving:0,move(lowering,+(service&&coolant),state.grid ? 1.72 : 1/(settle+.1)));
     const kneel = ease(.1,1,lowering);
     const oldYaw=yaw;
-    if (walk || reset) yaw+=delta;
+    if (free) yaw=facing;
+    else if (walk || reset) yaw+=delta;
     else if (state.grid || p.walk) yaw+=delta*(1-(1-arriving)*Math.exp(-dt*12));
     else yaw=stance.angle-stance.rotation*(1-max(arriving,ease(0,settle,stance.elapsed)));
-    const steering=state.grid ? delta : dt && !reset ? (yaw-oldYaw)/(4*dt) : 0;
-    const velocity = p.walk ? state.speed??1 : 0;
-    const acceleration = gait ? clamp(gait.acceleration/3,-1,1) : velocity-speed;
-    const forward = walk ? cos(heading-yaw) : 1;
+    const steering=free?.spin ?? (state.grid ? delta : dt && !reset ? (yaw-oldYaw)/(4*dt) : 0);
+    const velocity = free?.pace ?? (p.walk ? state.speed??1 : 0);
+    const acceleration = free?.drive ?? (gait ? clamp(gait.acceleration/3,-1,1) : velocity-speed);
+    const forward = free?.forward ?? (walk ? cos(heading-yaw) : 1);
+    const side = free ? free.side*velocity : 0;
+    const brace = free ? Math.abs(side)+.5*Math.abs(steering) : 0;
     speed = gait ? velocity : smooth(speed,velocity,9);
-    grip = gait && p.push ? (plan.take ? ease(-.16,.1,gait.time-plan.take) : ease(.04,.4,gait.time))
-      : move(grip,+p.push,p.push?5:7);
-    load = gait && heavy ? ease(0,.36,gait.time) : move(load,+(heavy&&p.walk),3.8);
+    grip = free?.grip ?? (gait && p.push ? (plan.take ? ease(-.16,.1,gait.time-plan.take) : ease(.04,.4,gait.time))
+      : move(grip,+p.push,p.push?5:7));
+    load = free?.load ?? (gait && heavy ? ease(0,.36,gait.time) : move(load,+(heavy&&p.walk),3.8));
     const idle = !p.walk && !p.tool && state.phase!=='lost';
     const beat = time%8.7;
     const look = ease(2.4,3,beat)*(1-ease(4.08,4.69,beat));
-    check = move(check,idle ? (state.scan?1:look) : 0,5);
+    check = free ? (state.scan?1:look)*ease(.16,1,free.rest)
+      : move(check,idle ? (state.scan?1:look) : 0,5);
     const breathing = sin(3.05*time)+.22*sin(6.1*time-.32);
-    const swing = sin(p.cycle)*velocity*(plan?.first??1);
+    const cycle = free ? (free.beat-.52)*PI : p.cycle;
+    const swing = free?.swing ?? sin(cycle)*velocity*(plan?.first??1);
     const shock = reduced ? 0 : (state.shock??0)*sin((state.shock??0)*PI*2);
     const shift = .012*sin(time*1.46)*(1-kneel)*(1-velocity);
     if (walk) root.position.copy(walk.center);
@@ -1804,16 +1815,18 @@ export function createRig(scene) {
     root.rotation.y = yaw;
 
     for (const f of legs) {
-      if (walk) walkFoot(f,root,plan,gait.beat,velocity);
-      else restFoot(f,root,stance);
+      if (plan) walkFoot(f,root,plan,gait.beat,velocity);
+      else if (stance) restFoot(f,root,stance);
       footContact(f,root,contact);
     }
-    const bob = velocity*(.015+.018*(1-cos(2*p.cycle))+.017*(1-forward*forward));
-    const transfer = cos(p.cycle)*velocity*(plan?.first??1);
+    const bob = free ? .01*velocity+.02*Math.abs(side)+(.041+.023*side*side)*
+      ease(.25,.69,legs[0].plant.distanceTo(legs[1].plant)/root.scale.x)
+      : velocity*(.015+.018*(1-cos(2*cycle))+.017*(1-forward*forward));
+    const transfer = free?.transfer ?? cos(cycle)*velocity*(plan?.first??1);
     const support = walk || state.grid ? 0 : .27*(legs[0].lift-legs[1].lift);
-    const swayX = shift-.033*transfer+.016*load+support;
-    pelvis.position.set(swayX,lerp(.905-bob,.481,kneel),-.065*kneel-.019*load-.032*grip);
-    pelvis.rotation.set(0,-.098*swing*forward,.022*transfer);
+    const swayX = shift-(.033+.017*Math.abs(side))*transfer+.016*load+support;
+    pelvis.position.set(swayX,lerp(.905-bob,.481,kneel),kneelingHip*kneel-.019*load-.032*grip);
+    pelvis.rotation.set(0,-.098*swing*(free ? 1 : forward),.022*transfer);
     const sockets = legs.map(({s})=>onBone(pelvis,v(s*.094,0,0)));
     // Lower the pelvis before extending a leg beyond its real length.
     let drop = walk ? -.035 : 0;
@@ -1828,7 +1841,7 @@ export function createRig(scene) {
     pelvis.position.y -= drop;
     legs.forEach((f,i)=>{
       sockets[i].y -= drop;
-      const open=walk ? .14*Math.abs(sin(f.angle-yaw)) : 0;
+      const open=walk ? .14*Math.abs(sin(f.angle-yaw))+.11*Math.abs(side) : 0;
       solve(f,sockets[i],f.ankle,v(f.s*(.086+open),0,1),thigh,shin);
     });
     const knee = world(root,legs[0].lower.position);
@@ -1836,36 +1849,42 @@ export function createRig(scene) {
     contact(7,knee.x,knee.z,.274*pressure,.304*pressure,yaw);
 
     const effort = reach*(state.precision?.009:.021)*p.angle;
-    const lean = .024+(.055*velocity+.081*acceleration)*forward+.038*load+.18*kneel+.107*grip+
+    const view = free ? clamp(turn(PI-state.hero.yaw-yaw),-1,1) : 0;
+    const drive = free ? (.055+.058*grip)*velocity*forward+.081*acceleration
+      : (.055*velocity+.081*acceleration)*forward;
+    const lean = .024+drive+.038*load+.18*kneel+.107*grip+
       (p.push ? 0 : p.lean*PI/180*.82)+check*.066+effort-.093*shock+(state.phase==='lost'?.21:0);
     torso.position.copy(pelvis.position);
     torso.scale.set(jo?1:1.093,1+.006*breathing,1+.012*breathing);
-    torso.rotation.set(lean,.126*swing*(1-grip)-.13*reach+.14*check,
-      .014*sin(time*1.46)+.055*load+.021*swing+effort,'YXZ');
+    torso.rotation.set(lean,(.126*swing+.19*view)*(1-grip)-.13*reach+.14*check,
+      .014*sin(time*1.46)+.055*load+.021*swing+effort-.052*side-.075*(free?.bank??0),'YXZ');
     head.node.position.copy(onBone(torso,v(0,.64,.034)));
     head.node.scale.x = jo ? 1 : 1.049;
     const focus = local(root,target).sub(head.node.position);
     const attention = service && !state.grid ? ease(0,.24,stance.elapsed) : 1;
-    const gaze = service ? attention*clamp(atan2(focus.x,focus.z),-.61,.61)
+    const gaze = free ? .78*view : service ? attention*clamp(atan2(focus.x,focus.z),-.61,.61)
       : p.walk ? .73*sin(heading-yaw)*velocity : .13*sin(time*1.4);
-    const dip = service ? lerp(.053+grip*.103,clamp(atan2(-focus.y,hypot(focus.x,focus.z))*.63,-.32,.55),attention)
+    const dip = free ? clamp(-state.hero.pitch,-.43,.62) :
+      service ? lerp(.053+grip*.103,clamp(atan2(-focus.y,hypot(focus.x,focus.z))*.63,-.32,.55),attention)
       : p.walk ? .053+grip*.103 : state.phase==='lost' ? .48 : .026;
     head.node.rotation.set(lerp(dip,.54,check)+.016*breathing-.06*shock,
       lerp(gaze,.17,check)+.021*sin(2.2*time),-.036*load+.017*swing,'YXZ');
-    attend(head,focus,beat,p.walk,state.progress??0,service,check,reduced,smooth);
+    const response=free ? (_,value)=>value : smooth;
+    if (free) focus.set(sin(view),-sin(dip),cos(view));
+    attend(head,focus,beat,p.walk,state.progress??0,service,check,reduced,response);
     head.faces[0].visible = !jo;
     head.faces[1].visible = head.tail.visible = jo;
     // Low-pass the braid separately from the skull, including braking and turns.
-    pendulum = smooth(pendulum,.13*velocity+.22*acceleration-.68*head.node.rotation.x
-      +.043*cos(2*p.cycle-.82)*velocity,10);
-    sway = smooth(sway,.19*swing-.24*clamp(steering,-1,1)+.028*sin(2.7*time),8);
+    pendulum = response(pendulum,.13*velocity+.22*acceleration-.68*head.node.rotation.x
+      +.043*cos(2*cycle-.82)*velocity,10);
+    sway = response(sway,.19*swing-.24*clamp(steering,-1,1)+.028*sin(2.7*time),8);
     head.tail.rotation.set(pendulum,0,sway);
     visor.copy(world(root,onBone(head.node,visorSeat.clone())));
 
     for (const tool of Object.values(tools)) tool.visible = false;
     const work = p.tool && workHands(root,tools,p,state,target,pelvis,job);
     const board = work && rot(0,PI-root.rotation.y);
-    kit.visible = heavy && (p.walk || service || state.phase==='clear');
+    kit.visible = heavy && (free ? load>0 : p.walk || service || state.phase==='clear');
     // Place the watch arm first so the pointing finger can find its dial.
     for(let i=arms.length-1;i>=0;i--) {
       const limb=arms[i];
@@ -1873,12 +1892,13 @@ export function createRig(scene) {
       limb.elbow.visible = limb.forearms[0].visible = !jo;
       limb.forearms[1].visible = jo;
       const shoulder = onBone(torso,v(s*.187,.447,.006));
-      const wave = -s*.196*swing;
+      const wave = -s*(.196*swing+(free ? .056*steering : 0));
       const hand = {
-        wrist:pelvis.position.clone().add(v(s*(jo?.267:.282),
-          -.049+.074*Math.abs(swing)+.109*kneel,.098+wave+.184*kneel)),
+        wrist:pelvis.position.clone().add(v(s*((jo?.267:.282)+.043*brace),
+          -.049+.074*Math.abs(swing)+.109*kneel+.075*brace,.098+wave+.184*kneel+.046*brace)),
         q:rot(-.08-.6*wave,-s*1.36,s*.092),curl:.26+.06*sin(time*1.32+s),point:0,anchor:v(),wrap:0,
       };
+      if (free) hand.wrist.sub(shoulder).clampLength(0,arm+forearm-.012).add(shoulder);
       if (check) {
         const scan = s>0 ? {wrist:pelvis.position.clone().add(v(.033,.314,.297)),
           q:rot(PI/2,PI/2),curl:.29}

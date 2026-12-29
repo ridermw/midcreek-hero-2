@@ -1,5 +1,6 @@
 import { measure, lockBand } from './instruments.mjs';
 import { beginHunt, huntJobs } from './thermal.mjs';
+import { fireClearance } from './patrol.mjs';
 
 export const faults = {
   coolant: {
@@ -99,14 +100,42 @@ export function incident(state) {
   return { ...fault,type,bay,target,rack:`B${String(bay+7).padStart(2,'0')}`,clue,choices,solution,action,alternate,telemetry,sample,symptom:sample.caption };
 }
 
+function heavyKit(type) {
+  return type==='power'||type==='thermal';
+}
+
 export function routes(state) {
   const {type,bay}=incident(state);
-  const heavy=type==='power'||type==='thermal';
+  const heavy=heavyKit(type);
   // An outlying cart can be collected via the bypass, but never walk back
   // into the affected bay. A blocked light-kit cart isn't needed to win.
-  const blocked=type==='fire' && state.parked!=null &&
-    state.parked!==state.player && Math.abs(state.parked-(bay*48+24))<46;
+  const h=state.hero;
+  const blocked=type==='fire' && (h?
+    fireClearance(h.cartX,h.cartZ,state,{type,bay})<.12||
+    fireClearance(h.cartX-.87*Math.sin(h.cartYaw),h.cartZ-.87*Math.cos(h.cartYaw),state,{type,bay})<0 :
+    state.parked!=null&&state.parked!==state.player&&Math.abs(state.parked-(bay*48+24))<46);
   return { foot:heavy?6:2, cart:3, load:heavy?'Heavy kit':'Light kit', blocked };
+}
+
+// Minimum from this instant, including both tools but excluding any
+// already paid for. A cart saves three on a heavy kit and loses one on light.
+export function reservePlan(state,route) {
+  const {jobs,index,phase,step}=state;
+  const finished=phase==='clear'||phase==='done';
+  const unspent=phase==='ready'||phase==='route';
+  let minimum=finished?0:2-step-Number(phase==='work');
+  let heavy=0,charges=state.cartCharges;
+  if(unspent&&route) {
+    minimum+=routes(state)[route];
+    if(route==='cart')charges--;
+  }
+  minimum+=2*(jobs.length-index-1);
+  for(let i=unspent&&!route?index:index+1;i<jobs.length;i++) {
+    if(heavyKit(jobs[i][0]))heavy++;
+    else minimum+=2;
+  }
+  minimum+=6*heavy-3*Math.min(heavy,charges);
+  return {minimum,heavy,margin:state.energy-minimum};
 }
 
 export function readings(state,bay) {
@@ -220,6 +249,7 @@ export function respond(state,choice) {
     if (!spend(state,routes(state)[choice])) return;
     if (state.challenge && choice==='cart') state.cartCharges--;
     state.route=choice;
+    if(state.hero)state.collecting=choice==='cart';
     state.parked??=state.player;
     state.phase='walk';
     state.facing=job.target>=state.player?1:-1;
@@ -256,7 +286,7 @@ export function respond(state,choice) {
 export function arrive(state) {
   if (state.phase==='walk') {
     state.player=incident(state).target;
-    if (state.route==='cart') state.parked=state.player;
+    if (state.route==='cart'&&!state.hero) state.parked=state.player;
     state.lane=64;
     state.facing=1;
     state.phase='repair';

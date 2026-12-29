@@ -1,10 +1,14 @@
 import { MathUtils, PerspectiveCamera, Vector3 } from 'three';
-import { patrolView } from './patrol.mjs';
+import { clearHall, patrolView } from './patrol.mjs';
 import { createVisor, usesVisor } from './visor.mjs';
 
 const mix = MathUtils.lerp;
 const limit = MathUtils.clamp;
 const sin = Math.sin;
+
+export function inAisle(state) {
+  return state.hero?.free&&!state.patrol&&state.station==null&&state.inspect==null&&state.replayAngle!==2;
+}
 
 // Long lens for dispatch. During the approach the camera descends into the
 // service aisle and settles beside the technician, keeping the work visible.
@@ -18,6 +22,7 @@ export function createLens(canvas) {
   const stationTargets = [-5,0,5];
   let yaw, pitch, radius, width, height, focus, lastStation;
   let onFloor=false,cut;
+  let boom;
   let orbitX = 0, orbitY = 0;
   let watchLevel=false;
   const velocity=new Float64Array(7);
@@ -57,6 +62,37 @@ export function createLens(canvas) {
     return true;
   }
 
+  function shoulder(state,dt) {
+    const h=state.hero;
+    const sideShot=state.replayAngle===1;
+    const angle=h.yaw+(sideShot?1.22:0);
+    const x=state.player/60,z=state.lane/60;
+    const narrow=camera.aspect<.85;
+    const side=sideShot?0:narrow?.34:.57;
+    const tilt=limit(h.pitch-.18,-.89,.31);
+    const length=(narrow?2.05:2.32)*Math.cos(tilt)/state.zoom;
+    const dx=side*Math.cos(angle)-length*sin(angle);
+    const dz=side*sin(angle)+length*Math.cos(angle);
+    // Cast the entire boom, not just its end: a short arm can span a row.
+    // Shorten immediately at an obstruction and ease out on the far side.
+    let allowed=1;
+    const steps=Math.ceil(Math.hypot(dx,dz)/.045);
+    for(let i=1;i<=steps;i++) {
+      if(clearHall(x+dx*i/steps,z+dz*i/steps,-.19))continue;
+      allowed=(i-1)/steps;
+      break;
+    }
+    boom=boom==null||state.reduced||state.replaying?allowed:Math.min(allowed,mix(boom,allowed,1-Math.exp(-dt*8)));
+    const high=1-MathUtils.smoothstep(boom,.06,.82);
+    const y=limit(1.24-length*Math.tan(tilt)+high*.84,.76,2.97);
+    camera.position.set(x+dx*boom,y,z+dz*boom);
+    camera.rotation.set(mix(tilt,-.91,high),-angle,0,'YXZ');
+    camera.fov=(narrow?77:59)+high*13;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    return allowed-boom>.002;
+  }
+
   function follow(state, job, seconds, dt, head) {
     const below=watchLevel;
     watchLevel=false;
@@ -64,6 +100,8 @@ export function createLens(canvas) {
       yaw=undefined;
       velocity.fill(0);
     }
+    const near=inAisle(state);
+    if(!near||usesVisor(state))boom=undefined;
     if(head&&usesVisor(state)) {
       cut=null;
       onFloor=false;
@@ -73,6 +111,12 @@ export function createLens(canvas) {
     }
     camera.layers.enable(5);
     visor.reset();
+    if(near) {
+      cut=null;
+      onFloor=false;
+      yaw=undefined;
+      return shoulder(state,dt);
+    }
     const nextMode=Boolean(state.patrol&&!state.replayAngle);
     if(nextMode!==onFloor) {
       // The outer aisle is separated by solid cabinets. Do not fly the lens

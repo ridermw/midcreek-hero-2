@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { seeded } from './fabrication.mjs';
 import { finishes, pressureAngle, stampUV } from './faceplates.mjs';
 import { createPlume, fireOutput } from './plume.mjs';
-import { createRipples } from './ripples.mjs';
+import { bank, createRippleReader, createRipples } from './ripples.mjs';
 import { createJet } from './jet.mjs';
 
 const tau = Math.PI * 2;
@@ -289,6 +289,14 @@ const spill = `
     uniform mat4 mirrorPose;
     uniform sampler2D mirrorImage;
   #endif
+  // Match tileMap's 11 x 4 rounded slots in the rack-side 600 mm panel.
+  float drainGap(vec2 pos) {
+    vec2 tile = mod(pos,vec2(1.2,4.8));
+    vec2 pitch = vec2(.05,.136);
+    vec2 offset = tile-vec2(.05,.096);
+    vec2 slot = pitch*clamp(floor(offset/pitch+.5),vec2(0.),vec2(10.,3.));
+    return length(max(abs(offset-slot)-vec2(.005,.051),vec2(0.)))-.005;
+  }
   void main() {
     vec2 q = p * vec2(1.08,-.7);
     vec4 n = texture2D(field, q * .72 + .42);
@@ -305,6 +313,12 @@ const spill = `
     float aa = clamp(fwidth(bank),.0015,.015);
     float mask = smoothstep(-aa,aa,edge);
     mask *= 1.-smoothstep(.86,.99,max(abs(p.x),abs(p.y)));
+    vec3 eye = normalize(cameraPosition-world);
+    // Project the 7 mm film back to the floor so the cuts stay registered
+    // with the plate even in the low, oblique aisle view.
+    float gap = drainGap(world.xz-eye.xz*world.y/max(.04,eye.y));
+    float lip = clamp(.6*fwidth(gap),.001,.009);
+    mask *= smoothstep(-lip,lip,gap-.001);
     vec2 rimNormal = vec2(dFdx(edge),dFdy(edge));
     vec2 wind = texture2D(field,q*1.15+vec2(clock*.044,0.)).rg-.5;
     if (mask < .001) discard;
@@ -314,85 +328,105 @@ const spill = `
     float meniscus = rim * smoothstep(.36,.74,n.g+.24*(n.b-.5));
     slope += .088*meniscus*normalize(q+vec2(.001));
     vec3 normal = normalize(vec3(slope.x, 1., slope.y));
-    vec3 eye = normalize(cameraPosition - world);
-    vec3 reflected = reflect(-eye, normal);
-    float fresnel = pow(1.-clamp(dot(normal,eye),0.,1.), 3.);
-    float gloss = .45 + .33*fresnel;
-    vec3 liquid = vec3(.018,.046,.061);
+    // Air / coolant, IOR 1.33. Separate absorption in the film from the
+    // reflected hall: a nearly vertical view should see the tile underneath.
+    float fresnel = .0204+.9796*pow(1.-clamp(dot(normal,eye),0.,1.),5.);
+    vec3 reflection;
     #ifdef FLOOR_REFLECTION
       vec2 offset = world.xz + .46*slope;
       vec4 projected = mirrorPose * vec4(offset.x,-offset.y,0.,1.);
       vec2 uv = projected.xy / max(.001,projected.w);
-      vec3 hall = textureLod(mirrorImage,clamp(uv,.001,.999),.16+length(slope)*2.).rgb;
-      liquid = vec3(.003,.010,.014) + min(hall,vec3(3.))*vec3(.85,.965,1.);
-      gloss += .14;
+      vec3 hall = textureLod(mirrorImage,clamp(uv,.001,.999),.13+length(slope)*2.).rgb;
+      reflection = hall*vec3(.85,.965,1.);
     #else
+      vec3 reflected = reflect(-eye, normal);
       float panel = pow(abs(cos(reflected.x*7. + reflected.z*4.)), 92.);
-      liquid += vec3(.14,.19,.22)*(panel+fresnel);
+      reflection = vec3(.14,.19,.22)*(panel+fresnel);
     #endif
-    float crest = smoothstep(.023,.125,length(slope));
+    float crest = smoothstep(.013,.074,length(surface));
+    float sheen = crest*(.31+.69*smoothstep(-.026,.043,dot(surface,vec2(-.45,.89))));
     float glint = meniscus * smoothstep(-.4,.88,rimNormal.y/max(.0001,length(rimNormal)));
+    float opacity = mix(.39+.16*rim+.15*crest,1.,fresnel);
+    vec3 liquid = mix(vec3(.006,.063,.084),reflection,fresnel/opacity);
     liquid *= .54+.46*smoothstep(0.,aa+.01,edge);
-    liquid += vec3(.68,.91,1.)*(glint*.53+crest*crest*.48);
-    float opacity = gloss * (1.-wear*.5) + .18*rim + .15*crest;
-    gl_FragColor = vec4(liquid,mask*min(.94,opacity));
+    liquid += vec3(.68,.91,1.)*(glint*.53+sheen*.39);
+    gl_FragColor = vec4(liquid,mask*(1.-wear*.5)*min(.94,opacity));
 `;
 
 const cyan = [.061,.33,.42], foam = [.54,.89,1.03];
 const gravity = 9.81;
 const flight = (h, vy) => (vy + sqrt(vy * vy + 2 * gravity * h)) / gravity;
 
-// A wet sole makes a travelling wave only when it plants, not every frame
-// while it is standing in the puddle. Keep the strike fixed in world space.
+// The two pivot lugs of each boot touch down separately as the sole rolls.
+// Follow the rubber, not the pelvis or the wetness carried out of the spill.
 function wetSteps(scene) {
-  const strikes = [new THREE.Vector4(0,0,0,0), new THREE.Vector4(0,0,0,0)];
   const crew = scene.parent?.getObjectByName('Technician') ?? scene;
-  const shoes = crew.getObjectsByProperty('name', 'Boot');
-  const point = new THREE.Vector3();
-  let planted = 0, shift;
-  return (state, t, dt) => {
-    if (state.reduced || state !== shift) {
-      shift = state;
-      planted = 0;
-      for (const hit of strikes) hit.w = 0;
+  const lugs = crew.getObjectsByProperty('name','Boot').flatMap(boot =>
+    [-.063,.189].map(offset => ({ boot, offset, point:new THREE.Vector3() })));
+  const local = new THREE.Matrix4(), contacts = [];
+  let lastStep;
+  return (state, dt, reset) => {
+    contacts.length = 0;
+    if (state.reduced || state.frozen || state.inspect != null || state.station != null) {
+      for (const lug of lugs) lug.down = undefined;
+      lastStep = undefined;
+      return contacts;
     }
-    if (state.reduced || dt <= 0 || state.frozen || state.inspect != null || state.station != null) return strikes;
-    for (let i=0; i<strikes.length; i++) {
-      const hit = strikes[i];
-      if (t-hit.z > .72) hit.w = 0;
-      if (!state.wet) {
-        planted = 0;
-        continue;
-      }
-      const shoe = shoes[i];
-      if (shoe) shoe.localToWorld(point.set(0,0,.08));
-      else if (!i && !shoes.length && Number.isFinite(state.player+state.lane)) point.set(state.player/60, 0, state.lane/60);
-      else continue;
-      if (point.y > .026) planted &= ~(1 << i);
-      if (point.y < .012 && !(planted & (1 << i))) {
-        hit.set(point.x,point.z,t,state.wet);
-        planted |= 1 << i;
-      }
+    if (!reset && !dt) return contacts;
+    scene.updateWorldMatrix(true,false);
+    local.copy(scene.matrixWorld).invert();
+    for (const lug of lugs) {
+      const {boot,offset,point,down} = lug;
+      const {x,y,z} = point;
+      boot.localToWorld(point.set(0,0,offset)).applyMatrix4(local);
+      lug.down = Math.abs(point.y) < (down ? .018 : .011);
+      if (reset || down == null || !down && !lug.down) continue;
+      const dx = point.x-x, dz = point.z-z, distance = Math.hypot(dx,dz);
+      if (distance > .42) continue; // A cut, not a scrape.
+      const speed = distance/dt;
+      const plant = !down;
+      if (!plant && speed < .015) continue;
+      // Clip the sweep to the submerged section of a landing or lift.
+      const submerged = .011-Math.min(Math.abs(y),Math.abs(point.y));
+      const slide = down && lug.down ? 1 : THREE.MathUtils.clamp(submerged/Math.abs(point.y-y),0,1);
+      const fling = Math.min(.24,.53/Math.max(.01,speed))/dt;
+      const plantForce = .59+Math.min(1.16,1.27*Math.abs(y-point.y)/dt+.13*speed);
+      const release = !lug.down && speed>.12 ? Math.min(.47,.38*speed) : 0;
+      contacts.push({
+        x:lug.down ? point.x : x+dx*slide, z:lug.down ? point.z : z+dz*slide,
+        dx:dx*slide, dz:dz*slide, vx:dx*fling, vz:dz*fling,
+        amount:plant ? plantForce : release,
+      });
     }
-    return strikes;
+    const p=state.patrol, step=p?Math.floor(p.distance/.68):-1;
+    if (!reset && p && step>0 && step!==lastStep && p.speed>.1) {
+      const side=step%2?.11:-.11;
+      contacts.push({x:p.x+side*cos(p.yaw)+.15*p.vx,z:p.z+side*sin(p.yaw)+.15*p.vz,
+        amount:.92,vx:.2*p.vx,vz:.2*p.vz});
+    }
+    lastStep=step;
+    return contacts;
   };
 }
 
-function splash(kit, hit, t, x, wear) {
-  const age = t-hit.z;
-  if (!hit.w || age > .23) return;
-  const dx = hit.x - x + .115, dz = hit.y - .715;
-  const bank = Math.min(Math.hypot(dx*.75,dz), Math.hypot((dx+.45)*.66,dz-.02)+.2,
-    Math.hypot((dx-.5)*.85,dz-.08)+.21);
-  if (bank > .52-.13*wear) return;
-  for (let i=0; i<24; i++) {
-    const { a, b, c } = kit.seeds[i];
-    const speed = .45+.76*c;
-    const height = .011+age*(speed-.5*gravity*age);
-    if (height < .01) continue;
-    const r = .074+age*(.24+.59*b);
-    kit.drops.emit(hit.x+r*cos(a*tau),height,hit.y+r*sin(a*tau),.003+.005*c,
-      .003*cos(a*tau),.006*(speed-gravity*age),.003*sin(a*tau),0,foam,.78*hit.w);
+function splash(kit, hit, t, previous, strike) {
+  const age = t-hit.time;
+  const force = sqrt(hit.amount);
+  const count = Math.min(18,Math.ceil(14*hit.amount));
+  for (let i=0; i<count; i++) {
+    const { a, b, c, d } = kit.seeds[i];
+    const vy = (.38+.66*c)*force, flight = 2*vy/gravity;
+    const landed = age >= flight;
+    if (landed && (!strike || c<.72 || previous-hit.time>=flight)) continue;
+    const ux = cos(a*tau), uz = sin(a*tau);
+    const speed = (.19+.57*b)*force;
+    const vx = hit.vx+speed*ux, vz = hit.vz+speed*uz;
+    const dt = Math.min(age,flight), radius = .04+.034*d;
+    const x = hit.x+ux*radius+vx*dt, z = hit.z+uz*radius+vz*dt;
+    // The larger beads kick the film once, where their arcs actually end.
+    if (landed) strike(x,z,.19*force);
+    else kit.drops.emit(x,.009+age*(vy-.5*gravity*age),z,(.0025+.004*c)*force,
+      .005*vx,.005*(vy-gravity*age),.005*vz,0,foam,.76*force);
   }
 }
 
@@ -506,24 +540,27 @@ function coolant(parent, kit) {
   }
   const landing = new THREE.Vector2();
   const jet=createJet(parent,kit.flow.clock,Boolean(reflection));
-  const ripples = createRipples();
-  const touch = new THREE.Vector4();
+  const ripples = createRipples(), read = createRippleReader();
+  const drags = [];
   water.ripples = {value:ripples.map};
-  let center,previous=-1,drip=-1,shore;
-  function strike(x,z,amount,tap=false) {
-    const u=x-center,v=z-.715;
-    const bank=Math.min(Math.hypot(.75*u,v),Math.hypot(.66*(u+.45),v-.02)+.2,Math.hypot(.85*(u-.5),v-.08)+.21);
-    if(!(bank<shore))return false;
+  let center, previous=-1, drip=-1, shore, hits=Object.freeze([]);
+  function strike(x,z,amount,tap=false,vx=0,vz=0,time=previous) {
+    const u=x-center,v=z-slick.position.z;
+    if (!(bank(u,v)<shore && amount>0 && Number.isFinite(amount))) return false;
     ripples.strike(u,v,amount);
-    if(tap)touch.set(x,z,previous,amount);
+    if (tap) {
+      const hit = Object.freeze({x,z,time,vx,vz,amount:Math.min(2,amount)});
+      hits = Object.freeze([...hits.slice(-3),hit]);
+    }
     return true;
   }
   function animate({ state, bay, a, b, t, dt, x, errors, archive, alternate, bar = alternate ? 4.6 : 2.8, pressure: strain, reset }) {
-    if(reset||center!==x+slick.position.x||t<previous) {
+    const recorded=state.rippleFrames?.[bay];
+    if(!state.replaying && (!recorded||reset||center!==x+slick.position.x||t<previous)) {
       center=x+slick.position.x;
       ripples.reset();
       previous=drip=-1;
-      touch.w=0;
+      hits=Object.freeze([]);
     }
     const close = ramp(.18, .74, a);
     const fit = ramp(.22, .74, b);
@@ -538,24 +575,38 @@ function coolant(parent, kit) {
     landing.set(-.35 * range, .21 + 1.7 * range);
     water.strength.value = impact.speed;
     water.wear.value = ramp(.25, 1, b) * (1 - .12 * errors);
-    shore=.46-.13*water.wear.value;
-    for (const hit of kit.strikes) {
-      if(hit.w&&hit.z>previous)strike(hit.x,hit.y,hit.w*1.5);
-      splash(kit,hit,t,x,water.wear.value);
-    }
-    if(touch.w)splash(kit,touch,t,x,water.wear.value);
     if (a >= .83 && fit < .64 && impact.speed<.02) {
       const age = Math.max(0,t%1.14-.18);
       const fall = flight(.45,0);
       if (age < fall) kit.drops.emit(x-age*.121, .46-.5*gravity*age*age, .23+age*.52,
         .003+.007*ramp(0,.18,t%1.14), 0, -.004-.029*age, .001, 0, foam, .91);
-      else if(drip!==Math.floor(t/1.14)) {
+      else if(!state.replaying && dt>0 && drip!==Math.floor(t/1.14)) {
         drip=Math.floor(t/1.14);
         ripples.strike(-fall*.121-slick.position.x,.23+fall*.52-slick.position.z,.42);
       }
     }
-    ripples.update(dt,landing.x-slick.position.x,landing.y-slick.position.z,impact.speed);
-    previous=t;
+    if (state.replaying) {
+      water.ripples.value=read(recorded?.normal);
+      for (const hit of recorded?.hits ?? []) splash(kit,hit,t);
+    } else {
+      shore=.46-.13*water.wear.value;
+      drags.length=0;
+      for (const contact of kit.contacts) {
+        const {x,z,amount,vx,vz,dx,dz}=contact;
+        if (amount) strike(x,z,amount,true,vx,vz,t);
+        const u=x-center, v=z-slick.position.z;
+        if ((dx || dz) && bank(u,v)<shore) drags.push({x:u,z:v,dx,dz});
+      }
+      for (const hit of hits) splash(kit,hit,t,previous,strike);
+      if (hits.length && t-hits[0].time>.31) hits=Object.freeze(hits.filter(hit=>t-hit.time<=.31));
+      ripples.update(dt,landing.x-slick.position.x,landing.y-slick.position.z,impact.speed,drags);
+      previous=t;
+      water.ripples.value=ripples.map;
+      const normal=ripples.frame;
+      if (recorded?.normal!==normal || recorded?.hits!==hits) {
+        state.rippleFrames=Object.freeze({...state.rippleFrames,[bay]:Object.freeze({normal,hits})});
+      }
+    }
     status.setHex(fit > .9 ? good : close > .85 ? yellow : bad);
     if (pressure>0||impact.speed>0) {
       kit.jet=jet;
@@ -927,25 +978,29 @@ export function createIncidents(scene, reflection, compact) {
   };
   const layers = [kit.cloud, kit.sparks, kit.drops];
   const pool = [];
-  let lastTime = 0, lastShift, held=false, lastStep=-1;
+  let lastTime = 0, lastShift, held=false, replaying=false;
 
   function splashAt(x,z,amount=1.47,tap=false) {
-    if(held)return false;
+    if(held || replaying)return false;
     return pool.some(p=>p.root.visible&&p.animate.strike?.(x,z,amount,tap));
   }
 
   function update(state, job, time, dt) {
-    const reduced = state.reduced;
+    const reduced = !!state.reduced;
+    replaying = !!state.replaying;
     const t = reduced ? 1.25 : time;
-    const delta = reduced ? 0 : Math.min(dt, Math.max(0, time - lastTime));
+    const delta = reduced || replaying ? 0 : Math.min(dt, Math.max(0, time - lastTime));
     const reset=lastShift!==state||time<lastTime||held!==reduced;
-    lastShift=state;
-    held=reduced;
-    lastTime = time;
+    if (!replaying) {
+      lastShift=state;
+      held=reduced;
+      lastTime=time;
+      if (reset) state.rippleFrames=undefined;
+      kit.contacts=steps(state,delta,reset);
+    }
     flow.clock.value = t;
     kit.jet=null;
     kit.plume = null;
-    kit.strikes = steps(state,t,delta);
     const done = state.phase === 'clear' || state.phase === 'done';
     const progress = state.phase === 'work' ? state.progress : 0;
     for (const part of pool) part.root.visible = false;
@@ -985,13 +1040,6 @@ export function createIncidents(scene, reflection, compact) {
     }
     for (const item of state.history ?? []) if (item.bay !== job.bay) show(item, false);
     show(job, true);
-    const p=state.patrol;
-    const step=p?Math.floor(p.distance/.68):-1;
-    if(p&&step>0&&step!==lastStep&&p.speed>.1){
-      const side=step%2?.11:-.11;
-      splashAt(p.x+side*cos(p.yaw)+.15*p.vx,p.z+side*sin(p.yaw)+.15*p.vz,.92,true);
-    }
-    lastStep=step;
     for (const layer of layers) layer.flush();
   }
   return { update, splashAt, get plume(){return kit.plume}, get jet(){return kit.jet} };

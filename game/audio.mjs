@@ -27,6 +27,12 @@ function coolant(item,x,z,fixed) {
   return depth*depth*(3-2*depth)*(fixed ? .84 : 1);
 }
 
+function pickup(state,job,x,z,fixed) {
+  let wet=coolant(job,x,z,fixed);
+  for (const past of state.history??[]) wet=Math.max(wet,coolant(past,x,z,true));
+  return wet;
+}
+
 function openScene(Audio, deferred) {
   let context;
   try {
@@ -275,9 +281,9 @@ export function createScene(ctx,output=ctx.destination) {
   voice(board,529,-36,0,{q:3.2});
   voice(board,2050,-42,0,{q:.88});
   let lastStation, nextRattle=0;
-  function serviceWall(state,flow,standby,time,x,z,yaw) {
+  function serviceWall(state,flow,standby,time,x,z,yaw,hero) {
     const {patrol,station}=state;
-    const tour=station!=null, back=patrol?.occluded;
+    const tour=station!=null, back=(patrol??hero)?.occluded;
     if (tour) {
       x=(station-1)*5;
       z=-2.2;
@@ -292,10 +298,12 @@ export function createScene(ctx,output=ctx.destination) {
       const screen=ramp(-1.31,-.37,z)*ramp(-5.11,-4.45,cross)*(1-ramp(7.65,8.32,cross));
       const image=u.image-x, span=Math.hypot(image,dz);
       const level=tour ? u.station===station ? 1.05 : .115 :
-        1.18/Math.hypot(1,distance/(back ? 2.45 : 1.78));
+        1.18/Math.hypot(1,distance/(patrol?.occluded ? 2.45 : 1.78));
       const load=u.out===door ? .81+.17*Math.sin(time*.63) :
         (1-.65*standby)*(u.station===1 ? .24+.86*flow : 1);
-      set(u.stereo.pan,.9*(dx*cos+dz*sin)/distance,.095);
+      // Low rumble transmitted through a rack is less directional than
+      // a clear line to the machine once we round the end of the row.
+      set(u.stereo.pan,(hero ? .9-.55*screen : .9)*(dx*cos+dz*sin)/distance,hero ? .045 : .095);
       set(u.cover.frequency,(7900-6930*screen)*(behind ? .53 : 1),.105);
       set(u.out.gain,level*load*(1-.17*screen),.15);
       u.bounce(.87*(image*cos+dz*sin)/span,.105+.19*distance/span,3150-1510*screen);
@@ -345,7 +353,7 @@ export function createScene(ctx,output=ctx.destination) {
   voice(spill,3940,-41,0,{q:.8});
   voice(flame,146,-27,0,{q:.75});
   voice(flame,2130,-35,0,{q:.65});
-  voice(stall,815,-37,0,{q:5});
+  const bearing=voice(stall,815,-37,0,{q:5});
   voice(stall,1670,-39,0,{q:.6});
 
   const crew=pan(hall), boots=[pan(crew,-.13),pan(crew,.13)];
@@ -403,19 +411,43 @@ export function createScene(ctx,output=ctx.destination) {
     voice(out,random(397,519),level-4,.124,{q:4.7,to:1160,delay:random(.16,.23)});
   }
   const sole=[0,0];
-  function stride(state,job,fixed,side,weight,pace,late) {
-    const p=state.patrol, foot=boots[side], offset=side ? .11 : -.11;
-    const yaw=p?.yaw ?? state.heading ?? 0;
+  let airborne=0;
+  function landing(state,hero,side,pace,late) {
+    // footing.mjs records the solved [x,z,angle,lift,pitch] of each boot
+    // at the end of the frame, including the shortened steps in a strafe.
+    if (hero && state.footing) {
+      const f=state.footing, i=f.length-10+5*side;
+      return {x:f[i],z:f[i+1],yaw:f[i+2]};
+    }
+    // A strafe plants along the velocity, not the sightline. The rig faces
+    // local +Z; only the Floor observer uses the camera's -Z convention.
+    const p=state.patrol, offset=side ? .11 : -.11;
+    const yaw=p?.yaw ?? hero?.bodyYaw ?? state.heading ?? 0;
     const sin=Math.sin(yaw), cos=Math.cos(yaw);
-    const x=(p?.x ?? state.player/60)+offset*cos+(p ? .15*(p.vx??0) : .24*pace*sin);
-    const z=(p?.z ?? state.lane/60)+offset*(p ? sin : -sin)+(p ? .15*(p.vz??0) : .24*pace*cos);
-    let wet=coolant(job,x,z,fixed);
-    for (const past of state.history??[]) wet=Math.max(wet,coolant(past,x,z,true));
-    wet=Math.max(wet,p ? sole[side] : clamp(state.wet??0,0,1));
-    if (p) sole[side]=Math.max(0,wet-.34);
-    const metal=grille(x,z)*(1-.58*wet);
+    const walker=p ?? hero, lead=hero ? .15-late : .15;
+    const x=(p?.x ?? state.player/60)+offset*cos+(walker ? lead*(walker.vx??0) : .24*pace*sin);
+    const z=(p?.z ?? state.lane/60)+offset*(p ? sin : -sin)+(walker ? lead*(walker.vz??0) : .24*pace*cos);
+    return {x,z,yaw};
+  }
+  function stride(state,job,fixed,side,weight,pace,late,hero) {
+    const foot=boots[side], {x,z,yaw}=landing(state,hero,side,pace,late);
+    let wet=pickup(state,job,x,z,fixed), panel=grille(x,z);
+    if (hero) {
+      // Sample both ends of the sole (tracks.mjs), even in reduced motion.
+      for (const d of [-.063,.189]) {
+        const u=x+d*Math.sin(yaw), v=z+d*Math.cos(yaw);
+        wet=Math.max(wet,pickup(state,job,u,v,fixed));
+        panel=Math.max(panel,.8*grille(u,v));
+      }
+    }
+    if (hero || state.patrol) {
+      wet=Math.max(wet,sole[side]);
+      sole[side]=Math.max(0,wet-(hero ? .25 : .34));
+    } else wet=Math.max(wet,clamp(state.wet??0,0,1));
+    const metal=panel*(1-.58*wet);
     const pitch=random(.89,1.12)*weight*(side ? 1.04 : .97);
-    const load=random(-1.7,.65)-5*(1-pace);
+    const lateral=hero ? Math.abs((hero.vx??0)*Math.cos(yaw)-(hero.vz??0)*Math.sin(yaw)) : 0;
+    const load=random(-1.7,.65)-5*(1-pace)-2*lateral;
     const toe=Math.max(.01,random(.043,.071)-late);
     voice(foot,154*pitch,load-19-2*wet,.185,{q:1.35,to:89});
     voice(foot,103*pitch,load-24,.17,{q:3.1,to:72,delay:.011});
@@ -636,10 +668,12 @@ export function createScene(ctx,output=ctx.destination) {
     const sheets=[pan(roof,-.42),pan(roof,.78)];
     // Hundreds of short impacts per second without a node per raindrop.
     // Offset, filter and vary the speed separately on glass and sheet metal.
-    const buffer=ctx.createBuffer(1,samples.length,rate), rain=buffer.getChannelData(0);
+    // Starting a source can detach earlier getChannelData views in Firefox.
+    const source=noise.getChannelData(0);
+    const buffer=ctx.createBuffer(1,noise.length,rate), rain=buffer.getChannelData(0);
     for (let i=0;i<rain.length;i+=Math.ceil(random(.001,.019)*rate)) {
       const decay=Math.exp(-1/(random(.0008,.005)*rate));
-      for (let j=i,v=random(.14,1)**2;j<rain.length && v>.01;j++,v*=decay) rain[j]+=samples[j]*v;
+      for (let j=i,v=random(.14,1)**2;j<rain.length && v>.01;j++,v*=decay) rain[j]+=source[j]*v;
     }
     layer(glass,2940,-25,1.4,buffer);
     layer(glass,1530,-39,.58);
@@ -970,6 +1004,11 @@ export function createScene(ctx,output=ctx.destination) {
         voice(ui,1620,-25,.19,{q:1.8});
         pip(659,.025); pip(988,.112); break;
       case 'menu': clack(ui,485,-26); break;
+      case 'pluck':
+        voice(crew,random(110,158),-28,.32,{to:88});
+        voice(crew,random(980,1390),-33,.085,{q:1.7,to:453,delay:.014});
+        clack(crew,214,-33,.076);
+        break;
       case 'detent':
         if (job.solution==='Clear vent') {
           voice(crew,job.alternate?835:2320,-29,.106,{q:.93,shape:folds});
@@ -1045,7 +1084,7 @@ export function createScene(ctx,output=ctx.destination) {
 
   const serviceRooms=[[.09,1750],[.92,5900],[.56,3750]];
   let nextDetail=0, nextMix=0, previousTime=0;
-  let previousFault, previousBeat, previousTurn=0, previousProgress, pushing=false, lastDrip;
+  let previousFault, previousBeat, previousTurn=0, previousProgress, pushing=false, lastDrip, previousWalker;
   function update(state,job,time,dt) {
     const {phase,step,cycle=0,progress=0}=state;
     selectMode(state);
@@ -1069,16 +1108,23 @@ export function createScene(ctx,output=ctx.destination) {
     const hunt=phase==='hunt';
     const fixed=!hunt && (phase==='clear' || phase==='done' || state.survey && state.history?.at(-1)?.bay===job.bay);
     const type=hunt || fixed ? null : job.type;
-    const walking=phase==='walk' && (!state.reduced || !!state.patrol);
-    const rolling=walking && state.route==='cart' && !state.collecting;
-    const wet=state.patrol ? 0 : clamp(state.wet??0,0,1);
+    const hero=state.hero?.free && !state.patrol && !hunt && state.station==null && state.inspect==null ? state.hero : null;
+    const listener=state.patrol ?? hero;
+    const walker=state.patrol ? 'floor' : hero ? 'hero' : null;
+    const wet=hero?.pushing && hero.cartX!=null ? pickup(state,job,hero.cartX,hero.cartZ,fixed) :
+      state.patrol ? 0 : clamp(state.wet??0,0,1);
     const weight=(state.patrol ? !state.ponytail : state.ponytail) ? 1.04 : .93;
     if (time<previousTime) {
       nextDetail=effort=breathEnd=nextBreath=nextMix=0;
       previousBeat=previousProgress=undefined;
       sole.fill(0);
     }
-    if (!state.patrol && (sole[0]||sole[1])) sole.fill(0);
+    if (walker!==previousWalker) {
+      previousWalker=walker;
+      previousBeat=undefined;
+      nextMix=0;
+      sole.fill(0);
+    }
     const restoring=fixed && (job.type==='power' || job.type==='fire');
     if (!restoring) restoredAt=null;
     const coast=restoring ? recovery(state,job,time) : 0;
@@ -1105,25 +1151,33 @@ export function createScene(ctx,output=ctx.destination) {
 
     // Match rig.walkFoot's .26 cycle offset. Compensate for the fraction
     // of the frame since heel contact when placing toe and fabric sounds.
-    const beat=cycle/Math.PI+2*.26;
+    const footing=hero && state.footing;
+    const beat=footing?.[0] ?? cycle/Math.PI+2*.26;
     const advance=beat-(previousBeat??beat);
     const pace=clamp(state.speed ?? advance*Math.PI/(7.5*dt || 1),0,1);
-    const exertion=walking ? .51+.49*pace : .91*ramp(.025,.33,travel);
+    // Free travel continues before dispatch and after repair. A turn, a
+    // blocked push or a menu phase change does not advance either axle.
+    const walking=hero ? pace>.01 : phase==='walk' && (!state.reduced || !!state.patrol);
+    const rolling=hero ? !!hero.pushing : walking && state.route==='cart' && !state.collecting;
+    const load=hero ? pace*(rolling ? 1 : .84) : .51+.49*pace;
+    const exertion=walking ? load : .91*ramp(.025,.33,travel);
     effort+=(exertion-effort)*(1-Math.exp(-dt*(exertion>effort ? 3.2 : .53)));
     previousProgress=progress;
     if (state.station==null) breathe(time,weight);
     const foot=Math.floor(beat);
     if (walking && dt>0 && advance>0 && advance<1 && foot>Math.floor(previousBeat)) {
-      stride(state,job,fixed,foot%2,weight,pace,dt*(beat-foot)/advance);
+      stride(state,job,fixed,footing ? airborne : foot%2,weight,pace,dt*(beat-foot)/advance,hero);
     }
-    previousBeat=walking ? beat : undefined;
+    // The boot that was raised last frame is the one that just landed.
+    if (footing) airborne=footing.at(-7)>footing.at(-2) ? 0 : 1;
+    previousBeat=walking || hero ? beat : undefined;
     // The 57 mm castors only turn after pickup.
     const axle=(state.distance ?? cycle*82/(2*Math.PI))/(60*.057);
     const turn=Math.floor(axle/(2*Math.PI));
     if (rolling!==pushing) {
       clack(cart,216,-23);
       nextMix=0;
-    } else if (rolling && turn>previousTurn) {
+    } else if (rolling && walking && turn>previousTurn) {
       tread(cart,wet*pace,false);
       voice(cart,random(187,241),-29,.083,{q:1.7});
       if (turn%2===0) clack(cart,random(285,341),-28,random(.014,.04));
@@ -1141,34 +1195,47 @@ export function createScene(ctx,output=ctx.destination) {
     const sourceX=hunt ? earX : job.bay*.8+.4, dx=sourceX-earX;
     const distance=hunt ? 0 : state.soundDistance ?? Math.hypot(dx,dz);
     const direction=hunt ? 0 : clamp(state.soundPan ?? (dx+dz)/4,-1,1);
-    const yaw=state.patrol?.yaw ?? (visor ? Math.atan2(dx,dz)-Math.asin(direction) : state.station!=null ? -.24 : 0);
+    const yaw=listener?.yaw ?? (visor ? Math.atan2(dx,dz)-Math.asin(direction) : state.station!=null ? -.24 : 0);
+    const front=listener?.front ?? Math.sqrt(Math.max(0,1-direction*direction));
     const blocked=state.station!=null || (!hunt && state.inspect!=null && state.inspect!==job.bay);
-    const shadow=blocked ? 1 : state.patrol ? 1-ramp(-.48,.43,dz) : 0;
-    const rear=state.patrol?.front<0;
-    set(rackPan.pan,direction*(1-.25*direction*direction));
+    const shadow=blocked ? 1 : state.patrol ? 1-ramp(-.48,.43,dz) : Number(hero?.occluded??0);
+    const rear=hero ? ramp(0,.85,-front) : Number(front<0);
+    const track=hero ? .024 : .039;
+    set(rackPan.pan,direction*(1-(hero ? .1 : .25)*direction*direction),hero ? track : .055);
     if(binaural) {
       const height={coolant:step ? .46 : .63,thermal:1.48,power:step ? .96 : 1.21,fire:.94}[hunt ? null : job.type]??1;
       const kneeling=atTool && job.type==='coolant';
-      const depth=state.patrol?.front ?? Math.sqrt(Math.max(0,1-direction*direction));
-      set(binaural.positionX,direction*distance,.039);
-      set(binaural.positionY,height-(kneeling ? 1.11 : 1.605),.105);
-      set(binaural.positionZ,-depth*distance,.039);
-      set(planar.gain,state.patrol || visor ? .31 : 1);
-      set(direct.gain,state.patrol ? .98 : visor ? .78 : 0);
+      // Rotate the signed source vector into head space. Recovering yaw
+      // from pan alone folds the back half of a turn onto the front.
+      const pitch=hero?.pitch??0, up=height-(kneeling ? 1.11 : 1.605), ahead=front*distance;
+      set(binaural.positionX,direction*distance,track);
+      set(binaural.positionY,up*Math.cos(pitch)-ahead*Math.sin(pitch),hero ? track : .105);
+      set(binaural.positionZ,-ahead*Math.cos(pitch)-up*Math.sin(pitch),track);
+      set(planar.gain,state.patrol || visor ? .31 : hero ? .86 : 1);
+      set(direct.gain,state.patrol ? .98 : visor ? .78 : hero ? .22 : 0);
     }
-    const clearHz=(rear?7220:15000)/(1+.18*distance);
+    const clearHz=(15000-(hero ? 10900 : 7780)*rear)/(1+.18*distance);
     set(occlusion.frequency,clearHz+(920-clearHz)*shadow);
-    const presence=state.station!=null ? .065 : (1-.69*shadow)*(state.patrol && type ? 1.11 : 1);
-    set(rack.gain,hunt ? 0 : presence/Math.hypot(1,distance/3.7),hunt ? .006 : .055);
+    const presence=state.station!=null ? .065 : (1-.69*shadow)*(hero ? 1-.28*rear : state.patrol && type ? 1.11 : 1);
+    set(rack.gain,hunt ? 0 : presence/Math.hypot(1,distance/(hero ? 2.15 : 3.7)),hunt ? .006 : .055);
     const west=2*westWall-sourceX-earX, east=2*eastWall-sourceX-earX;
     const wetRoom=hunt ? 0 : .08+.1*ramp(.48,5,distance)+.09*shadow;
     const cos=Math.cos(yaw), lateral=dz*Math.sin(yaw);
-    westImage(.86*(west*cos-lateral)/Math.hypot(west,dz),wetRoom,3440-1910*shadow);
-    eastImage(.86*(east*cos-lateral)/Math.hypot(east,dz),.81*wetRoom,2710-1430*shadow);
-    set(crew.pan,state.patrol || visor ? 0 : -.24*direction);
-    set(breath.gain,state.station==null ? db(15*(effort-1)-(fixed&&!walking ? 5 : 0)) : 0,.085);
-    set(cart.pan,clamp((state.offset?.[0] ?? -42)/180,-.42,.42));
-    set(tyres.gain,rolling?pace*(.92+.16*Math.cos(axle)):0,.026);
+    const side=x=>(x*cos-lateral)/Math.max(.5,Math.hypot(x,dz));
+    westImage(.86*side(west),wetRoom,3440-1910*shadow);
+    eastImage(.86*side(east),.81*wetRoom,2710-1430*shadow);
+    // Two broad banks remain attached to row B as the listener turns.
+    set(left.pan,hero ? .32*side(-1.6-earX) : -.78);
+    set(right.pan,hero ? .32*side(4.8-earX) : .74);
+    const relative=(hero?.bodyYaw??state.heading??0)+yaw;
+    const spread=hero ? (visor ? .19 : .11)*Math.cos(relative) : .13;
+    set(boots[0].pan,-spread);
+    set(boots[1].pan,spread);
+    set(crew.pan,listener || visor ? 0 : -.24*direction);
+    const breathLevel=15*(effort-1)-(fixed&&!walking ? 5 : 0)-(hero&&!visor ? 3 : 0);
+    set(breath.gain,state.station==null ? db(breathLevel) : 0,.085);
+    set(cart.pan,hero ? .38*Math.sin(relative) : clamp((state.offset?.[0] ?? -42)/180,-.42,.42));
+    set(tyres.gain,rolling && walking ? pace*(.92+.16*Math.cos(axle)) : 0,.026);
     set(spray.gain,wet,.05);
 
     const work=working ? progress : 0;
@@ -1181,16 +1248,18 @@ export function createScene(ctx,output=ctx.destination) {
     const speed=1-.64*standby;
     const focus=state.scan || (phase==='work' && state.precision);
     if (state.station!=null) space(...serviceRooms[state.station]);
-    else if (state.patrol?.occluded) space(.81,4520);
+    else if (listener?.occluded) space(.81,4520);
     else if (phase==='work'||state.inspect!=null) space(.12,2840);
     else space(clamp(.14+.11*dz+.38*coast,.14,.85),5240);
     const flow=type==='coolant' ? step ? .68 : .4-.21*(state.pressure??0) : .87;
-    serviceWall(state,flow,standby,time,earX,dz,yaw);
-    set(air.gain,focus ? .57 : phase==='work' ? .72 : 1-.13*effort,.12);
-    // On Floor the exhaust washes over the listener, then gives way to
-    // the localised fault as they close in on a cabinet.
-    const wash=state.patrol ? clamp(.53+.225*distance,.72,1.39) : 1;
-    set(banks.gain,(1-.9*standby)*(state.station!=null ? .28 : state.patrol?.occluded ? .64 : wash),.24);
+    serviceWall(state,flow,standby,time,earX,dz,yaw,hero);
+    // Make space in the exhaust bed near a live cabinet rather than
+    // increasing the gain of the spray, bearing or entire room.
+    const close=hero && type ? (1-shadow)*(1-ramp(.85,5.1,distance)) : 0;
+    const bed=focus ? .57 : phase==='work' ? .72 : 1-.13*effort;
+    set(air.gain,hero ? bed*db(-3.5-.75*close) : bed,.12);
+    const wash=state.patrol ? clamp(.53+.225*distance,.72,1.39) : 1-.2*close;
+    set(banks.gain,(1-.9*standby)*(state.station!=null ? .28 : listener?.occluded ? .64 : wash),.24);
     set(bladeL,speed*(433+11*Math.sin(.89*time)),.32);
     set(bladeR,speed*(510+14*Math.sin(.71*time)),.32);
     set(ductL,speed*(1140+146*Math.sin(1.23*time)),.31);
@@ -1198,7 +1267,7 @@ export function createScene(ctx,output=ctx.destination) {
     const spin=type==='thermal' ? repaired : 1;
     set(blade,130+555*spin,.065);
     set(exhaust,412+1278*spin,.079);
-    set(fan.gain,hunt || type==='fire' ? 0 : spin*(1-standby),type==='thermal' ? .079 : .23);
+    set(fan.gain,hunt || type==='fire' || hero && fixed ? 0 : spin*(1-standby),type==='thermal' ? .079 : .23);
     set(spill.gain,type==='coolant' ? strain*(1-isolated) : 0);
     // The shut joint drips until the O-ring seats. Match the fall from
     // the 450 mm outlet instead of continuing the pressurised spray.
@@ -1206,7 +1275,9 @@ export function createScene(ctx,output=ctx.destination) {
     if (!state.reduced && type==='coolant' && isolated===1 && ramp(.22,.74,b)<.64 && drip!==lastDrip)
       bead(rack,random(614,795),-31,0);
     lastDrip=drip;
-    set(stall.gain,type==='thermal' ? strain*(1-isolated)*(1+.24*Math.sin(6*time)) : 0);
+    const rub=Math.sin(6*time);
+    set(bearing,hero && type==='thermal' ? 815+126*rub : 815,.04);
+    set(stall.gain,type==='thermal' ? strain*(1-isolated)*(1+.24*rub) : 0);
     const flicker=1+.21*Math.sin(time*7.7)+.17*Math.sin(time*13.2);
     set(flame.gain,type==='fire' ? strain*flicker*(1-.32*isolated)*(1-repaired) : 0);
   }

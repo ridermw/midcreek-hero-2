@@ -69,7 +69,7 @@ export async function createInserts({ compact = false } = {}) {
     return new MeshStandardMaterial({
       map, normalMap:texture(normal, w, h, RGFormat),
       aoMap:properties, roughnessMap:properties, metalnessMap:properties,
-      roughness:1, metalness:1,
+      roughness:1, metalness:1, vertexColors:true,
     });
   });
 }

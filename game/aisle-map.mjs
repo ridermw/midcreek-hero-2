@@ -1,0 +1,37 @@
+import { at, pen } from './ink.mjs';
+import { bays } from './hall.mjs';
+import { brakeZone } from './hero.mjs';
+
+const left=x=>139+x*19;
+const top=z=>73+z*19;
+
+export function aisleMap(map,state,job,fixed) {
+  const h=state.hero;
+  const c=map.getContext('2d');
+  const {rect,oval,shape}=pen(c);
+  rect(0,0,320,150,'#0c1c26');
+  rect(9,11,302,128,'#203543','#38505d',2);
+  for(const i of bays) {
+    const x=left(i*.8);
+    const alarm=!fixed&&i===job.bay;
+    rect(x,top(-1.16),14,23,alarm?'#ff6545':'#5baba9','#122731',1.5);
+    rect(x+2,top(-1),10,10,'#0a202dd1');
+  }
+  const fire=!fixed&&job.type==='fire';
+  if(fire)oval(left(job.bay*.8+.4),top(.11),40,40,'#fb643532','#ff714f',2);
+  rect(left(-5.94)-6,top(.42)-5,12,10,fire?'#ffbf35':'#8fabb1');
+  if(h.pushing) {
+    const zone=brakeZone(job);
+    rect(left(zone.left),top(zone.front),19*(zone.right-zone.left),19*(zone.back-zone.front),'#7df7c848','#91e3cd',2);
+  }
+  at(c,left(h.cartX),top(h.cartZ),()=>{
+    c.rotate(-h.cartYaw);
+    rect(-5,-6,10,12,'#122431',state.collecting?'#ffca44':'#c1cdd3',2);
+    rect(-6,-10,12,2,'#ffd25c');
+  });
+  at(c,left(state.player/60),top(state.lane/60),()=>{
+    c.rotate(h.yaw);
+    shape([0,-29,16,-17,0,0,-16,-17],'#9bcaff39',null);
+    shape([0,-13,8,8,0,5,-8,8],'#6dbbff','#f0fbff',2);
+  });
+}

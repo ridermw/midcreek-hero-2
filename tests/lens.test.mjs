@@ -6,10 +6,48 @@ import { Vector3 } from 'three';
 import { createStorm, stormAction } from '../game/storm.mjs';
 import { controlPoint } from '../game/visor.mjs';
 import { arrive, createShift, incident } from '../game/shift.mjs';
+import { enableHero } from '../game/hero.mjs';
+import { clearHall } from '../game/patrol.mjs';
 
 const zooms = [.8, 1, 1.6];
 const rackX = bay => (bay + .5) * .8;
 const serviceWall = -5.35;
+
+test('both player views hold the selected bearing, including while facing away from the alarm',()=>{
+  const state=createShift(),job=incident(state);
+  const lens=createLens({clientWidth:1440,clientHeight:900});
+  enableHero(state,job);
+  const head=new Vector3(state.player/60,1.58,state.lane/60);
+  for(const yaw of [-Math.PI/2,0,Math.PI/2,Math.PI]){
+    state.hero.yaw=yaw;
+    for(const visor of [false,true]){
+      state.visor=visor;
+      lens.follow(state,job,1,1/60,head);
+      const dir=lens.camera.getWorldDirection(new Vector3());
+      assert.ok(dir.x*Math.sin(yaw)-dir.z*Math.cos(yaw)>.44);
+      assert.equal(lens.camera.layers.isEnabled(5),!visor);
+      if(visor)assert.ok(lens.camera.position.distanceTo(head)<.04);
+      else assert.ok(clearHall(lens.camera.position.x,lens.camera.position.z,-.23));
+    }
+  }
+});
+
+test('a shoulder orbit at either side of the row never cuts through a cabinet or the outer wall',()=>{
+  const lens=createLens({clientWidth:390,clientHeight:844});
+  const state=createShift(),job=incident(state);
+  enableHero(state,job);
+  for(const [x,z] of [[1,.74],[-1,-1.59],[8.61,2.9],[-6.34,1.15]]) {
+    state.player=x*60;
+    state.lane=z*60;
+    for(let i=0;i<36;i++){
+      state.hero.yaw=i*Math.PI/18;
+      lens.follow(state,job,1+i/30,1/30,new Vector3(x,1.62,z));
+      const eye=lens.camera.position;
+      assert.ok(eye.y>.5&&eye.y<3.2);
+      for(let n=1;n<=10;n++)assert.ok(clearHall(x+(eye.x-x)*n/10,z+(eye.z-z)*n/10,-.23));
+    }
+  }
+});
 
 test('entering a storm from above the roof cuts inside the lane, including a restart after a trip',()=>{
   const lens=createLens({clientWidth:1440,clientHeight:900});

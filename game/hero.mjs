@@ -1,0 +1,216 @@
+import { clearHall, fireClearance, stopPatrol, walkInput } from './patrol.mjs';
+import { dock } from './motion.mjs';
+import { arrive } from './shift.mjs';
+
+const {sin,cos,atan2,hypot,PI}=Math;
+const units=60;
+const wrap=a=>atan2(sin(a),cos(a));
+const dockYaw=atan2(dock[0]+dock[1]/.63,dock[1]/.63-dock[0]);
+const reach=.87;
+const serviceLane=64/units;
+
+// Leave a person-width bypass beyond parked equipment, including beside
+// the open field case at the west end. The map shows the same brake zone.
+export function brakeZone(job) {
+  const x=job.target/units;
+  return {left:job.type==='fire'?-6.23:Math.max(-2.39,x-1.48),
+    right:job.type==='fire'?-5.27:x+1.48,front:1.83,back:2.34};
+}
+
+export function enableHero(state,job) {
+  const x=state.player/units,z=state.lane/units;
+  const yaw=atan2(job.bay*.8+.4-x,z);
+  state.parked??=state.player;
+  state.hero={
+    yaw,pitch:-.12,bodyYaw:PI-yaw,free:true,
+    vx:0,vz:0,turn:0,tilt:0,keys:new Set(),axis:[0,0],
+    cartX:state.parked/units+reach*sin(dockYaw),cartZ:64/units+reach*cos(dockYaw),
+    cartYaw:dockYaw,pushing:false,aim:null,align:false,lamp:false,
+  };
+  state.heading=PI-yaw;
+  state.speed=state.distance=0;
+  state.cycle=-.52*PI;
+}
+
+export function objective(state,job) {
+  const h=state.hero;
+  const x=state.player/units,z=state.lane/units;
+  const remote=job.type==='fire';
+  if(h.pushing) {
+    const {left,right,front,back}=brakeZone(job);
+    const targetX=(left+right)/2,targetZ=(front+back)/2;
+    const yaw=atan2(targetX-h.cartX,h.cartZ-targetZ);
+    const distance=hypot(h.cartX-targetX,h.cartZ-targetZ);
+    const close=h.cartX>=left&&h.cartX<=right&&h.cartZ>=front&&h.cartZ<=back;
+    return {kind:'park',label:'BRAKE',targetX,targetZ,distance,yaw,bearing:wrap(yaw-h.yaw),close,ready:close};
+  }
+  const take=state.collecting;
+  const slotX=take?h.cartX-reach*sin(h.cartYaw):job.target/units;
+  const slotZ=take?h.cartZ-reach*cos(h.cartYaw):serviceLane;
+  const targetX=take?h.cartX:remote?slotX-.23:job.bay*.8+.4;
+  const targetZ=take?h.cartZ:remote?.52:.23;
+  const distance=hypot(slotX-x,slotZ-z);
+  const close=distance<.69&&z>=.72&&clearHall(slotX,slotZ);
+  const yaw=close?atan2(targetX-x,z-targetZ):atan2(slotX-x,z-slotZ);
+  const bearing=wrap(yaw-h.yaw);
+  return {kind:take?'take':'work',label:take?'CART':remote?'EXIT':job.rack,
+    slotX,slotZ,targetX,targetZ,yaw,bearing,distance,close,ready:close&&Math.abs(bearing)<1.15};
+}
+
+export function stopHero(state) {
+  if(!state.hero)return;
+  stopPatrol(state.hero);
+  state.speed=0;
+  state.hero.aim=null;
+}
+
+export function faceGoal(state,job) {
+  const h=state.hero;
+  const goal=objective(state,job);
+  const y=goal.kind==='take'?1.02:job.type==='coolant'?(state.step?.46:.63):
+    job.type==='thermal'?1.48:job.type==='fire'?1.11:state.step?.96:1.21;
+  const distance=hypot(goal.targetX-state.player/units,goal.targetZ-state.lane/units);
+  h.aim=goal.yaw;
+  h.aimPitch=goal.close&&goal.kind!=='park'?atan2(y-(state.ponytail?1.6:1.72),distance):-.12;
+  h.turn=h.tilt=0;
+}
+
+export function engage(state,job) {
+  const h=state.hero;
+  if(!h||state.phase!=='walk'||h.align||!objective(state,job).ready)return false;
+  stopHero(state);
+  if(h.pushing) {
+    h.pushing=false;
+    state.parked=state.player;
+  } else h.align=true;
+  return true;
+}
+
+export function stepAway(state) {
+  if(!state.hero||state.phase!=='repair')return false;
+  state.phase='walk';
+  state.hint='';
+  state.hero.free=true;
+  return true;
+}
+
+// A deliberate interaction plants the last foot beside the fixture. Passing
+// the station, even at touching distance, never starts an automatic repair.
+function plant(state,job,tick) {
+  const h=state.hero;
+  const goal=objective(state,job);
+  const dx=goal.slotX-state.player/units,dz=goal.slotZ-state.lane/units;
+  const pace=state.reduced?Infinity:1.48;
+  const t=goal.distance?Math.min(1,tick*pace/goal.distance):1;
+  state.player+=dx*t*units;
+  state.lane+=dz*t*units;
+  h.yaw+=wrap(goal.yaw-h.yaw)*Math.min(1,12*tick);
+  if(t===1){
+    h.align=false;
+    stopHero(state);
+    if(state.collecting) {
+      state.collecting=false;
+      h.pushing=true;
+      h.bodyYaw=h.cartYaw;
+      h.yaw+=wrap(PI-h.cartYaw-h.yaw);
+    } else {
+      h.free=false;
+      arrive(state);
+    }
+  }
+  return goal.distance*t;
+}
+
+function canRoll(state,job,x,z,yaw) {
+  const u=x+reach*sin(yaw),v=z+reach*cos(yaw);
+  return v>.88&&clearHall(u,v,.09)&&fireClearance(u,v,state,job)>=.12;
+}
+
+function canMove(state,job,x,z) {
+  const h=state.hero;
+  if(!clearHall(x,z))return false;
+  if(h.pushing?!canRoll(state,job,x,z,h.cartYaw):hypot(x-h.cartX,z-h.cartZ)<.72)return false;
+  // A fire can start beside us between calls. Allow retreat, not re-entry.
+  const gap=fireClearance(x,z,state,job);
+  return gap>=0||gap>=fireClearance(state.player/units,state.lane/units,state,job);
+}
+
+function advance(state,job,tick) {
+  const h=state.hero;
+  const x=state.player/units,z=state.lane/units;
+  const dx=x-h.cartX,dz=z-h.cartZ;
+  // Slide around the parked cart as a pair of axes. Treating them separately
+  // can pin a technician between the curved trolley and a fresh cordon.
+  if(!h.pushing&&hypot(dx+h.vx*tick,dz+h.vz*tick)<.72) {
+    const inward=Math.min(0,dx*h.vx+dz*h.vz)/Math.max(.001,dx*dx+dz*dz);
+    h.vx-=dx*inward;
+    h.vz-=dz*inward;
+  }
+  if(!canMove(state,job,x+h.vx*tick,z+h.vz*tick)) {
+    if(!canMove(state,job,x+h.vx*tick,z))h.vx=0;
+    if(!canMove(state,job,x+h.vx*tick,z+h.vz*tick))h.vz=0;
+  }
+  state.player+=h.vx*tick*units;
+  state.lane+=h.vz*tick*units;
+  return hypot(h.vx,h.vz)*tick;
+}
+
+export function heroStep(state,job,dt) {
+  const h=state.hero;
+  if(!h||!h.free||state.patrol||state.inspect!=null||state.station!=null)return false;
+  const heavy=state.route==='foot'&&(job.type==='power'||job.type==='thermal');
+  const pace=h.pushing?1.32:heavy?1.33:1.62;
+  let distance=0;
+  for(let left=dt;left>1e-9;){
+    const tick=Math.min(left,1/120);
+    left-=tick;
+    if(h.align){
+      distance+=plant(state,job,tick);
+      if(!h.align)break;
+      continue;
+    }
+    if(h.aim!=null) {
+      const delta=wrap(h.aim-h.yaw),tilt=h.aimPitch-h.pitch;
+      const angle=hypot(delta,tilt);
+      const t=state.reduced||angle<.003?1:Math.min(1,12*tick,2.65*tick/angle);
+      h.yaw+=delta*t;
+      h.pitch+=tilt*t;
+      if(t===1)h.aim=null;
+    }
+    const {x,z}=walkInput(h,tick,state.reduced);
+    const response=1-Math.exp(-tick*(state.reduced?90:h.pushing?7.5:x||z?13:19));
+    h.vx+=(x*pace-h.vx)*response;
+    h.vz+=(z*pace-h.vz)*response;
+    const moved=advance(state,job,tick);
+    distance+=moved;
+    const turn=wrap(PI-h.yaw-h.bodyYaw);
+    if(h.pushing) {
+      // Four swivelling casters allow a sideways push. Turning the bar
+      // pivots the operator around the axle only while actually rolling.
+      if(moved>0) {
+        h.cartX+=h.vx*tick;
+        h.cartZ+=h.vz*tick;
+        const steer=Math.max(-1.14*moved,Math.min(1.14*moved,turn));
+        const yaw=h.cartYaw+steer;
+        const u=h.cartX-reach*sin(yaw),v=h.cartZ-reach*cos(yaw);
+        if(clearHall(u,v)&&fireClearance(u,v,state,job)>=0){
+          h.bodyYaw=h.cartYaw=yaw;
+          state.player=u*units;
+          state.lane=v*units;
+        }
+      }
+    } else h.bodyYaw+=turn*(1-Math.exp(-tick*15));
+  }
+  state.speed=h.free?Math.min(1,distance/Math.max(.0001,dt*pace)):0;
+  if(state.speed>.01)state.heading=atan2(h.vx,h.vz);
+  state.distance+=distance*units;
+  state.cycle+=distance/.64*PI;
+  const dx=job.bay*.8+.4-state.player/units,dz=.17-state.lane/units;
+  state.soundDistance=hypot(dx,dz);
+  const depth=Math.max(.1,state.soundDistance);
+  state.soundPan=(dx*cos(h.yaw)+dz*sin(h.yaw))/depth;
+  h.front=(dx*sin(h.yaw)-dz*cos(h.yaw))/depth;
+  h.occluded=state.lane<0;
+  return state.speed>.01||h.keys.size>0||h.aim!=null||h.align||
+    Math.abs(h.turn)+Math.abs(h.tilt)>.002||(!h.pushing&&Math.abs(wrap(PI-h.yaw-h.bodyYaw))>.002);
+}

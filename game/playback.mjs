@@ -7,8 +7,9 @@ const slots=fps*seconds+1;
 const period=1/fps;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const fields=['player','lane','cycle','progress','speed','distance','pressure','shock','wet','heading','elapsed',
-  'rotorTurns','pulse','traceGain','busLight','tagAngle'];
-const patrolFields=['x','z','vx','vz','pitch','yaw','speed','cycle','distance'];
+  'rotorTurns','pulse','traceGain','busLight','tagAngle','soundPan','soundDistance'];
+const patrolFields=['x','z','vx','vz','pitch','yaw','speed','cycle','distance','draw','dial','sway','bob'];
+const heroFields=['vx','vz','pitch','yaw','bodyYaw','cartX','cartZ','cartYaw','front'];
 const gridFields=['spin','power','frequency','voltage','temp','charge','surge','demand'];
 const stormFields=['time','remaining','flash','rain','charge','power','temp','flywheel','loss','service'];
 const gaitFields=['time','beat','d','acceleration'];
@@ -22,6 +23,7 @@ function sameScene(a,b) {
   if(a.sweep&&(a.pulse>b.pulse||a.pulse<0&&b.pulse>=0))return false;
   const p=a.patrol,q=b.patrol,g=a.grid,h=b.grid;
   if(a.history.length!==b.history.length || !!p!==!!q || !!g!==!!h)return false;
+  if(a.hero?.free!==b.hero?.free||a.hero?.pushing!==b.hero?.pushing||a.hero?.lamp!==b.hero?.lamp)return false;
   if(p && (p.lamp!==q.lamp || p.selected!==q.selected || p.sample!==q.sample || p.distance>q.distance))return false;
   if(g && (g.event!==h.event || g.phase!==h.phase || g.actionAt!==h.actionAt ||
     g.focus!==h.focus || g.drill?.seconds!==h.drill?.seconds))return false;
@@ -60,6 +62,7 @@ function snapshot(source,target) {
   frame.history=source.history.map(item=>item.marks?{...item,marks:{...item.marks}}:{...item});
   if(source.offset)frame.offset=source.offset.slice();
   if(source.gait)frame.gait={...source.gait};
+  if(source.hero)frame.hero={...source.hero,keys:undefined,axis:undefined};
   frame.grid=g?copyInto(g,grid):null;
   if(g) {
     if(g.echoes)frame.grid.echoes=g.echoes.slice();
@@ -83,7 +86,8 @@ function interpolate(a,b,keys,k) {
     const from=a[key],to=b[key];
     if(!Number.isFinite(from)||!Number.isFinite(to))continue;
     let delta=to-from;
-    if((key==='heading'||key==='yaw')&&Math.abs(delta)>Math.PI)delta=Math.atan2(Math.sin(delta),Math.cos(delta));
+    if((key==='heading'||key==='yaw'||key==='bodyYaw'||key==='cartYaw')&&Math.abs(delta)>Math.PI)
+      delta=Math.atan2(Math.sin(delta),Math.cos(delta));
     a[key]=from+delta*k;
   }
 }
@@ -179,6 +183,8 @@ export function flightRecorder() {
       }
       if(a.gait?.path===b.gait?.path && sameScene(a,b)){
         interpolate(frame,b,fields,k);
+        if(a.hero&&b.hero)interpolate(frame.hero,b.hero,heroFields,k);
+        if(a.footing&&b.footing)frame.footing=a.footing.map((n,i)=>n+(b.footing[i]-n)*k);
         if(a.patrol)interpolate(frame.patrol,b.patrol,patrolFields,k);
         if(a.grid)interpolate(frame.grid,b.grid,gridFields,k);
         if(a.storm)interpolate(frame.storm,b.storm,stormFields,k);
