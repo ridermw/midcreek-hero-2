@@ -124,7 +124,7 @@ export function createTracks(parent) {
     return matrix.multiplyMatrices(inverse, node.matrixWorld);
   }
 
-  function update(state, job, time, dt) {
+  function update(state, job, time, dt, disturb) {
     if (shift !== state || time < lastTime || state.reduced) {
       shift = state;
       lastTime = time-dt;
@@ -187,7 +187,9 @@ export function createTracks(parent) {
       for (let d = distance; d >= roll; d -= roll) {
         const sx = roll*dx/distance, sz = roll*dz/distance;
         const x = wheel.x+sx/2, z = wheel.z+sz/2;
-        wheel.wet = max(wheel.wet, pickup(state, job, x, z));
+        const water=pickup(state,job,x,z);
+        wheel.wet = max(wheel.wet,water);
+        if(water>.04)disturb?.(x,z,.39*water);
         for (const foot of boots) if (foot.down && foot.wet) {
           const gap = hypot(x-foot.x, z-foot.z);
           wheel.wet = max(wheel.wet, .76*foot.wet*(1-smoothstep(gap, .22, .56)));

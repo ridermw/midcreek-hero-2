@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, Color, DynamicDrawUsage, InstancedMesh, Matrix4, MeshBasicMaterial,
+  BoxGeometry, Color, DataTexture, DynamicDrawUsage, InstancedMesh, LinearFilter, Matrix4, MeshBasicMaterial,
   MeshStandardMaterial, Quaternion, Vector3,
 } from 'three';
 import { bays } from './hall.mjs';
@@ -87,6 +87,9 @@ function indicators(group, entries, rand) {
   const matrix = new Matrix4();
   const color = new Color();
   const white = new Color(0x9ddcff);
+  const field=new Uint8Array(16*7*4);
+  const light=new DataTexture(field,16,7);
+  light.minFilter=light.magFilter=LinearFilter;
   const lamps = entries.map(({x,y,bay,section}, i) => {
     const long = section === 'rail';
     matrix.makeScale(long ? .012 : .023, long ? .47 : .008, .008);
@@ -94,7 +97,8 @@ function indicators(group, entries, rand) {
     pixels.setMatrixAt(i, matrix);
     pixels.setColorAt(i, color.setHex(0x62ffe1));
     return {
-      bay, section, offset: rand()*20, period: .23+rand()*.91,
+      bay, section, address:4*(bay+6+16*Math.max(0,Math.min(6,Math.floor((y-.17)/.267)))),
+      offset: rand()*20, period: .23+rand()*.91,
       tint: new Color(long ? 0x57c8cd : rand()<.18 ? 0xebae47 : rand()<.35 ? 0x44b5fc : 0x51f5ae),
     };
   });
@@ -102,14 +106,15 @@ function indicators(group, entries, rand) {
   pixels.frustumCulled = false;
   group.add(pixels);
   let last = -1;
-  return (state, job, time, restored, circuit) => {
+  function update(state, job, time, restored, circuit) {
     if (time - last < .075 && time >= last && !state.reduced && state.phase !== 'clear') return;
     last = time;
     const fixed = state.phase === 'clear' || state.phase === 'done';
     const power = job.type === 'power';
     const suppressed = job.type === 'fire' && (state.step || fixed);
     const t = state.reduced ? 0 : time;
-    lamps.forEach(({bay,offset,period,tint,section}, i) => {
+    field.fill(0);
+    lamps.forEach(({bay,offset,period,tint,section,address}, i) => {
       const id = bay === job.bay;
       const branch = power && Math.abs(bay-job.bay) < 3;
       const booting = fixed && restored < .23 + Math.abs(bay-job.bay)*.085 + offset*.007;
@@ -128,7 +133,15 @@ function indicators(group, entries, rand) {
         color.setHex(0x85ffe2);
         level = 1.8;
       }
-      if(circuit) {
+      if(state.storm) {
+        const s=state.storm;
+        const bank=bay<-1?0:bay<5?1:2;
+        const live=s.live[bank];
+        const elapsed=4-s.remaining;
+        const wave=state.reduced||s.phase!=='recovery'?0:Math.exp(-Math.abs((bay+6)*.174-elapsed)*7);
+        if(rail)color.setHex(!live?0xff5832:s.power<.5?0xffb946:0x6cd4e5);
+        level=live?level*(.84+.27*s.power)+wave*3.2:rail?.33:.002;
+      } else if(circuit) {
         const index=bay<-1?0:bay<5?1:2;
         const delay=(bay+6-index*5)*.084;
         const ramp=state.reduced?1:Math.max(0,Math.min(1,(time-circuit.arrivals[index]-delay)*4-offset*.012));
@@ -146,9 +159,15 @@ function indicators(group, entries, rand) {
         }
       }
       pixels.setColorAt(i, color.multiplyScalar(level));
+      const scale=rail?38:6.2;
+      field[address]=Math.min(255,field[address]+Math.round(scale*color.r));
+      field[address+1]=Math.min(255,field[address+1]+Math.round(scale*color.g));
+      field[address+2]=Math.min(255,field[address+2]+Math.round(scale*color.b));
     });
     pixels.instanceColor.needsUpdate = true;
-  };
+    light.needsUpdate=true;
+  }
+  return {update,light};
 }
 
 export function rackRow(group, worn, compact, inserts) {
@@ -201,9 +220,12 @@ export function rackRow(group, worn, compact, inserts) {
   for (const x of [-3.05,.95,4.97]) f.panel(x,.003,2.66,1.23,.148,plate,onFloor);
   f.finish();
   const updatePatches = dressing.finish();
-  const updateLamps = indicators(group,leds,seeded(450));
-  return (state, job, time, restored, circuit) => {
-    updatePatches(state.jobs);
-    updateLamps(state,job,time,restored,circuit);
+  const lamps = indicators(group,leds,seeded(450));
+  return {
+    light:lamps.light,
+    update(state, job, time, restored, circuit) {
+      updatePatches(state.jobs);
+      lamps.update(state,job,time,restored,circuit);
+    },
   };
 }

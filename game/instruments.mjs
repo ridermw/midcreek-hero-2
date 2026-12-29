@@ -28,9 +28,10 @@ function air(drop,limit) {
 
 function line(a,b) {
   const rule='Match the live supply voltage.';
+  const voltage=a||b;
   return [
-    sample('Feed A',a,'V',500,'B '+b+' V','Bus 0 V',480,rule),
-    sample('Bus',480,'V',500,'Link 0 Mb/s','8 ports',480,rule),
+    sample('Feed A',a,'V',500,'B '+b+' V','Bus 0 V',voltage,rule),
+    sample('Bus',voltage,'V',500,'Link 0 Mb/s','8 ports',voltage,rule),
   ];
 }
 
@@ -39,12 +40,24 @@ const emergency=[
   sample('Bus',0,'V',500,'Zone clear','Release armed',0,'Match the isolated bus.'),
 ];
 
-export const instruments={
+const instruments={
   coolant:[loop(2.8,.2),loop(4.6,2.4)],
   thermal:[air(32,24),air(169,28)],
   power:[line(0,480),line(480,0)],
   fire:[emergency,emergency],
 };
+
+export function measure(type,alternate,random) {
+  if(!random||type==='fire')return instruments[type][Number(alternate)];
+  const integer=(min,max)=>min+Math.floor(random()*(max-min+1));
+  if(type==='coolant') {
+    const pressure=integer(23,46)/10;
+    return loop(pressure,alternate?integer(6,24)/10:integer(1,5)/10);
+  }
+  if(type==='thermal')return air(alternate?integer(102,178):integer(29,99),integer(23,28));
+  const volts=integer(465,480);
+  return alternate?line(volts,0):line(0,volts);
+}
 
 // Actual drive travel, not a timer. A partner's field sample gives the
 // operator a broader tolerance without changing the energy budget.
@@ -55,6 +68,6 @@ const detents={
 export function lockBand(state) {
   const [type]=state.jobs[state.index];
   const center=state.challenge?detents[type][state.step]:.61;
-  const margin=state.challenge?(state.surveyed?.174:.104):.15;
+  const margin=state.challenge?(state.surveyed?.142:.104):.15;
   return {start:Math.round(1000*(center-margin))/1000,end:Math.round(1000*(center+margin))/1000};
 }

@@ -2,11 +2,52 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bays } from '../game/hall.mjs';
 import { createLens } from '../game/lens.mjs';
+import { Vector3 } from 'three';
+import { createStorm, stormAction } from '../game/storm.mjs';
+import { controlPoint } from '../game/visor.mjs';
 import { arrive, createShift, incident } from '../game/shift.mjs';
 
 const zooms = [.8, 1, 1.6];
 const rackX = bay => (bay + .5) * .8;
 const serviceWall = -5.35;
+
+test('entering a storm from above the roof cuts inside the lane, including a restart after a trip',()=>{
+  const lens=createLens({clientWidth:1440,clientHeight:900});
+  const state=createShift(),job=incident(state);
+  lens.follow(state,job,0,1/60);
+  assert.ok(lens.camera.position.y>4);
+  state.phase='storm';
+  state.storm=createStorm(()=>.99);
+  for(const action of ['start','skip','coast','skip','coast','skip','coast','skip','retry']) {
+    stormAction(state.storm,action);
+    lens.follow(state,job,state.storm.time,1/60);
+    if(state.storm.phase==='lost')continue;
+    assert.ok(lens.camera.position.y>.5 && lens.camera.position.y<2);
+    assert.ok(lens.camera.position.z>1 && lens.camera.position.z<3.2);
+  }
+});
+
+test('the near lens keeps the traveling filter in frame, and the floor ray finds the film in metres',()=>{
+  const lens=createLens({clientWidth:320,clientHeight:568});
+  const state=createShift(true,true,()=>.99);
+  state.visor=state.reduced=true;
+  state.index=state.jobs.findIndex(([type])=>type==='thermal');
+  state.phase='work';
+  const job=incident(state),target=new Vector3();
+  const eye=new Vector3(job.bay*.8+.72,1.62,.54);
+  for(const progress of [.17,.54,.8]){
+    state.progress=progress;
+    lens.follow(state,job,0,1/60,eye);
+    controlPoint(target,state,job);
+    const [x,y]=lens.project(...target.toArray());
+    assert.ok(x>80&&x<240&&y>135&&y<355);
+  }
+  state.visor=false;
+  state.phase='ready';
+  lens.follow(state,job,0,1/60,eye);
+  const [x,z]=lens.onFloorTile(...lens.project(.285,.007,.715));
+  assert.ok(Math.hypot(x-.285,z-.715)<.0001);
+});
 
 function atConsole(bay, zoom) {
   const state = { ...createShift(), jobs: [['fire', bay]], phase: 'walk', zoom };

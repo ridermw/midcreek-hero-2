@@ -1,24 +1,37 @@
 import {
-  DataTexture, FloatType, LinearMipmapLinearFilter, MeshStandardMaterial, PlaneGeometry, RepeatWrapping,
-  RGBAFormat, Vector2, Vector3,
+  DataTexture, FloatType, LinearFilter, LinearMipmapLinearFilter, MathUtils, MeshStandardMaterial,
+  PlaneGeometry, RepeatWrapping, RGBAFormat, Vector2, Vector3,
 } from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { painted, seeded } from './fabrication.mjs';
 
-// A roughness plate: ragged polish tracks, drag scratches, fine powder and
-// disjointed fingerprint ridges. It affects specular response, not the albedo.
+// R: patchy wear, G: standard roughness, B: broken paint, A: floor transfers.
+// The floor uses a larger repeat for the caster marks than for the fine grain.
 export function wear() {
   const random = seeded(8294);
   const map = painted(512, 512, (c, w, h) => {
+    const field = Float32Array.from({length:128*128}, random);
+    function patch(x, y, size) {
+      const u=x/size, v=y/size, n=w/size;
+      const i=Math.floor(u), j=Math.floor(v), next=(i+1)%n;
+      const a=j*n, b=((j+1)%n)*n;
+      const t=v-j;
+      const left=field[a+i]*(1-t)+field[b+i]*t;
+      const right=field[a+next]*(1-t)+field[b+next]*t;
+      return left+(right-left)*(u-i);
+    }
     const grit = c.createImageData(w, h);
-    for (let i = 0; i < grit.data.length; i += 4) {
-      const value = 194 + random() * 58;
-      grit.data[i] = grit.data[i + 1] = grit.data[i + 2] = value;
+    for (let y=0; y<h; y++) for (let x=0; x<w; x++) {
+      const i=(y*w+x)*4;
+      const value=.54*patch(x,y,64)+.29*patch(y,x,16)+.17*patch(x,y,4)-.5;
+      const grain=random()-.5;
+      grit.data[i] = 128 + value*376 + grain*32;
+      grit.data[i+1] = 222 + value*54 + grain*46;
       grit.data[i + 3] = 255;
     }
     c.putImageData(grit, 0, 0);
     for (let i = 0; i < 550; ++i) {
-      c.strokeStyle = i % 5 ? '#61687134' : '#ffffff9a';
+      c.strokeStyle = i % 5 ? '#66680049' : '#d2ff006e';
       c.lineWidth = .25 + random();
       const x = w * random(), y = h * random();
       c.beginPath();
@@ -31,7 +44,7 @@ export function wear() {
       c.save();
       c.translate(x, y);
       c.rotate(random() * 3);
-      c.strokeStyle = '#544e4066';
+      c.strokeStyle = '#944e0066';
       for (let r = 2; r < 15; r += 1.75) {
         c.beginPath();
         c.ellipse(0, 0, r, r * 1.6, .25, random(), 3.7 + random() * 2);
@@ -39,79 +52,118 @@ export function wear() {
       }
       c.restore();
     }
+    for (let i=0; i<96; i++) {
+      c.save();
+      c.translate(random()*w,random()*h);
+      c.rotate(random()*Math.PI);
+      for(let j=0; j<6; j++) {
+        c.fillStyle=j%2?'#4f7de2':'#a585ff';
+        c.fillRect(random()*12,random()*3,1+random()*4,.45+random()*1.95);
+      }
+      c.restore();
+    }
+
+    // Change only coverage, leaving the plant's three channels intact.
+    c.globalCompositeOperation='destination-out';
+    c.strokeStyle='#000';
+    for(let x=0; x<w; x+=64) for(let y=0; y<h; y+=64) {
+      c.globalAlpha=random()*.218;
+      c.fillRect(x,y,64,64);
+    }
+    c.lineCap='round';
+    for(let i=0; i<88; i++) {
+      const x=random()*w, center=241+(random()-.5)*86;
+      const d=24+random()*108, bend=(random()-.5)*17;
+      for(const side of [-1,1]) {
+        const y=center+side*22;
+        c.lineWidth=.8+random()*3.2;
+        c.globalAlpha=.043+random()*.066;
+        for(const start of [x,x+w]) {
+          c.beginPath();
+          c.moveTo(start,y);
+          c.quadraticCurveTo(start-d*.82,y,start-d,y+bend);
+          c.stroke();
+        }
+      }
+    }
+    for(let i=0; i<240; i++) {
+      const x=random()*w, y=random()*h, angle=random()*Math.PI*2;
+      c.lineWidth=.6+random()*2.5;
+      c.globalAlpha=.046+random()*.084;
+      c.beginPath();
+      c.arc(x,y,5+random()*16,angle,angle+.36+random()*1.03);
+      c.stroke();
+    }
   }, false);
   map.wrapS = map.wrapT = RepeatWrapping;
   return map;
 }
 
-function tileMap() {
-  const random = seeded(993);
-  return painted(1536, 1536, (c, w) => {
-    const size = w / 8;
-    for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) {
-      const x = i * size, y = j * size;
-      const shade = Math.round(148 + 22 * random());
-      c.fillStyle = 'rgb(' + [shade, shade + 5, shade + 7] + ')';
-      c.fillRect(x, y, size, size);
-      c.fillStyle = '#344147bc';
-      c.fillRect(x, y, size, 1.45);
-      c.fillRect(x, y, 1.45, size);
-      c.fillStyle = '#eff5f6b5';
-      c.fillRect(x + 1.5, y + 1.5, size - 2, .95);
-      c.fillRect(x + 1.5, y + 1.5, .95, size - 2);
-      if (i % 2 === 0 && j === 0) {
-        for (let a = 0; a < 11; a++) for (let b = 0; b < 4; b++) {
-          c.fillStyle = '#374347';
-          c.fillRect(x + 10 + a * 16, y + 10 + b * 44, 6, 37);
-          c.fillStyle = '#b3bdc2';
-          c.fillRect(x + 16 + a * 16, y + 11 + b * 44, 1.5, 37);
-        }
-      }
-      for (const dx of [7, size - 7]) for (const dy of [7, size - 7]) {
-        c.fillStyle = '#515e653d';
-        c.beginPath();
-        c.arc(x + dx, y + dy, 1.6, 0, Math.PI * 2);
-        c.fill();
-      }
+// Two 600 mm pressed panels: a grille and a solid. Bake their heights into
+// X/Z slopes before mip filtering, alongside linear reflectance and roughness.
+function tileMap(compact) {
+  const pitch=compact?128:192, mm=600/pitch, w=pitch*2, h=pitch*8;
+  const heights=new Float32Array(w*pitch);
+  const data=new Uint8Array(w*h*4);
+  const {smoothstep}=MathUtils;
+  for(let y=0; y<pitch; y++) for(let x=0; x<w; x++) {
+    const i=y*w+x;
+    const u=(x%pitch+.5)*mm, v=(y+.5)*mm;
+    const dx=Math.min(u,600-u), dz=Math.min(v,600-v), edge=Math.min(dx,dz);
+    const joint=1-smoothstep(edge,.7,4), bevel=1-smoothstep(edge,2,8);
+    const crown=1-smoothstep(Math.abs(edge-6),.5,3);
+    const dust=1-smoothstep(edge,3,26);
+    let level=-2.35*joint-1.15*bevel+.29*crown;
+    let tone=.406-.17*joint-.052*bevel-.039*dust+.05*crown;
+    let rough=.54+.145*joint+.1*dust-.076*crown;
+    if(x<pitch && edge>10) {
+      const frame=1-smoothstep(Math.abs(edge-24),1,5);
+      const sx=Math.abs(u-50*MathUtils.clamp(Math.round(u/50),1,11));
+      const sz=Math.abs(v-96-136*MathUtils.clamp(Math.round((v-96)/136),0,3));
+      const d=Math.hypot(Math.max(0,sx-5),Math.max(0,sz-51))-5;
+      const lip=1-smoothstep(Math.abs(d-3),.8,4);
+      const cut=1-smoothstep(d,-3,2);
+      level+=.61*lip-5.6*cut-1.8*frame;
+      tone=.321+.126*lip-.27*cut-.14*frame;
+      rough=.47-.09*lip+.31*cut+.24*frame;
     }
-    const data = c.getImageData(0, 0, w, w);
-    for (let i = 0; i < data.data.length; i += 4) {
-      const grain = (random() + random() - 1) * 14;
-      for (let b = i; b < i + 3; b++) data.data[b] += grain;
+    if(dx<28 && dz<28) {
+      const d=Math.hypot(dx-16,dz-16);
+      const ring=1-smoothstep(Math.abs(d-6),.5,3.4);
+      const head=1-smoothstep(d,3,6);
+      level-=1.5*ring+.4*head;
+      tone-=.24*ring+.12*head;
+      rough+=.25*ring-.16*head;
     }
-    c.putImageData(data, 0, 0);
-    // Rubber transfer follows the two caster tracks on the clear path.
-    for(let j=0;j<95;j++){
-      const x=random()*w;
-      const offset=(random()-.5)*238;
-      const length=75+random()*288;
-      for(const side of [-1,1]){
-        const y=855+offset+side*68;
-        c.beginPath();
-        c.moveTo(x,y);
-        c.bezierCurveTo(x-length*.11,y+10,x-length*.42,y+3,x-length,y+3);
-        c.lineWidth=1+random()*7;
-        c.strokeStyle=side>0?'#453a3012':'#32312b11';
-        c.stroke();
-      }
-    }
-    for (let scuff = 0; scuff < 235; scuff++) {
-      const x = random() * w, y = random() * w;
-      const d = random() * 85;
-      c.lineWidth = 1 + random() * 8;
-      c.strokeStyle = scuff % 4 ? '#3f37300f' : '#4c382e1c';
-      c.beginPath();
-      c.moveTo(x, y);
-      c.quadraticCurveTo(x + d, y - 11, x + d * 1.7, y + random() * 40);
-      c.stroke();
-    }
-  });
+    heights[i]=level;
+    data[4*i]=Math.round(tone*255);
+    data[4*i+3]=Math.round(rough*255);
+  }
+  for(let y=0; y<pitch; y++) for(let x=0; x<w; x++) {
+    const i=y*w+x;
+    const sx=heights[x?i-1:i+w-1]-heights[x<w-1?i+1:i-w+1];
+    const sz=heights[y?i-w:i+w*(pitch-1)]-heights[y<pitch-1?i+w:i-w*(pitch-1)];
+    data[4*i+1]=128+Math.round(sx*63/mm);
+    data[4*i+2]=128+Math.round(sz*63/mm);
+  }
+  // Solid tiles fill the other seven rows; the grille stays on the rack line.
+  for(let y=pitch; y<h; y++) {
+    const src=((y%pitch)*w+pitch)*4;
+    for(const x of [0,pitch]) data.copyWithin((y*w+x)*4,src,src+pitch*4);
+  }
+  const map=new DataTexture(data,w,h);
+  map.generateMipmaps=true;
+  map.minFilter=LinearMipmapLinearFilter;
+  map.magFilter=LinearFilter;
+  map.anisotropy=4;
+  map.wrapS=map.wrapT=RepeatWrapping;
+  map.repeat.set(40,-10);
+  map.needsUpdate=true;
+  return map;
 }
 
 export function raisedFloor(scene, renderer, worn, compact) {
-  const map = tileMap();
-  map.wrapS = map.wrapT = RepeatWrapping;
-  map.repeat.set(10, 10);
+  const map = tileMap(compact);
   const canReflect = renderer.extensions.has('EXT_color_buffer_float');
   const floor = new Reflector(new PlaneGeometry(48, 48), {
     textureWidth: compact ? 320 : 640, textureHeight: compact ? 320 : 448, multisample: 0,
@@ -125,8 +177,7 @@ export function raisedFloor(scene, renderer, worn, compact) {
   const probe = new Vector3();
   const section = { value:0 };
   const surface = new MeshStandardMaterial({
-    color: 0xd9dfe1, roughness: .45, metalness: .075, map, roughnessMap: worn,
-    bumpMap: map, bumpScale: .0017,
+    color: 0xd9e2e6, metalness: .042, map, roughnessMap: worn,
   });
   surface.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, {
@@ -146,7 +197,10 @@ export function raisedFloor(scene, renderer, worn, compact) {
       varying vec4 mirrored;
       varying vec2 floorPos;
       float boxDistance(vec2 p, vec2 size) { return length(max(abs(p) - size, 0.)); }
-    ` + shader.fragmentShader.replace('#include <color_fragment>', `
+    ` + shader.fragmentShader.replace('#include <map_fragment>', `
+        vec4 plate = texture2D(map, vMapUv);
+        diffuseColor.rgb *= plate.r;
+    `).replace('#include <color_fragment>', `
         #include <color_fragment>
         vec2 p = floorPos;
         if(cutaway>.5 && abs(p.x)<5.952 && abs(p.y-1.805)<.765)discard;
@@ -156,31 +210,55 @@ export function raisedFloor(scene, renderer, worn, compact) {
         vec2 off = p - boots;
         occlusion *= 1.-.30*exp(-dot(off,off)*9.);
         occlusion *= 1.-.43*exp(-max(p.y+5.35,0.)*4.);
-        float wearValue = texture2D(roughnessMap, p*.39).g;
+        vec4 tracks = texture2D(roughnessMap, p*vec2(1.,-1.)/4.8);
+        vec3 grain = texture2D(roughnessMap, p*.79+.17).rgb;
+        float recess = smoothstep(.57,.88,plate.a);
+        float lane = 1.-smoothstep(.15,.83,abs(p.y-2.18));
+        float path = max(lane,.74*(1.-smoothstep(.03,.59,abs(p.y-1.04))));
+        float polish = (.13+.87*path)*smoothstep(.23,.75,.62*tracks.r+.38*grain.r)*(1.-recess);
+        float dirt = smoothstep(.54,.75,plate.a)*(1.05-.92*grain.r);
+        float slick = wetSpot.z * (1.-smoothstep(.25,.91,length(p-wetSpot.xy)+.13*(grain.r-.5)));
+        vec2 slope = (plate.gb*255.-128.)/126.;
+
         float edge = min(abs(p.y-1.53),abs(p.y-2.87));
-        float aa = clamp(fwidth(p.y),.0002,.021);
+        float aa = max(.0002,.6*fwidth(p.y));
         float line = 1.-smoothstep(.021-aa,.021+aa,edge);
         float gap = abs(mod(p.x+1.6,3.2)-1.6);
-        float ramp = 1.-smoothstep(.34,.36,gap);
-        float rib = 1.-smoothstep(.065,.075,abs(p.y-1.53));
-        float paint = max(line, rib*ramp);
-        vec3 safety = mix(vec3(.95,.48,.033),vec3(.19,.165,.12),
-          step(.55,fract((p.x+p.y)*12.))*ramp*rib*.77);
-        diffuseColor.rgb = mix(diffuseColor.rgb, safety, paint*smoothstep(.42,.89,wearValue));
-        float slick = wetSpot.z * (1.-smoothstep(.25,.91,length(p-wetSpot.xy)+.27*(wearValue-.85)));
-        float grime = texture2D(roughnessMap, p*.167 + .03).g;
-        float lane = smoothstep(.35,1.85,p.y)*(1.-smoothstep(2.,3.5,p.y));
-        diffuseColor.rgb *= mix(1.,.54,slick) * (.75+.29*grime);
-        diffuseColor.rgb *= .86 + .15*lane + .11*max(0.,cos(p.x*1.87+.7));
-        diffuseColor.rgb *= 1.-.085*pow(1.-clamp(rackD*2.,0.,1.),2.)*(1.-wearValue);
+        float span = max(.006,.6*fwidth(p.x));
+        float ramp = 1.-smoothstep(.35-span,.35+span,gap);
+        float pad = ramp*(1.-smoothstep(.07-aa,.07+aa,abs(p.y-1.53)));
+        float paint = max(line,pad)*(1.-recess)*smoothstep(.49,.82,grain.g-.45*grain.b);
+        float diagonal = (p.x+p.y)*12.;
+        float width = .038+.58*fwidth(diagonal);
+        float rib = fract(diagonal)-.5;
+        float depth = abs(rib)-.225;
+        float detail = 1.-smoothstep(.22,.54,width);
+        float tread = mix(.45,1.-smoothstep(-width,width,depth),detail);
+        slope += sign(rib)*pad*detail*(1.-smoothstep(0.,width,abs(depth)))*(.009/width);
+        vec3 safety = mix(vec3(.84,.435,.042),vec3(.205,.167,.115),tread*pad*.83);
+        diffuseColor.rgb = mix(diffuseColor.rgb,safety,paint);
+        diffuseColor.rgb *= mix(1.,.54,slick)*tracks.a*(.995+.147*(grain.r-.5)+.61*(grain.g-.85));
+        diffuseColor.rgb *= .87 + .1*path + .095*max(0.,cos(p.x*1.87+.7));
+        diffuseColor.rgb *= 1.-dirt*vec3(.18,.24,.31);
+        occlusion *= 1.-.22*recess;
+    `).replace('#include <roughnessmap_fragment>', `
+        float dry = plate.a-.19*polish+.11*(.5-tracks.r)+.54*(grain.g-.85)+.13*(1.-tracks.a)+.088*paint;
+        float roughnessFactor = mix(clamp(dry,.29,.98),.24,slick);
+    `).replace('#include <normal_fragment_maps>', `
+        normal = normalize(mat3(viewMatrix)*vec3(slope.x,1.,slope.y));
     `).replace('#include <opaque_fragment>', `
         outgoingLight *= occlusion;
         ${canReflect ? `
         vec2 uv = mirrored.xy/mirrored.w;
-        uv += .008 * (wearValue-.85);
+        uv += (.003*vec2(grain.r-.5,tracks.r-.5)+slope*.012)*(1.-slick);
         float fresnel = pow(1.-clamp(dot(normal, normalize(vViewPosition)),0.,1.),4.);
-        float gloss = (.17 + .46*fresnel + .2*slick)*occlusion;
-        vec3 bounced = textureLod(mirrorImage, uv, (1.77*wearValue+.25)*(1.-.9*slick)).rgb;
+        float dryGloss = (.078+.07*polish+.31*fresnel)*(1.-.53*paint)*(1.-recess);
+        float gloss = mix(dryGloss,.37+.46*fresnel,slick)*occlusion;
+        float blur = mix(clamp(roughnessFactor*4.68,1.6,3.9),.18,slick);
+        vec3 bounced = textureLod(mirrorImage, uv, blur).rgb;
+        // Compress the dry reflection of the white diffusers, not colored LEDs.
+        float glare = max(0.,dot(bounced,vec3(.213,.715,.072))-.85);
+        bounced /= 1.+(.78-.36*polish)*(1.-slick)*glare;
         outgoingLight = mix(outgoingLight, min(bounced,vec3(4.1)), gloss);
         ` : ''}
         #include <opaque_fragment>`);
@@ -202,15 +280,17 @@ export function raisedFloor(scene, renderer, worn, compact) {
       layers.disable(3);
       layers.enable(2);
       layers.enable(4);
+      layers.enable(5);
       try { refresh.apply(floor,args); } finally { layers.mask=mask; }
       dirty = false;
     }
   };
   function update(state, job, seconds, moving) {
     footprint.set(state.player / 60, state.lane / 60);
-    section.value=state.grid?1:0;
-    const leak = job.type === 'coolant' ? job : state.history.find(item => item.type === 'coolant');
-    probe.set(leak ? leak.bay * .8 + .4 : 0, .51, leak&&!state.grid ? 1 : 0);
+    const trench = state.grid || state.storm;
+    section.value = trench ? 1 : 0;
+    const leak = !trench && (job.type === 'coolant' ? job : state.history.find(item => item.type === 'coolant'));
+    probe.set(leak ? leak.bay * .8 + .4 : 0, .51, leak ? 1 : 0);
     if (state.reduced || moving || seconds < last || seconds - last > (compact ? .13 : .066)) {
       dirty = true;
       last = seconds;
@@ -283,17 +363,39 @@ export function finishPlant(root, worn, illumination) {
       `+shader.fragmentShader.replace('#include <color_fragment>',`
         #include <color_fragment>
         vec3 p=roomPoint;
-        vec2 surfaceUV=vec2(p.x+.37*p.z,p.y+.59*p.z);
-        vec2 wearSample=vec2(texture2D(scuffs,surfaceUV*.93).g,texture2D(scuffs,surfaceUV*.229).b);
-        float grains=wearSample.x-.849;
         float kick=1.-smoothstep(.045,.47,p.y);
-        float dirt=(.96-wearSample.y)*kick*1.59;
-        float nick=smoothstep(.044,.14,.72-wearSample.x);
-        diffuseColor.rgb*=clamp(vec3(.955+.47*grains)-dirt*vec3(.49,.6,.71),.47,1.16);
-        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.144,.169,.177),nick*.33);
+        #ifdef USE_MAP
+          // Preserve the cabinet inserts' own finishes and printed legends.
+          diffuseColor.rgb*=.96-.07*kick;
+        #else
+          vec2 surfaceUV=vec2(p.x+.84*p.z,p.y+.56*p.z);
+          vec3 fine=texture2D(scuffs,surfaceUV*.93).rgb;
+          float stain=texture2D(scuffs,surfaceUV*.257).r;
+          float enamel=step(.14,metalness)*(1.-step(.56,metalness));
+          float edge=0.;
+          #ifdef USE_ROUGHNESSMAP
+            vec2 rimUV=min(vRoughnessMapUv,1.-vRoughnessMapUv);
+            edge=1.-smoothstep(.002,.028,min(rimUV.x,rimUV.y));
+          #endif
+          float rub=smoothstep(.29,.76,.64*stain+.36*fine.r);
+          float dirt=(.062+.29*kick+.12*edge)*(1.-rub);
+          float grains=fine.g-.85;
+          float flake=smoothstep(.58,.9,fine.r+grains);
+          float nick=enamel*smoothstep(.28,.82,fine.b*(.7+.38*kick)+flake*(.62*edge+.146*kick));
+          diffuseColor.rgb*=.988-.068*enamel+.49*grains+.083*(fine.r-.5)-dirt*vec3(.56,.72,.88);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.172,.197,.219)*(.68+fine.r),nick);
+        #endif
       `).replace('#include <roughnessmap_fragment>',`
         #include <roughnessmap_fragment>
-        roughnessFactor=clamp(roughnessFactor+.46*grains+kick*.074, .16, 1.);
+        #ifndef USE_MAP
+          float finish=.067*metalness+enamel*(.124+.125*(.5-rub));
+          roughnessFactor=mix(clamp(roughnessFactor+finish+.49*grains+.39*dirt,.18,1.),.31,nick);
+        #endif
+      `).replace('#include <metalnessmap_fragment>',`
+        #include <metalnessmap_fragment>
+        #ifndef USE_MAP
+          metalnessFactor=mix(metalnessFactor*(1.-.32*enamel),.74,nick);
+        #endif
       `).replace('#include <opaque_fragment>',`
         vec3 normWorld=inverseTransformDirection(normal, viewMatrix);
         float row=exp(-abs(p.z)*1.94)*(1.-smoothstep(1.8,2.4,p.y));

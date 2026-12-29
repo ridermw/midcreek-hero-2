@@ -53,8 +53,11 @@ const transfer = `
     }
     float luminance = dot(base,vec3(.2126,.7152,.0722));
     float shadows=1.-smoothstep(.035,.34,luminance);
-    base=mix(base,vec3(luminance),.085+.054*shadows);
-    base*=mix(1.105,.879,shadows);
+    // Suppress excess chroma in the blue-black powder coat without washing
+    // the safety paint, status lamps or high-temperature emission to grey.
+    float paint=1.-smoothstep(.17,.54,luminance);
+    base=mix(base,vec3(luminance),.077+.136*paint);
+    base*=mix(1.119,.947,shadows);
     gl_FragColor = vec4(base,1.);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>

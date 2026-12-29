@@ -6,7 +6,9 @@ import bytes from './hall-light.bin?url&inline';
 const probeShader = `
   uniform highp sampler3D hallSH;
   uniform sampler2D tubes;
+  uniform sampler2D rackEmitters;
   uniform float bounceGain;
+  uniform vec3 windowLight;
   uniform vec3 shoulders, trolley;
 
   // Project a finite receiver onto the rack face and the wire tray. The
@@ -45,6 +47,51 @@ const probeShader = `
 
   vec3 fixture(vec2 address) {
     return texture2D(tubes,address).rgb*12.;
+  }
+
+  vec3 aisleTransfer(vec3 p,vec3 n) {
+    if(p.z<-.13||p.z>2.15||p.x< -5.02||p.x>8.22||p.y>2.36)return vec3(0.);
+    // One measured cluster per three trays, including the vertical rail.
+    vec2 uv=vec2((p.x+4.8)/12.8,(p.y-.17)/1.869);
+    float row=fract(uv.x*16.);
+    float gap=smoothstep(.0,.19,min(row,1.-row))+.29;
+    float falloff=1./(1.+p.z*p.z*9.);
+    float reach=1.-smoothstep(1.23,2.15,p.z);
+    float incidence=.26+.37*max(0.,n.z)+max(0.,n.y*(1.-.3*p.y)-n.z);
+    return texture2D(rackEmitters,uv).rgb*gap*falloff*reach*incidence*vec3(.26,.17,.24);
+  }
+
+  float floorContacts(vec3 p) {
+    if(p.y>.09)return 1.;
+    vec2 z=p.xz;
+    float end=min(abs(p.x+4.81),abs(p.x-8.01));
+    float gap=min(abs(p.x-2.4),abs(p.x-3.2));
+    float post=length(vec2(min(end,gap),p.z-.36));
+    vec2 leg=abs(z-vec2(2.77,-.53))-vec2(.205,.194);
+    float feet=length(leg);
+    float caseD=length(max(abs(z-vec2(-4.17,3.239))-vec2(.318,.22),0.));
+    float machine=length(max(abs(vec2(min(abs(p.x-.21),min(abs(abs(p.x-.21)-4.),
+      abs(abs(p.x-.21)-7.))),p.z-4.4))-vec2(.86,.382),0.));
+    float corner=min(min(feet,post),min(caseD,machine));
+    float contact=.58*exp(-13.*corner)+.26*exp(-3.9*machine)+.14*exp(-5.*caseD);
+    return 1.-contact*(1.-smoothstep(.0,.09,p.y));
+  }
+
+  // Light cast through the upper and lower glazing on the west wall.
+  vec3 daylight(vec3 p,vec3 n) {
+    vec3 line=vec3(-1.,.47,-.29);
+    float run=max(0.,p.x+7.62);
+    vec2 hit=p.yz+line.yz*run;
+    float blur=.03+.046*run;
+    float sill=mix(.63,2.54,smoothstep(-2.5-blur,-2.5+blur,hit.y));
+    sill=mix(sill,2.97,smoothstep(-.5-blur,-.5+blur,hit.y));
+    float inside=smoothstep(sill-blur,sill+blur,hit.x)*(1.-smoothstep(3.91-blur,3.91+blur,hit.x));
+    inside*=smoothstep(-4.5-blur,-4.5+blur,hit.y)*(1.-smoothstep(2.5-blur,2.5+blur,hit.y));
+    float crown=smoothstep(4.14-blur,4.14+blur,hit.x)*(1.-smoothstep(4.96-blur,4.96+blur,hit.x));
+    inside+=crown*smoothstep(-1.19-blur,-1.19+blur,hit.y)*(1.-smoothstep(2.5-blur,2.5+blur,hit.y));
+    float frame=smoothstep(0.,.073+blur,abs(fract(hit.y)-.5));
+    float cover=openRun(p,line*run);
+    return windowLight*inside*mix(.69,1.,frame)*cover*max(0.,dot(n,normalize(line)));
   }
 
   // Integrate the long axis of each 312 mm diffuser row. For a point at
@@ -123,7 +170,7 @@ const localLights=ShaderChunk.lights_fragment_begin.replace(
       directLight.color*=clear;
     }`);
 
-export function indirectLight(scene,ceiling) {
+export function indirectLight(scene,ceiling,cabinets) {
   const source=atob(bytes.slice(bytes.indexOf(',')+1));
   const array=Uint8Array.from(source,c=>c.charCodeAt(0));
   if(array.length!==23*7*126*8)throw Error('Unexpected hall probe layout');
@@ -133,6 +180,7 @@ export function indirectLight(scene,ceiling) {
   texture.needsUpdate=true;
   const gain={value:1};
   const shoulders=new Vector3(),trolley=new Vector3();
+  const windowLight=new Vector3();
   const vest=scene.getObjectByName('High visibility vest');
   const cart=scene.getObjectByName('Field cart');
   const touched=new Set();
@@ -147,6 +195,8 @@ export function indirectLight(scene,ceiling) {
       before.call(material,shader,renderer);
       shader.uniforms.hallSH={value:texture};
       shader.uniforms.tubes={value:ceiling.radiance};
+      shader.uniforms.rackEmitters={value:cabinets.light};
+      shader.uniforms.windowLight={value:windowLight};
       shader.uniforms.bounceGain=gain;
       shader.uniforms.shoulders={value:shoulders};
       shader.uniforms.trolley={value:trolley};
@@ -154,14 +204,23 @@ export function indirectLight(scene,ceiling) {
         vec3 sampleSite=cameraPosition-(vec4(vViewPosition,0.)*viewMatrix).xyz;
         ${localLights}`).replace('#include <lights_fragment_end>',`
         vec3 worldN=inverseTransformDirection(geometryNormal,viewMatrix);
-        irradiance+=bounceGain*(diffuseTransfer(sampleSite,worldN)+.69*rowIrradiance(sampleSite,worldN));
+        irradiance+=bounceGain*diffuseTransfer(sampleSite,worldN);
+        irradiance+=sqrt(bounceGain)*.69*rowIrradiance(sampleSite,worldN);
+        irradiance+=daylight(sampleSite,worldN)+aisleTransfer(sampleSite,worldN);
+        float baseContact=floorContacts(sampleSite);
+        irradiance*=baseContact;
+        reflectedLight.directDiffuse*=baseContact;
         vec3 rayOut=reflect(normalize(sampleSite-cameraPosition),worldN);
         radiance+=bounceGain*lightingStrips(sampleSite,rayOut,material.roughness);
         #include <lights_fragment_end>`);
     };
   });
-  return level=>{
+  return (level,state)=>{
     gain.value=level;
+    const storm=state.storm;
+    const sun=storm?.rain??(state.grid?.85:.37);
+    const flash=state.reduced?0:storm?.flash??0;
+    windowLight.set(.54-.34*sun+flash*3.6,.57-.29*sun+flash*4.2,.62-.17*sun+flash*5.1);
     vest.localToWorld(shoulders.set(0,.34,0));
     cart.localToWorld(trolley.set(0,.57,0));
   };

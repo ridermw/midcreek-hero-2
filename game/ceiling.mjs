@@ -211,13 +211,13 @@ function strips(group, f) {
   const target = new Color();
   let previous, syncedAt;
   function update(state, job, time, dt) {
-    const { grid, reduced } = state;
+    const { grid, storm, reduced } = state;
     const stable = grid?.phase === 'stable';
     const trip = grid?.phase === 'tripped' || grid?.phase === 'locked';
     const live = !grid && state.phase !== 'clear' && state.phase !== 'done';
     const fire = live && job.type === 'fire';
     const outage = live && job.type === 'power' && !state.step;
-    const blend = reduced || previous !== grid || !dt ? 1 : 1 - Math.exp(-dt * 15);
+    const blend = reduced || state.replaying || previous !== grid || !dt ? 1 : 1 - Math.exp(-dt * 15);
     if (!stable || previous !== grid) syncedAt = undefined;
     if (stable) syncedAt ??= state.restoredAt ?? time;
     previous = grid;
@@ -225,7 +225,16 @@ function strips(group, f) {
     for (let i = 0; i < tubes.length; i++) {
       const tube = tubes[i];
       target.copy(tube.white);
-      if (grid) {
+      if (storm) {
+        const healthy=storm.phase==='won';
+        const available=storm.power*(1-.38*storm.rain);
+        target.multiplyScalar(healthy?1:.009+.93*available);
+        if (storm.phase==='recovery'&&!reduced) {
+          const front=MathUtils.smoothstep(4-storm.remaining-tube.delay,0,.38);
+          target.multiplyScalar(.1+.9*front);
+        }
+        if (tube.backup && storm.power<.5)target.copy(storm.phase==='lost'?alarm:battery);
+      } else if (grid) {
         // Only one ballast per fitting comes back on a sector tie. Locking
         // sync brings the full pair up behind the travelling bridge light.
         const fed = tube.primary && tube.bank < grid.banks;

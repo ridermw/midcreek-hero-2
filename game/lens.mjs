@@ -1,5 +1,6 @@
 import { MathUtils, PerspectiveCamera, Vector3 } from 'three';
 import { patrolView } from './patrol.mjs';
+import { createVisor, usesVisor } from './visor.mjs';
 
 const mix = MathUtils.lerp;
 const limit = MathUtils.clamp;
@@ -9,6 +10,8 @@ const sin = Math.sin;
 // service aisle and settles beside the technician, keeping the work visible.
 export function createLens(canvas) {
   const camera = new PerspectiveCamera(35, 1, .055, 65);
+  const visor=createVisor(camera);
+  camera.layers.enable(5);
   const aim = new Vector3();
   const target = new Vector3();
   const ray = new Vector3();
@@ -16,6 +19,7 @@ export function createLens(canvas) {
   let yaw, pitch, radius, width, height, focus, lastStation;
   let onFloor=false,cut;
   let orbitX = 0, orbitY = 0;
+  let watchLevel=false;
   const velocity=new Float64Array(7);
 
   // Exact critically damped response, including the previous velocity when
@@ -53,7 +57,22 @@ export function createLens(canvas) {
     return true;
   }
 
-  function follow(state, job, seconds, dt) {
+  function follow(state, job, seconds, dt, head) {
+    const below=watchLevel;
+    watchLevel=false;
+    if(below&&(!state.storm||state.replayAngle||state.storm.phase==='won'||state.storm.phase==='lost')){
+      yaw=undefined;
+      velocity.fill(0);
+    }
+    if(head&&usesVisor(state)) {
+      cut=null;
+      onFloor=false;
+      yaw=undefined;
+      camera.layers.disable(5);
+      return visor.follow(state,job,seconds,dt,head,orbitX,orbitY);
+    }
+    camera.layers.enable(5);
+    visor.reset();
     const nextMode=Boolean(state.patrol&&!state.replayAngle);
     if(nextMode!==onFloor) {
       // The outer aisle is separated by solid cabinets. Do not fly the lens
@@ -77,20 +96,57 @@ export function createLens(canvas) {
     const moving = phase==='walk';
     const end = phase==='done'||phase==='clear';
     const compact = camera.aspect<.82;
+    const storm=state.storm;
+    if(storm&&!state.replayAngle&&storm.phase!=='won'&&storm.phase!=='lost') {
+      if(!below) {
+        velocity.fill(0);
+        cut=null;
+      }
+      // A reverse dolly from the switch desk. The lens stays in the service
+      // lane, clear of both the roof and the chiller banks in foreground.
+      const {stage,remaining}=storm;
+      const next=storm.phase;
+      const u=storm.origin?1-remaining/storm.origin.duration:0;
+      const drop=next==='outage'?MathUtils.smoothstep(u,0,.53):next==='recovery'?1-MathUtils.smoothstep(u,0,1):0;
+      const approach=next==='warning'?MathUtils.smoothstep(u,.32,1):next==='brief'?0:1;
+      const endX=stage===1?-.51:stage===2?1.76:4.09;
+      const eyeX=reduced?1.78:mix(1.83,endX,approach)+drop*2.69;
+      const eyeY=reduced?1.43:mix(1.69,.82,drop);
+      const aimX=reduced?-4.43:mix(-5.04,endX-2.25,drop);
+      const aimY=reduced?1.42:mix(1.73,.616,drop);
+      const speed=!below||yaw===undefined||reduced||state.replaying?0:6;
+      camera.position.set(spring(0,camera.position.x,eyeX,dt,speed),spring(1,camera.position.y,eyeY,dt,speed),2.88);
+      aim.set(spring(4,aim.x,aimX,dt,speed),spring(5,aim.y,aimY,dt,speed),1.164);
+      camera.fov=limit((compact?83:56)/state.zoom,compact?63:39,94);
+      camera.lookAt(aim);
+      camera.rotateY(orbitX*.73);
+      camera.rotateX(-orbitY*.73);
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      watchLevel=true;
+      yaw=0;
+      return !reduced&&(Math.abs(camera.position.x-eyeX)+Math.abs(aim.x-aimX)>.006);
+    }
     const fire = job.type==='fire';
     const release=fire && state.step===1 && working;
     const tx = (inspect??job.bay)*.8+.4;
     const player = state.player/60;
     const foot = state.lane/60;
     const closing = moving ? MathUtils.smoothstep(state.progress,.74,.99) : Number(working);
-    const frequency = reduced||yaw===undefined||touring!==lastStation ? 0 : moving ? 18 : 13;
+    const frequency = reduced||yaw===undefined||touring!==lastStation ? 0 : moving ? 15 : 10.5;
     const t = reduced ? 0 : seconds;
     let azimuth = compact ? .45 : .57;
     let elevation = compact?.61:.627;
     let frame = 6.24;
     let fov = 36;
     target.set(mix(player,tx,.49),1.16,foot*.43);
-    if (state.grid) {
+    if(storm) {
+      const reveal=reduced?1:MathUtils.smoothstep(seconds-(state.restoredAt??seconds),0,3.1);
+      frame=mix(6.2,compact?11.7:9.1,reveal);
+      azimuth=mix(1.11,.42,reveal);
+      elevation=mix(.14,.68,reveal);
+      target.set(mix(-3.9,-.87,reveal),1.27,1.22);
+    } else if (state.grid) {
       const grid=state.grid;
       const blackout=grid.spin==null;
       const final=grid.phase==='stable';
@@ -161,7 +217,7 @@ export function createLens(canvas) {
       target.y=.68;
       frame=Math.max(5.72,(b-a+1.7)/camera.aspect);
     }
-    if (!inspecting && !touring && !moving && !working) {
+    if (!storm && !inspecting && !touring && !moving && !working) {
       const span=Math.abs(player-tx);
       frame=Math.max(frame,(span*.83+1.42)/camera.aspect);
     }
@@ -174,7 +230,7 @@ export function createLens(canvas) {
         elevation=.167;
         frame=compact?4.1:3.18;
         fov=41;
-        if(state.grid)target.set(-5.9,1.08,.72);
+        if(state.grid||storm)target.set(-5.9,1.08,.72);
       }else if(state.replayAngle===2){
         target.set(mix(player,tx,.54),.75,1.05);
         azimuth=.31;
@@ -225,12 +281,22 @@ export function createLens(canvas) {
     if (h<0||h>2.22)return;
     return Math.floor((camera.position.x+f*ray.x)/.8);
   }
+  function onFloorTile(x,y) {
+    if(camera.position.z<=0)return;
+    ray.set(x/width*2-1,1-y/height*2,.5).unproject(camera).sub(camera.position);
+    if(ray.y>=0)return;
+    const d=(.007-camera.position.y)/ray.y;
+    return [camera.position.x+d*ray.x,camera.position.z+d*ray.z];
+  }
   function orbit(dx,dy) {
     orbitX=limit(orbitX-dx*3/width,-1.16,.86);
     orbitY=limit(orbitY+dy*1.8/height,-.4,.55);
   }
-  function home() { orbitX=orbitY=0; }
-  return { camera, resize, follow, project, onRack, orbit, home, transitioning:()=>Boolean(cut) };
+  function home() {
+    orbitX=orbitY=0;
+    if(watchLevel)yaw=undefined;
+  }
+  return { camera, resize, follow, project, onRack, onFloorTile, orbit, home, transitioning:()=>Boolean(cut), watchLevel:()=>watchLevel };
 }
 
 function smoothRelease(progress) {

@@ -5,6 +5,7 @@ import { createShift, incident } from '../game/shift.mjs';
 import { createPatrol } from '../game/patrol.mjs';
 import { createDrill, drillAction } from '../game/drill.mjs';
 import { journey, stride } from '../game/motion.mjs';
+import { advanceStorm, createStorm, stormAction } from '../game/storm.mjs';
 
 test('the ring retains at most 18 simulation seconds across slow frames, wraps and gaps',()=>{
   const recorder=flightRecorder(), state=createShift();
@@ -86,6 +87,35 @@ test('a drill switch cannot leak through an earlier frame or a later resample',(
   assert.equal(start.focus,undefined);
   assert.equal(start.isolated[0],false);
   assert.equal(start.drill.seconds,0);
+});
+
+test('an outage can be scrubbed in the visor without advancing the live battery or changing its forecast',()=>{
+  const recorder=flightRecorder(),state=createShift();
+  const storm=state.storm=createStorm(()=>.99);
+  state.phase='storm';
+  stormAction(storm,'start');
+  stormAction(storm,'skip');
+  recorder.remember(state,1);
+  stormAction(storm,'shed');
+  recorder.remember(state,1.01);
+  advanceStorm(storm,2);
+  recorder.remember(state,3.01);
+  const live=structuredClone(storm);
+  recorder.open(false);
+  for(let i=0;i<3;i++)recorder.camera();
+  recorder.seek(.51);
+  const replay=recorder.sample().state;
+  assert.equal(replay.replayAngle,3);
+  assert.deepEqual(replay.storm.live,[0,1,1]);
+  assert.ok(replay.storm.flywheel>storm.flywheel && replay.storm.flywheel<100);
+  replay.storm.live.fill(1);
+  replay.storm.forecast[0].seconds=60;
+  replay.storm.plan.draw=0;
+  recorder.seek(0);
+  assert.equal(recorder.sample().state.storm.phase,'decision');
+  recorder.seek(recorder.duration());
+  assert.deepEqual(recorder.sample().state.storm,live);
+  assert.deepEqual(storm,live);
 });
 
 test('cart pose interpolates on one rig path without sharing mutable history or offsets',()=>{

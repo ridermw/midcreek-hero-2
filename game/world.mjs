@@ -58,7 +58,8 @@ export function overview(map, player, target, fixed, selected, grid) {
     for (const y of [12,58,105]) {
       const bank=i<-1?0:i<5?1:2;
       const active=grid ? ['#efb644','#68dfca','#7fc9f9'][bank] : '#64c6bc';
-      rect(x,y,13,31,y===58&&(!grid||bank<grid.banks)?active:'#304756','#132731',1.6);
+      const live=!grid||(grid.live?grid.live[bank]:bank<grid.banks);
+      rect(x,y,13,31,y===58&&live?active:'#304756','#132731',1.6);
       for (let j=1;j<5;j++) rect(x+1,y+j*6,11,1,'#0c2430');
     }
   }
@@ -103,7 +104,7 @@ export function createWorld(canvas, map) {
     const character=pose(state,job);
     const [x,y] = project(player,state.lane);
     const [tx,ty] = project(bay*48+24,0);
-    const fixed = phase==='done' || phase==='clear'||Boolean(state.grid);
+    const fixed = phase==='done' || phase==='clear'||Boolean(state.grid||state.storm);
     const working=phase==='work';
     const station=stations[state.station];
     if(station) {
@@ -139,11 +140,14 @@ export function createWorld(canvas, map) {
     const margin=Math.max(0,...panels.filter(p=>p.left<pinX+padding && p.right>pinX-padding).map(p=>p.bottom));
     const pinY=clamp(alarmY-213*scale,margin+padding,height-105);
     drawHall(scale,left,top);
-    if (state.grid) {
-      const g=state.grid;
-      pen(c).rect(-extent,-800,extent*2,1600,`rgba(5,22,38,${.66*(1-g.power)})`);
+    if (state.grid||state.storm) {
+      const g=state.grid||state.storm;
+      const sky=state.storm&&!state.reduced?state.storm.flash:0;
+      pen(c).rect(-extent,-800,extent*2,1600,`rgba(5,22,38,${.66*(1-g.power)+.1*(g.rain??0)})`);
+      if(sky)pen(c).rect(-extent,-800,extent*2,1600,`rgba(186,222,253,${.19*sky})`);
       for(let i=0;i<3;i++){
-        const hue=g.isolated[i]?'#486073':['#efb644','#68dfca','#7fc9f9'][i];
+        const off=state.storm?!g.live[i]:g.isolated[i];
+        const hue=off?'#486073':['#efb644','#68dfca','#7fc9f9'][i];
         pen(c).line([...project(-345,85+i*26),...project(370,85+i*26)],hue,5);
       }
     }
@@ -216,7 +220,7 @@ export function createWorld(canvas, map) {
         for(let j=0;j<10;j++) rect(bx+10+j*7,py-28+i*15,5,10,j<n/10?[gold,mint,'#ff955a','#6fcaff'][i]:'#405468');
       });
     }
-    overview(map,player,bay,fixed,state.inspect,state.grid);
+    overview(map,player,bay,fixed,state.inspect,state.grid||state.storm);
   }
 
   return { draw, resize, pickRack(x,y) {

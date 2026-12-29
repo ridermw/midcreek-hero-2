@@ -1,4 +1,4 @@
-import { instruments, lockBand } from './instruments.mjs';
+import { measure, lockBand } from './instruments.mjs';
 
 export const faults = {
   coolant: {
@@ -26,16 +26,16 @@ export const faults = {
 const training = [['coolant',0],['thermal',-3],['power',1],['fire',-2]];
 const signatures = {
   coolant: [
-    ['Return 2.8 bar · Joint split', 'Supply isolated · Split O-ring'],
-    ['Loop 4.6 bar · Collar loose', 'Flow stopped · Clamp backed off'],
+    ['Joint split · Stop the flow', 'Supply isolated · Split O-ring'],
+    ['Collar loose · Stop the flow', 'Flow stopped · Clamp backed off'],
   ],
   thermal: [
     ['Airflow 12% · Inlet obstructed', 'Clear inlet · Rotor 0 RPM'],
     ['Filter saturated · Inlet clear', 'Clear filter · Rotor 0 RPM'],
   ],
   power: [
-    ['Feed A tripped · B at 480 V', 'Bus 480 V · Link down'],
-    ['Feed A stable · B locked out', 'Bus 480 V · Link down'],
+    ['Feed A tripped · B live', 'Bus live · Link down'],
+    ['Feed A stable · B locked out', 'Bus live · Link down'],
   ],
   fire: [
     ['Alarm confirmed · Bus live', 'Bus isolated · Zone clear'],
@@ -60,15 +60,17 @@ export function createShift(ponytail = true, challenge = false, random = Math.ra
     const locations=[0,-3,1,-2,-1,-5];
     jobs.forEach(([type],i)=>{ jobs[i]=[type,locations[i]]; });
   }
+  const order=jobs.map(()=>[random(),random()].map(value=>Math.floor(value*6)));
+  const alternate=jobs.map(([type])=>Boolean(challenge&&variants[type]&&random()>=.5));
+  const signals=jobs.map(([type],i)=>measure(type,alternate[i],challenge?random:null));
   return {
     jobs, index:0, step:0, errors:0, phase:'ready', player:-128,
-    order:jobs.map(()=>[random(),random()].map(value=>Math.floor(value*6))),
-    alternate:jobs.map(([type])=>Boolean(challenge&&variants[type]&&random()>=.5)),
+    order,alternate,signals,
     facing:1, cycle:0, progress:0, ponytail, zoom:1, hint:'', challenge,
     energy:challenge ? 32 : null, cartCharges:2, route:null, lane:64,
     history:[], scan:false, pressure:0, elapsed:0, jobErrors:0,
     precise:0, locked:0, precision:false, attempted:false, shock:0,
-    traced:false, surveyed:false, traces:0, restoredAt:null, marks:0, prepared:false,
+    traced:false, surveyed:false, traces:0, restoredAt:null, marks:0, prepared:false,usedSetpoint:false,
   };
 }
 
@@ -85,7 +87,7 @@ export function incident(state) {
     ? ['Change filter','Spin up fan'] : state.challenge&&type==='coolant'&&state.step
       ? ['Tighten clamp','Start pump'] : distractors;
   const telemetry=signatures[type][Number(alternate)][state.step];
-  const sample=instruments[type][Number(alternate)][state.step];
+  const sample=state.signals[state.index][state.step];
   const order=state.order[state.index][state.step];
   const choices=order>=3 ? [...other].reverse() : [...other];
   choices.splice(order%3,0,solution);
@@ -143,6 +145,7 @@ export function advancePlant(state, seconds) {
 export function calibrate(state, setpoint) {
   if (state.phase!=='work' || state.attempted) return;
   state.attempted=true;
+  if(setpoint!=null)state.usedSetpoint=true;
   const {start,end}=lockBand(state);
   const hit=setpoint==null ? state.progress>=start && state.progress<=end : setpoint===calibration(state).value;
   if (hit) {

@@ -92,11 +92,17 @@ function pulses(group) {
   flow.position.set(0,-.182,1.795);
   flow.rotation.x=-Math.PI/2;
   group.add(flow);
-  return (g,t)=>{
+  return (g,t,storm)=>{
     timing.value=t;
-    voltage.value=g.voltage/480;
-    echoes.value.fromArray(g.echoes);
-    chosen.value.set(...g.isolated.map(isolated=>isolated?.035:1));
+    if(storm) {
+      voltage.value=.54+.46*storm.power;
+      echoes.value.setScalar(1);
+      chosen.value.fromArray(storm.live);
+    } else {
+      voltage.value=g.voltage/480;
+      echoes.value.fromArray(g.echoes);
+      chosen.value.set(...g.isolated.map(isolated=>isolated?.035:1));
+    }
   };
 }
 
@@ -119,9 +125,10 @@ function consoleDesk(group) {
   f.body(x,1.19,z,.853,.606,.349,0x566770);
   f.body(x,1.18,z+.184,.81,.542,.059,black);
   f.box(x,1.421,z+.223,.724,.026,.023,0xcfcab0);
-  f.panel(x,1.329,z+.218,.681,.104,new MeshStandardMaterial({
-    map:stencil('ISLAND   /   MANUAL','#10202b','#efeac7',896,160),
-  }));
+  const plate=stencil('ISLAND   /   MANUAL','#10202b','#efeac7',896,160);
+  const watch=stencil('COAST    COOL    SHED','#10202b','#d0fff3',896,160);
+  const legend=new MeshStandardMaterial({map:plate,emissive:0x454644,emissiveMap:plate});
+  f.panel(x,1.329,z+.218,.681,.104,legend);
   for(let i=-1;i<=1;i++){
     f.box(x+i*.218,1.153,z+.227,.173,.174,.044,grey);
     f.box(x+i*.218,1.153,z+.25,.112,.132,.016,black);
@@ -141,12 +148,14 @@ function consoleDesk(group) {
     group.add(lever,led);
     levers.push({lever,led});
   }
-  return (g,press) => {
+  return (g,press,storm) => {
+    legend.map=legend.emissiveMap=storm?watch:plate;
     levers.forEach(({lever,led},i)=>{
-      const connected=g.spin==null?!g.isolated[i]:g.ties[i];
+      const connected=storm ? storm.phase==='outage'&&g.focus===i : g.spin==null?!g.isolated[i]:g.ties[i];
       lever.position.y=1.15+(connected?.044:-.044);
       lever.position.z=.568-(g.focus===i?.034*press:0);
-      led.material.color.setHex(g.phase==='locked'||g.phase==='tripped'?0xf45633:connected?0x67ffd5:0x472d29);
+      led.material.color.setHex(storm?storm.live[i]?rails[i]:0x332222:
+        g.phase==='locked'||g.phase==='tripped'?0xf45633:connected?0x67ffd5:0x472d29);
     });
   };
 }
@@ -179,9 +188,30 @@ export function createSubstation(scene) {
   root.add(indicator);
   let lastGrid,previous=0,energy=0;
   const arrivals=[0,0,0];
-  return (grid,time,dt,reduced)=>{
-    root.visible=Boolean(grid);
-    if(!grid)return;
+  return (state,time,dt)=>{
+    const {storm,reduced}=state;
+    const grid=state.grid;
+    root.visible=Boolean(grid||storm);
+    if(!root.visible)return;
+    const control=grid||state;
+    if(storm) {
+      const pulse=reduced||control.actionAt==null?0:Math.max(0,Math.min(1,(time-control.actionAt)/.57));
+      const t=storm.time,loss=storm.phase==='outage',trip=storm.phase==='lost';
+      const level=.18+.82*storm.power;
+      desk(control,Math.sin(pulse*Math.PI)**2,storm);
+      lines(null,reduced?0:t,storm);
+      for(let i=0;i<36;i++) {
+        const column=i%18,index=Math.floor(column/6);
+        const bright=storm.live[index]&&(i<18||!loss);
+        const peak=reduced||!bright?0:Math.pow(.5+.5*Math.cos(t*5.27-column*.87),6);
+        color.setHex(trip?0xff492b:loss?storm.flywheel>0?0xffaf34:0x7bbfff:0x62ffe1);
+        indicator.setColorAt(i,color.multiplyScalar(bright?1.16+peak*2.6:.086));
+      }
+      indicator.instanceColor.needsUpdate=true;
+      slab.material.opacity=.073+.047*level;
+      lastGrid=undefined;
+      return {pulse,energy:level,storm};
+    }
     if(grid!==lastGrid) {
       energy=previous=0;
       arrivals.fill(-100);

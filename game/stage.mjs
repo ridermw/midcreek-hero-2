@@ -8,6 +8,7 @@ import { bays } from './hall.mjs';
 import { overview } from './world.mjs';
 import { incident, createShift, routes } from './shift.mjs';
 import { createLens } from './lens.mjs';
+import { controlPoint, usesVisor } from './visor.mjs';
 import { createRig } from './rig.mjs';
 import { createTracks } from './tracks.mjs';
 import { createService } from './service.mjs';
@@ -25,6 +26,7 @@ import { createUmbilicals } from './umbilicals.mjs';
 import { indirectLight } from './radiance.mjs';
 import { createHandset } from './handset.mjs';
 import { createHandover } from './handover.mjs';
+import { createWeather } from './weather.mjs';
 
 const { clamp, smoothstep } = MathUtils;
 
@@ -57,15 +59,17 @@ function luminaires(scene, compact, illumination) {
   const colors={coolant:0x65e2ff,power:0xffad42,thermal:0xff5623,fire:0xff7a22};
   const height={coolant:.51,power:1.16,thermal:1.47,fire:.99};
   return (state,job,time,dt,restored,scan,circuit,camera)=>{
-    const {phase,step,shock}=state;
+    const {phase,step,shock,storm}=state;
     const boot=phase==='clear'||phase==='done';
     const on=circuit?0:boot ? Math.max(0,1-restored*1.2) : 1;
     const power=job.type==='power' && !step ? on : 0;
     const fire=job.type==='fire'?on:0;
-    const sag=circuit && state.grid.spin===0 ? 1-.19*smoothstep(state.grid.surge,15,57) : 1;
-    const base=circuit ? (.17+.83*circuit.energy)*sag : 1-.18*power-.17*fire;
+    const sag=state.grid?.spin===0 ? 1-.19*smoothstep(state.grid.surge,15,57) : 1;
+    const flash=(!storm||state.reduced)?0:storm.flash;
+    const base=storm ? .42+.62*storm.power-.137*storm.rain :
+      circuit ? (.295+.705*circuit.energy)*sag : 1-.18*power-.17*fire;
     const intensity=base*(1-.57*scan)*(state.patrol ? .75 : 1);
-    const easing=state.reduced?1:1-Math.exp(-dt*8);
+    const easing=state.reduced||state.replaying?1:1-Math.exp(-dt*8);
     const x=job.bay*.8+.4;
     if(state.patrol?.lamp) {
       const length=state.soundDistance;
@@ -87,7 +91,7 @@ function luminaires(scene, compact, illumination) {
     const strength=fire ? 14.1*fireOutput(step?1:progress,step?progress:0,state.pressure,state.reduced?1.25:time).flux :
       (job.type==='coolant'?.38:job.type==='power'?.47:.82)*(.9+.12*Math.sin(time*4))*
       (step?.53:1)*(1+state.pressure*.66);
-    fault.intensity=fire&&boot?0:on*strength+shock*.45;
+    fault.intensity=fire&&boot?0:(on*strength+shock*.45)*(usesVisor(state)&&!fire?.109:1);
     bridge.position.set(x,1.41,.8);
     bridge.color.setHex(0xa1eaff);
     bridge.intensity=scan*.91;
@@ -101,7 +105,17 @@ function luminaires(scene, compact, illumination) {
       bridge.position.set(center,1.07,.73);
       bridge.intensity=1.39*Math.max(0,1-restored/2.7);
     }
-    if(circuit){
+    if(storm) {
+      fault.position.set(-6.94,3.19,-.65);
+      fault.distance=13;
+      fault.color.setHex(0xaddaff);
+      fault.intensity=2.7+flash*47;
+      const recovering=storm.phase==='recovery';
+      const sweep=4-storm.remaining;
+      bridge.position.set(recovering?Math.min(7,-5.2+sweep*4.5):-5.6,1.37,1.64);
+      bridge.color.setHex(storm.phase==='lost'?0xff6039:storm.power>.5?0x84eeff:0xffba50);
+      bridge.intensity=recovering?3.51*Math.max(0,1-sweep*.23):.88;
+    } else if(circuit){
       const {grid}=state;
       const trip=grid.phase==='tripped'||grid.phase==='locked';
       const stable=grid.phase==='stable';
@@ -118,7 +132,8 @@ function luminaires(scene, compact, illumination) {
       const pulse=boot && restored<2.8 ? Math.exp(-Math.abs(distance-restored*4.7)*1.8) : 0;
       color.setHex(fire?0xf17336:power?0x75ccfc:0x91dddb);
       if(circuit)color.setHex(circuit.energy<.25?0xffa246:0x6cfde4);
-      ticks.setColorAt(n,color.multiplyScalar(.25+.46*power+.41*fire+1.56*pulse));
+      const live=!storm||storm.live[Math.floor(n%18/6)];
+      ticks.setColorAt(n,color.multiplyScalar(live?.25+.46*power+.41*fire+1.56*pulse:.015));
     }
     ticks.instanceColor.needsUpdate=true;
   };
@@ -198,9 +213,9 @@ function yieldFrame() {
   return globalThis.scheduler?.yield?.() ?? new Promise(resolve=>setTimeout(resolve,0));
 }
 
-export async function createStage(canvas,map,marker) {
+export async function createStage(canvas,map,marker,context) {
   const compact=canvas.clientWidth<750||canvas.clientHeight<500;
-  const renderer=new WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'});
+  const renderer=new WebGLRenderer({canvas,context,antialias:true,alpha:false,powerPreference:'high-performance'});
   const plates=createInserts({compact});
   renderer.shadowMap.enabled=true;
   renderer.shadowMap.type=PCFShadowMap;
@@ -228,6 +243,8 @@ export async function createStage(canvas,map,marker) {
   const structure=new Group();
   scene.add(structure);
   const {foreground,otherAisles,exhaust}=createArchitecture(structure,worn);
+  await yieldFrame();
+  const weather=createWeather(scene);
   await yieldFrame();
   const floor=raisedFloor(scene,renderer,worn,compact);
   await yieldFrame();
@@ -298,7 +315,7 @@ export async function createStage(canvas,map,marker) {
     warm.index=n;
     calls.update(warm,incident(warm),0,0);
   }
-  const indirect=indirectLight(scene,ceiling);
+  const indirect=indirectLight(scene,ceiling,cabinets);
   await yieldFrame();
   if(bounce)await bounce.prepare(scene);
   else await renderer.compileAsync(scene,lens.camera);
@@ -321,39 +338,40 @@ export async function createStage(canvas,map,marker) {
     const fixed=phase==='clear'||phase==='done'||state.grid?.phase==='stable';
     const time=reduced?0:ms/1000;
     const restored=fixed?reduced?10:Math.max(0,time-(state.restoredAt??time)):Infinity;
-    const moving=lens.follow(state,job,time,dt);
+    const circuit=substation(state,time,dt);
+    if(circuit) {
+      const pressing=circuit.pulse>0&&circuit.pulse<1;
+      crew.update({...state,grid:state.grid??state.storm,phase:pressing?'work':'repair',progress:circuit.pulse,step:0},
+        {type:'fire',target:state.player,action:'Suppress',control:state.grid?.focus??state.focus??1},time,dt);
+    } else crew.update(state,job,time,dt);
+    const moving=lens.follow(state,job,time,dt,crew.visor);
     const eye=Boolean(state.patrol)&&!lens.transitioning();
-    const ceilingVisible=eye||state.replayAngle===1;
+    const ceilingVisible=eye||usesVisor(state)||state.replayAngle===1||lens.watchLevel();
     if(ceilingVisible)lens.camera.layers.enable(2);
     else lens.camera.layers.disable(2);
     if(eye)lens.camera.layers.enable(3);
     else lens.camera.layers.disable(3);
     handset.update(state,job,time,dt);
-    if(!reduced && (phase==='walk'||phase==='work'||state.patrol?.speed>.1))adapt(dt);
+    if(!state.replaying&&!reduced&&(phase==='walk'||phase==='work'||state.storm?.remaining>0||state.patrol?.speed>.1))adapt(dt);
     mainRow.visible=hall.visible=station==null;
     exhaust.visible=Boolean(state.patrol);
-    damage.visible=!state.grid;
-    foreground.visible=eye||!lens.transitioning()&&station==null && lens.camera.position.y>2.26 && !(job.type==='fire'&&
+    damage.visible=!circuit;
+    foreground.visible=eye||usesVisor(state)||lens.watchLevel()||!lens.transitioning()&&station==null && lens.camera.position.y>2.26 && !(job.type==='fire'&&
       (phase==='repair'||phase==='work'));
-    otherAisles.visible=eye||!lens.transitioning()&&station==null && lens.camera.position.y>3.84 &&
+    otherAisles.visible=eye||lens.watchLevel()||!lens.transitioning()&&station==null && lens.camera.position.y>3.84 &&
       !(inspect!=null||phase==='repair'||phase==='work'||phase==='walk');
     const scan=scanner(state,job,time,dt);
-    const circuit=substation(state.grid,time,dt,reduced);
     lights(state,job,time,dt,restored,scan,circuit,lens.camera);
-    floor.update(state,job,time,moving||phase==='walk'||phase==='work');
-    cabinets(state,job,time,restored,circuit);
+    floor.update(state,job,time,moving||phase==='walk'||phase==='work'||state.storm?.remaining>0);
+    cabinets.update(state,job,time,restored,circuit);
     ceiling.update(state,job,time,dt);
+    weather.update(state,job,time,dt);
     looms.update(state,job,time,dt);
     service.update(state,job,time,dt);
     handover.update(state,job,time,dt);
-    if(circuit) {
-      const pressing=circuit.pulse>0&&circuit.pulse<1;
-      crew.update({...state,phase:pressing?'work':'repair',progress:circuit.pulse,step:0},
-        {type:'fire',target:state.player,action:'Suppress',control:state.grid.focus??1},time,dt);
-    } else crew.update(state,job,time,dt);
-    indirect(illumination.value.x);
-    if(!state.grid) {
-      tracks.update(state,job,time,dt);
+    indirect(illumination.value.x,state);
+    if(!circuit) {
+      tracks.update(state,job,time,dt,calls.splashAt);
       calls.update(state,job,time,dt);
     }
     path(state,job);
@@ -363,9 +381,9 @@ export async function createStage(canvas,map,marker) {
     else renderer.render(scene,lens.camera);
     const markerPosition=state.patrol?state.patrol.x*60:player;
     const selected=state.patrol?state.patrol.selected:inspect;
-    const key=[Math.round(markerPosition),job.bay,fixed,selected,state.grid?.event].join('/');
+    const key=[Math.round(markerPosition),job.bay,fixed,selected,state.grid?.event,state.storm?.live.join('')].join('/');
     if (lastMap!==key) {
-      overview(map,markerPosition,job.bay,fixed||state.grid,selected,state.grid);
+      overview(map,markerPosition,job.bay,fixed||circuit,selected,state.grid||state.storm);
       lastMap=key;
     }
     return moving;
@@ -375,16 +393,18 @@ export async function createStage(canvas,map,marker) {
     const bay=lens.onRack(x,y);
     return bays.includes(bay)?bay:undefined;
   }
+  function ripple(x,y) {
+    const point=lens.onFloorTile(x,y);
+    return damage.visible&&hall.visible&&point&&calls.splashAt(...point,1.47,true);
+  }
+  const pin=new Vector3();
   function contact(state,job) {
-    const remote=job.type==='fire';
-    const slide=job.solution==='Change filter';
-    const h=slide?1.25-.39*smoothstep(state.progress,.17,.8):1.48;
-    const height={coolant:state.step?.46:.63,power:state.step?.96:1.21,thermal:h,fire:1.116};
-    const x=job.bay*.8+.4+(job.action==='Boot switch'?.187:0);
-    return lens.project(remote?job.target/60-.23:x,height[job.type],remote?.52:slide?.36:.238);
+    if(usesVisor(state)&&job.action==='Suppress'&&state.progress>.24)return;
+    controlPoint(pin,state,job);
+    return lens.project(pin.x,pin.y,pin.z);
   }
   return {
-    draw, resize, pickRack, contact, orbit:lens.orbit, home:lens.home,tug:looms.tug,
+    draw, resize, pickRack, contact, ripple, orbit:lens.orbit, home:lens.home,tug:looms.tug,
     hitsRack:(x,y)=>alarm.hit(x,y)||pickRack(x,y)===current,
   };
 }

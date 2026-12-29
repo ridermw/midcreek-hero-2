@@ -9,6 +9,8 @@ import { toggleSound, cue, pauseSound, updateSound } from './audio.mjs';
 import { createGrid, advanceGrid, gridAction } from './grid.mjs';
 import { createDrill, drillAction, drillProfiles } from './drill.mjs';
 import { switchboard } from './switchboard.mjs';
+import { createStorm, advanceStorm, stormAction } from './storm.mjs';
+import { watchPanel } from './watch.mjs';
 import { look, patrolStep, pointAt, resetPatrol, steer, stopPatrol } from './patrol.mjs';
 import { driveFor, driveStep, stroke } from './drive.mjs';
 import { flightRecorder, attachReview } from './playback.mjs';
@@ -20,18 +22,23 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 let state = createShift();
 const menu=el('settings');
 const gridPanel=switchboard(el,act);
+const watch=watchPanel(el,act);
 const recorder=flightRecorder();
 const review=attachReview(el,recorder,invalidate,leaveReview);
 let replaying=false;
 let sound=false;
 let best=-1;
-let marks=-1;
+const marks={timed:-1,setpoint:-1};
 let setting=false;
 let patrolKey;
 function untimed() { return reduced.matches || el('untimed').checked; }
 function motionPreference() {
   el('untimed').disabled=reduced.matches;
   el('manual').disabled=untimed();
+  if(!untimed()){
+    setting=false;
+    state.prepared=false;
+  }
   if(untimed()&&animation?.drive)animation.drive.finish=true;
   state.reduced=reduced.matches;
   if(world)controls();
@@ -40,8 +47,10 @@ function refreshBest() {
   try {
     const saved=localStorage.getItem('midcreek.energy');
     if (saved!==null && /^\d+$/.test(saved) && +saved<=32) best=Math.max(best,+saved);
-    const savedMarks=localStorage.getItem('midcreek.marks.v1');
-    if(savedMarks!==null&&/^\d+$/.test(savedMarks)&&+savedMarks<=12)marks=Math.max(marks,+savedMarks);
+    for(const lane of Object.keys(marks)){
+      const value=localStorage.getItem('midcreek.marks.'+lane);
+      if(value!==null&&/^\d+$/.test(value)&&+value<=12)marks[lane]=Math.max(marks[lane],+value);
+    }
   } catch { /* Storage is optional in private browsing. */ }
 }
 const gauges = [
@@ -61,7 +70,7 @@ const actionDuration={
 };
 
 function gaugesFor(job) {
-  if(state.grid)return;
+  if(state.grid||state.storm)return;
   const meters=readings(state,state.patrol?.selected??state.inspect??job.bay);
   const key=meters.join();
   if (key===lastMeters) return;
@@ -143,7 +152,7 @@ function progressMeter() {
       hand.style.top=center[1]+'px';
       hand.style.setProperty('--turn',state.progress*360+'deg');
       hand.classList.toggle('window',inBand);
-    }
+    } else hand.hidden=true;
   }
 }
 
@@ -171,6 +180,19 @@ function holdTool() {
   invalidate();
 }
 
+function watchChanged(before) {
+  const s=state.storm;
+  if(before===s.phase)return;
+  lastPaint=-Infinity;
+  if(s.phase==='won'||s.phase==='lost')state.restoredAt=clock;
+  if(s.phase==='won') {
+    try {
+      const best=Number(localStorage.getItem('midcreek.watch'));
+      if(!best||s.score>best)localStorage.setItem('midcreek.watch',String(s.score));
+    } catch { /* Storage is optional. */ }
+  }
+}
+
 function frame(time) {
   if (!world || menu.open || document.hidden) return;
   const dt=previous==null?1/60:Math.max(0,Math.min(.1,(time-previous)/1000));
@@ -180,13 +202,19 @@ function frame(time) {
     const sample=recorder.sample();
     if(sample.state.replayAngle)sample.state.patrol=null;
     const easing=world.draw(sample.state,sample.time*1000,recorder.playing?dt*recorder.speed:dt);
-    review(sample.state.grid?{grid:true}:sample.job);
+    review(sample.state.storm?{storm:true}:sample.state.grid?{grid:true}:sample.job);
     if(recorder.playing||easing)scheduled=requestAnimationFrame(frame);
     return;
   }
   state.reduced=reduced.matches;
   clock+=dt;
-  if (state.grid) {
+  if (state.storm) {
+    const {storm}=state;
+    const phase=storm.phase;
+    if(storm.remaining)advanceStorm(storm,dt);
+    watchChanged(phase);
+    watch(storm);
+  } else if (state.grid) {
     state.shock=Math.max(0,state.shock-dt);
     if(!state.grid.drill)advanceGrid(state.grid,dt);
     gridPanel(state.grid,clock);
@@ -208,9 +236,12 @@ function frame(time) {
         best=state.energy;
         try { localStorage.setItem('midcreek.energy',String(best)); } catch { /* Keep the session record. */ }
       }
-      if(state.phase==='done' && state.challenge && state.marks>marks) {
-        marks=state.marks;
-        try { localStorage.setItem('midcreek.marks.v1',String(marks)); } catch { /* Session only. */ }
+      if(state.phase==='done' && state.challenge) {
+        const lane=state.usedSetpoint?'setpoint':'timed';
+        if(state.marks>marks[lane]) {
+          marks[lane]=state.marks;
+          try { localStorage.setItem('midcreek.marks.'+lane,String(state.marks)); } catch { /* Session only. */ }
+        }
       }
       animation=null;
       controls();
@@ -220,7 +251,7 @@ function frame(time) {
   const job=incident(state);
   const walking=state.patrol&&patrolStep(state,job,dt);
   if(state.patrol)patrolControls(job);
-  const active=animation || walking || moving || state.shock>0 || state.restoredAt!=null && clock-state.restoredAt<3.8;
+  const active=animation || walking || moving || state.storm?.remaining>0 || state.shock>0 || state.restoredAt!=null && clock-state.restoredAt<3.8;
   if (active || time-lastPaint>=32) {
     const visualStep=lastPaint===-Infinity?dt:Math.min(.1,Math.max(0,time-lastPaint)/1000);
     moving=world.draw(state,clock*1000,visualStep);
@@ -233,10 +264,29 @@ function frame(time) {
     updateSound(listener,job.action===job.solution?job:{...job,solution:job.action},clock,dt);
   }
   const liveGrid=state.grid?.spin!=null&&!state.grid.drill&&state.grid.phase==='running';
-  if (!state.reduced||animation||sound||walking||state.shock>0||liveGrid) scheduled=requestAnimationFrame(frame);
+  if (!state.reduced||animation||sound||walking||state.shock>0||liveGrid||state.storm?.remaining>0) scheduled=requestAnimationFrame(frame);
 }
 
 function act(choice) {
+  if(choice==='storm')return startMode('storm');
+  if(state.storm){
+    if(choice==='return')return startMode('practice');
+    const {storm}=state;
+    const before=storm.phase;
+    stormAction(storm,choice);
+    if(choice==='retry') {
+      state.restoredAt=state.actionAt=null;
+      recorder.clear();
+    } else if(choice!=='skip'){
+      state.actionAt=clock;
+      state.focus=({coast:0,cool:1,shed:2})[choice]??1;
+    }
+    watchChanged(before);
+    feedback('storm:'+choice);
+    watch(storm,true);
+    invalidate();
+    return;
+  }
   if(choice==='auto'&&animation?.drive){
     releaseTool(true);
     return;
@@ -372,16 +422,19 @@ function invalidate() {
 }
 
 function controls() {
-  const grid=Boolean(state.grid);
+  const grid=Boolean(state.grid||state.storm);
   const patrol=Boolean(state.patrol);
   const drive=animation?.drive;
   el('grip').hidden=!drive||drive.finish||untimed()||!world.contact;
   canvas.parentNode.classList.toggle('island',grid);
+  canvas.parentNode.classList.toggle('watch',Boolean(state.storm));
   canvas.parentNode.classList.toggle('patrol',patrol);
   el('move').hidden=el('crosshair').hidden=!patrol;
   el('floor').hidden=grid||canvas.dataset.renderer!=='webgl2';
   el('floor').disabled=Boolean(animation||setting||state.station!=null);
   el('floor').setAttribute('aria-pressed',String(patrol));
+  el('visor').hidden=canvas.dataset.renderer!=='webgl2'||patrol||state.station!=null||state.inspect!=null;
+  el('visor').setAttribute('aria-pressed',String(Boolean(state.visor)));
   el('scan').hidden=grid;
   el('inspect').hidden=grid;
   if(patrol) {
@@ -395,9 +448,10 @@ function controls() {
     return;
   }
   if(grid) {
-    el('sector').textContent=state.grid.drill?'DRILL':'ISLAND';
+    el('sector').textContent=state.storm?'WATCH':state.grid.drill?'DRILL':'ISLAND';
     el('meter').hidden=true;
-    gridPanel(state.grid,clock,true);
+    if(state.storm)watch(state.storm,true);
+    else gridPanel(state.grid,clock,true);
     invalidate();
     return;
   }
@@ -416,7 +470,7 @@ function controls() {
   el('inspect').disabled=Boolean(animation||setting);
   el('scan').disabled=Boolean(animation||setting||station);
   el('scan').setAttribute('aria-pressed',String(state.scan));
-  el('sector').textContent=station?'TOUR':state.scan?'TRACE':'ROW B';
+  el('sector').textContent=station?'TOUR':state.scan?'TRACE':state.visor?'VISOR':'ROW B';
   el('meter').hidden=state.phase!=='work'||untimed();
   const call=state.challenge?`Challenge · ${state.energy} energy · ${state.index+1}/${tasks}`:`Practice · Call 0${state.index+1} / 0${tasks}`;
   el('call').textContent=station?'Facility tour':inspecting?state.scan?'Trace · Rack telemetry':'Rack inspection':setting?'Untimed precision':call;
@@ -448,7 +502,7 @@ function controls() {
       :[job.solution,'Lock in the mint band for precision.',[['lock','Lock']]],
     clear:[`${job.rack} restored`,`${state.locked}/2 locks · ${state.history.at(-1)?.marks.score??0}/2 marks`,[['next','Next job']]],
     lost:['Reserve depleted',`${state.index} of ${tasks} restored. Save the cart for heavy kits.`,[['again','Try again']]],
-    done:['Hall stable',`${state.marks}/${tasks*2} marks · ${state.errors===0?'No mistakes':`${state.errors} mistake${state.errors===1?'':'s'}`}`,[['again','Play again'],['grid','Black start']]],
+    done:['Hall stable',`${state.marks}/${tasks*2} marks · ${state.errors===0?'No mistakes':`${state.errors} mistake${state.errors===1?'':'s'}`}`,[['again','Play again'],['grid','Black start'],['storm','Storm watch']]],
   }[state.phase];
   el('message').classList.toggle('bad',Boolean(state.hint&&!station&&!inspecting));
   el('message').innerHTML=`<strong>${title}</strong><small>${description}</small>`;
@@ -481,6 +535,13 @@ function controls() {
   invalidate();
 }
 
+el('visor').onclick=()=>{
+  if(el('visor').hidden)return;
+  state.visor=!state.visor;
+  world.home?.();
+  feedback('menu');
+  controls();
+};
 el('floor').onclick=()=>{
   if(state.patrol)return leaveFloor();
   if(el('floor').hidden||el('floor').disabled)return;
@@ -498,7 +559,7 @@ el('inspect').onclick=()=>{
   controls();
 };
 el('scan').onclick=()=>{
-  if(state.grid)return;
+  if(state.grid||state.storm)return;
   state.scan=!state.scan;
   if(state.patrol)state.patrol.sample=null;
   if(state.scan && state.inspect!=null)trace(state,state.inspect);
@@ -579,6 +640,11 @@ function bindScene() {
     const tap=dragging&&!dragging.used;
     dragging=null;
     if(!tap||state.station!=null||animation||setting)return;
+    if(world.ripple?.(e.offsetX,e.offsetY)) {
+      feedback('splash');
+      invalidate();
+      return;
+    }
     const bay=world.pickRack(e.offsetX,e.offsetY);
     if(state.patrol)return sample(bay);
     if(state.inspect!=null||state.scan) {
@@ -607,6 +673,8 @@ function fallback() {
   canvas=replacement;
   el('beacon').hidden=true;
   el('advanced').hidden=true;
+  state.visor=false;
+  el('visor').hidden=el('visorGuide').hidden=true;
   el('angle').hidden=el('angle').disabled=true;
   world=createWorld(canvas,el('map'));
   canvas.dataset.renderer='canvas';
@@ -616,10 +684,13 @@ function fallback() {
 }
 async function start() {
   try {
-    if(!globalThis.WebGL2RenderingContext || new URLSearchParams(location.search).has('classic'))fallback();
+    const classic=new URLSearchParams(location.search).has('classic');
+    const context=!classic&&globalThis.WebGL2RenderingContext&&
+      canvas.getContext('webgl2',{alpha:false,antialias:true,powerPreference:'high-performance'});
+    if(!context)fallback();
     else {
       const {createStage}=await import('./stage.mjs');
-      world=await createStage(canvas,el('map'),el('beacon'));
+      world=await createStage(canvas,el('map'),el('beacon'),context);
       canvas.dataset.renderer='webgl2';
       bindScene();
       canvas.addEventListener('webglcontextlost',e=>{
@@ -661,17 +732,21 @@ function openMenu() {
   refreshBest();
   pauseSound(true);
   el('reviewLast').disabled=recorder.duration()<.1;
-  el('record').textContent=best<0?'No challenge cleared yet.':`Best finish: ${best} energy left.`+(marks<0?'':` Best marks: ${marks}/12.`);
+  el('record').textContent=best<0?'No challenge cleared yet.':`Best finish: ${best} energy left.`;
+  if(marks.timed>=0)el('record').textContent+=` Timed: ${marks.timed}/12.`;
+  if(marks.setpoint>=0)el('record').textContent+=` Setpoints: ${marks.setpoint}/12.`;
   try {
     const staged=Number(localStorage.getItem('midcreek.outage.staged'));
     const bypass=Number(localStorage.getItem('midcreek.outage.bypass'));
-    if(staged||bypass)el('record').textContent+=` Best loss: staged ${staged||'—'} / bypass ${bypass||'—'}.`;
+    if(staged||bypass)el('record').textContent+=' Black start: '+[staged&&'staged',bypass&&'bypass'].filter(Boolean).join(' + ')+' cleared.';
     const scores=[];
     for(const {key,name} of drillProfiles) {
       const score=Number(localStorage.getItem('midcreek.drill.v2.'+key));
       if(score>0)scores.push(name+' '+score);
     }
     if(scores.length)el('record').textContent+=' Drill: '+scores.join(' / ')+'.';
+    const watchBest=Number(localStorage.getItem('midcreek.watch'));
+    if(watchBest>0&&watchBest<=100)el('record').textContent+=' Watch: '+watchBest+'/100.';
   } catch { /* Storage is optional. */ }
   menu.showModal();
 }
@@ -709,20 +784,21 @@ function startMode(mode) {
   setting=false;
   state=createShift(state.ponytail,mode==='challenge');
   state.reduced=reduced.matches;
-  if(mode==='grid'||mode==='drill') {
-    state.grid=mode==='drill'?createDrill(Math.random,'random'):createGrid(Math.random);
-    state.phase='grid';
+  if(mode==='grid'||mode==='drill'||mode==='storm') {
+    if(mode==='storm')state.storm=createStorm();
+    else state.grid=mode==='drill'?createDrill(Math.random,'random'):createGrid(Math.random);
+    state.phase=state.storm?'storm':'grid';
     state.player=-342;
     state.parked=-312;
     state.lane=64;
-    feedback('grid:entry');
+    feedback(state.phase+':entry');
   }
   menu.close();
   resetCamera();
   controls();
   el('actions').firstElementChild.focus({preventScroll:true});
 }
-for (const mode of ['practice','challenge','grid','drill']) el(mode).onclick=()=>startMode(mode);
+for (const mode of ['practice','challenge','grid','drill','storm']) el(mode).onclick=()=>startMode(mode);
 el('sound').onclick=()=>{
   sound=toggleSound();
   el('sound').setAttribute('aria-pressed',String(sound));
@@ -738,6 +814,10 @@ document.addEventListener('keydown',event=>{
   }
   if(!menu.open && event.code==='KeyF') {
     el('floor').click();
+    return;
+  }
+  if(!menu.open&&event.code==='KeyH'&&!el('visor').hidden){
+    el('visor').click();
     return;
   }
   if(!menu.open&&state.patrol) {
@@ -761,7 +841,7 @@ document.addEventListener('keydown',event=>{
     else act('lock');
     return;
   }
-  if(!menu.open && event.key.toLowerCase()==='t'&&!state.grid){
+  if(!menu.open && event.key.toLowerCase()==='t'&&!state.grid&&!state.storm){
     el('scan').click();
     return;
   }

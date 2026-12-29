@@ -1,14 +1,16 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { painted, seeded } from './fabrication.mjs';
+import { seeded } from './fabrication.mjs';
+import { finishes, pressureAngle, stampUV } from './faceplates.mjs';
 import { createPlume, fireOutput } from './plume.mjs';
+import { createRipples } from './ripples.mjs';
 
 const tau = Math.PI * 2;
 const { sin, cos, sqrt } = Math;
 const ramp = (a, b, x) => THREE.MathUtils.smoothstep(x, a, b);
-const steel = 0xb6c3ca, nickel = 0x81959d, copper = 0xd68c42, black = 0x0d151d;
-const enamel = 0x344753, rubber = 0x19232a, white = 0xe6eae0, blue = 0x029f9c;
+const steel = 0xc7d1d3, nickel = 0x91a2ab, copper = 0xdf9f54, black = 0x101b20;
+const enamel = 0x49606e, rubber = 0x25323a, white = 0xe6eae0, blue = 0x0aafac;
 const yellow = 0xffb51a, red = 0xf0391c, good = 0x50ffcd, bad = 0xff3215;
 
 function mount(parent, object, x = 0, y = 0, z = 0) {
@@ -17,58 +19,33 @@ function mount(parent, object, x = 0, y = 0, z = 0) {
   return object;
 }
 
-// One paint sheet and a second UV set indexing the roughness/metalness of
-// rubber, enamel and bare metal. Each mechanically rigid assembly is one draw.
-const legends = ['CHW  /  IN', 'AIR   02', 'A   /   B', 'ATS   01', 'LINK', 'IG-541', 'CUT', 'GAS'];
-function finishes() {
-  const map = typeof document === 'undefined' ? null : painted(256, 576, c => {
-    c.fillStyle = 'white';
-    c.fillRect(0, 0, 256, 576);
-    c.fillStyle = '#15232c';
-    c.textAlign = 'center';
-    c.font = 'bold 46px monospace';
-    legends.forEach((name, i) => c.fillText(name, 128, 112 + 64 * i, 238));
-  });
-  const surface = new THREE.DataTexture(new Uint8Array([
-    0, 178, 5, 255, 0, 98, 54, 255, 0, 80, 205, 255,
-  ]), 3, 1);
-  surface.channel = 1;
-  surface.needsUpdate = true;
-  return new THREE.MeshStandardMaterial({
-    map, vertexColors: true, roughness: 1, metalness: 1, metalnessMap: surface, roughnessMap: surface,
-  });
-}
-
+// Each mechanically rigid assembly stays one draw, including its trim and ink.
 class Assembly {
   pieces = [];
 
-  add(geometry, paint, x, y, z, label) {
+  add(geometry, paint, x, y, z, tile) {
     const g = geometry.index ? geometry.toNonIndexed() : geometry;
     g.translate(x, y, z);
     const color = new THREE.Color(paint);
-    const finish = paint === rubber || paint === black ? 0 : [steel, nickel, copper].includes(paint) ? 2 : 1;
-    const uv = g.attributes.uv;
-    const tint = new THREE.BufferAttribute(new Float32Array(uv.count * 3), 3);
-    const surface = new THREE.BufferAttribute(new Float32Array(uv.count * 2), 2);
-    const row = legends.indexOf(label);
-    for (let i = 0; i < uv.count; i++) {
-      tint.setXYZ(i, color.r, color.g, color.b);
-      surface.setXY(i, (finish + .5) / 3, .5);
-      if (row < 0) uv.setXY(i, .5, .95);
-      else uv.setY(i, (7 - row + uv.getY(i)) / 9);
+    const tint = new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3);
+    for (let i = 0; i < tint.count; i++) tint.setXYZ(i, color.r, color.g, color.b);
+    if (!g.attributes.uv1) {
+      const metal = paint === steel || paint === nickel || paint === copper;
+      const finish = paint === steel ? 4 : metal ? 2 : paint === 0xffffff ? 3 :
+        paint === rubber || paint === black ? 0 : 1;
+      stampUV(g, tile ?? (metal ? 'alloy' : 'paint'), finish);
     }
     g.setAttribute('color', tint);
-    g.setAttribute('uv1', surface);
     this.pieces.push(g);
   }
 
-  box(color, x, y, z, w, h, d, bevel = 0, roll = 0) {
+  box(color, x, y, z, w, h, d, bevel = 0, roll = 0, tile) {
     const g = bevel ? new RoundedBoxGeometry(w, h, d, 1, bevel) : new THREE.BoxGeometry(w, h, d);
-    this.add(g.rotateZ(roll), color, x, y, z);
+    this.add(g.rotateZ(roll), color, x, y, z, tile);
   }
 
-  label(name, color, x, y, z, w, h) {
-    this.add(new THREE.PlaneGeometry(w, h), color, x, y, z, name);
+  label(name, x, y, z, w, h) {
+    this.add(new THREE.PlaneGeometry(w, h), 0xffffff, x, y, z, name);
   }
 
   cylinder(color, x, y, z, r, d, sides = 24, upright = false) {
@@ -76,21 +53,32 @@ class Assembly {
     this.add(upright ? g : g.rotateX(tau / 4), color, x, y, z);
   }
 
-  ring(color, x, y, z, r, section) {
-    this.add(new THREE.TorusGeometry(r, section, 8, 40), color, x, y, z);
+  turned(color, x, y, z, profile, sides = 32) {
+    const points = profile.map(([radius, depth]) => new THREE.Vector2(radius, depth));
+    this.add(new THREE.LatheGeometry(points, sides).rotateX(tau/4), color, x, y, z);
   }
 
-  hose(color, radius, points) {
+  disc(tile, x, y, z, r, sides, roll = 0) {
+    this.add(new THREE.CircleGeometry(r, sides).rotateZ(roll), 0xffffff, x, y, z, tile);
+  }
+
+  ring(color, x, y, z, r, section, sides = 40, segments = 6) {
+    this.add(new THREE.TorusGeometry(r, section, segments, sides), color, x, y, z);
+  }
+
+  hose(color, radius, points, sides = 8) {
     const path = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
-    this.add(new THREE.TubeGeometry(path, points.length * 3, radius, 8), color, 0, 0, 0);
+    this.add(new THREE.TubeGeometry(path, points.length * 3, radius, sides), color, 0, 0, 0);
   }
 
-  bolts(w, h, z, y = 0) {
-    for (const x of [-w, w]) for (const dy of [-h, h]) {
-      this.cylinder(black, x, y + dy, z, .015, .006, 12);
-      this.cylinder(steel, x, y + dy, z + .004, .011, .008, 6);
-      this.box(rubber, x, y + dy, z + .0082, .013, .0025, .001, 0, dy * 3);
-    }
+  bolt(x, y, z, r = .015) {
+    this.turned(black,x,y,z,[[r*1.16,-r*.22],[r*.72,r*.16]],12);
+    this.turned(steel,x,y,z,[[r*.83,r*.1],[r*.83,r*.26],[r*.7,r*.4]],12);
+    this.disc('screw',x,y,z+r*.4,r*.705,12, x*4+y*11);
+  }
+
+  bolts(w, h, z, y = 0, r) {
+    for (const x of [-w,w]) for (const dy of [-h,h]) this.bolt(x, y+dy, z, r);
   }
 
   build(parent, material, ...position) {
@@ -100,9 +88,11 @@ class Assembly {
   }
 }
 
-function lamp(parent, x, y, z, width, height) {
-  const material = new THREE.MeshBasicMaterial({ toneMapped: false });
-  mount(parent, new THREE.Mesh(new THREE.BoxGeometry(width, height, .006), material), x, y, z);
+function lamp(parent, kit, x, y, z, width, height) {
+  const material = new THREE.MeshBasicMaterial({ toneMapped:false, map:kit.finish.map });
+  const lens = new THREE.BoxGeometry(width, height, .006);
+  stampUV(lens,'lens',3);
+  mount(parent, new THREE.Mesh(lens, material), x, y, z);
   return material.color;
 }
 
@@ -293,24 +283,11 @@ const drop = `
 `;
 
 const spill = `
-  uniform vec2 impact;
-  uniform vec4 strikes[2];
-  uniform float drip;
+  uniform sampler2D ripples;
   #ifdef FLOOR_REFLECTION
     uniform mat4 mirrorPose;
     uniform sampler2D mirrorImage;
   #endif
-  vec2 wave(vec2 d, float offset) {
-    float r = length(d);
-    float phase = r * 59. - clock * 15. + offset;
-    return d / max(.001, r) * cos(phase) * exp(-6.9*r);
-  }
-  vec2 wake(vec2 d, float age) {
-    float r = length(d);
-    float crest = r - .085 - .62 * age;
-    float fade = (1.-smoothstep(.08,.72,age)) * (1.-smoothstep(.024,.122,abs(crest)));
-    return d / max(.001,r) * cos(crest*62.) * fade;
-  }
   void main() {
     vec2 q = p * vec2(1.08,-.7);
     vec4 n = texture2D(field, q * .72 + .42);
@@ -330,14 +307,8 @@ const spill = `
     vec2 rimNormal = vec2(dFdx(edge),dFdy(edge));
     vec2 wind = texture2D(field,q*1.15+vec2(clock*.044,0.)).rg-.5;
     if (mask < .001) discard;
-    vec2 off = q - impact + .024*wind;
-    vec2 rings = wave(off,0.) + wave(off+vec2(.069,.026),1.)*.36 + wave(off-vec2(.038,.079),2.)*.29;
-    vec2 slope = rings * strength * .145 + wind * (.008+.039*strength);
-    if (drip >= 0.) slope += wake(off,drip)*.042;
-    for (int i=0; i<2; ++i) {
-      vec4 hit = strikes[i];
-      if (hit.w > 0.) slope += wake(world.xz-hit.xy,clock-hit.z)*.099*hit.w;
-    }
+    vec2 surface = (texture2D(ripples,.5+q/vec2(2.16,1.4)).rg*255.-128.)/512.;
+    vec2 slope = surface + wind * (.008+.017*strength);
     float rim = 1. - smoothstep(.0005,.005+aa,abs(edge-.005));
     float meniscus = rim * smoothstep(.36,.74,n.g+.24*(n.b-.5));
     slope += .088*meniscus*normalize(q+vec2(.001));
@@ -460,47 +431,60 @@ function coolant(parent, kit) {
   const valve = mount(parent, new THREE.Group(), 0, .63);
   const body = new Assembly();
   body.box(enamel, 0, 0, .071, .565, .504, .146, .019);
-  body.box(black, 0, 0, .145, .531, .476, .016, .01);
+  body.box(0x283a42, 0, 0, .145, .531, .476, .016, .008);
   body.bolts(.242, .211, .155);
-  body.label('CHW  /  IN', white, -.093, .196, .154, .207, .047);
-  body.hose(blue, .034, [[-.206,.09,-.02],[-.206,.09,.172],[-.167,0,.185],[0,0,.185]]);
+  body.label('CHW', -.093, .196, .154, .207, .047);
+  body.label('vent', .121, .205, .154, .169, .035);
+  body.cylinder(nickel, -.206, .09, .155, .044, .017, 16);
+  body.hose(blue, .034, [[-.206,.09,.096],[-.206,.09,.16],[-.206,.065,.19],[-.167,0,.185],[0,0,.185]]);
   body.hose(blue, .036, [[0,0,.181],[0,-.182,.181],[0,-.30,.166],[0,-.32,-.015]]);
-  body.cylinder(copper, 0, 0, .176, .081, .067, 8);
+  body.cylinder(rubber, 0, 0, .159, .086, .02, 16);
+  body.cylinder(copper, 0, 0, .184, .081, .042, 8);
+  body.cylinder(copper, 0, 0, .207, .062, .012, 16);
   body.cylinder(steel, 0, 0, .208, .042, .049, 6);
   for (const dy of [-.125, -.214]) body.cylinder(steel, 0, dy, .181, .052, .048, 8, true);
   body.cylinder(black, 0, -.17, .181, .045, .042, 16, true);
-  body.cylinder(nickel, .182, .101, .172, .077, .055);
-  body.cylinder(white, .182, .101, .201, .068, .006, 40);
-  body.ring(steel, .182, .101, .201, .068, .005);
-  for (let i = 0; i <= 18; i++) {
-    const a = (i - 9) * .26;
-    body.box(i > 14 ? red : black, .182 + .052*sin(a), .101 + .052*cos(a), .205,
-      .004, i % 3 ? .008 : .016, .002, 0, -a);
-  }
-
+  body.cylinder(rubber, .182, .101, .157, .081, .012, 32);
+  body.turned(nickel, .182, .101, .18, [[.076,-.02],[.076,.018]],40);
+  body.turned(steel, .182, .101, .19, [
+    [.076,.005],[.078,.009],[.077,.015],[.072,.019],[.069,.018],[.067,.013],
+  ],40);
+  body.turned(black, .182, .101, .202, [[.068,.003],[.065,.0005]],40);
+  body.disc('dial', .182, .101, .203, .066, 40);
   const needle = new Assembly();
-  needle.box(red, .021, 0, 0, .059, .006, .002);
-  needle.cylinder(black, 0, 0, 0, .008, .006, 12);
+  const tip = new THREE.BoxGeometry(.057,.006,.0015);
+  const p = tip.attributes.position;
+  for (let i=0; i<p.count; i++) if (p.getX(i)>0) p.setY(i,p.getY(i)*.23);
+  needle.add(tip, red, .0285, 0, 0);
+  needle.box(black, -.009, 0, 0, .014, .007, .002);
+  needle.cylinder(black, 0, 0, 0, .007, .006, 12);
+  needle.cylinder(steel, 0, 0, .003, .0037, .002, 10);
   const gauge = needle.build(valve, kit.finish, .182, .101, .207);
   body.box(nickel, .17, -.098, .156, .151, .059, .009, .004);
   body.box(black, .17, -.098, .161, .134, .044, .008);
-  const status = lamp(valve, .17, -.098, .167, .114, .026);
+  const status = lamp(valve, kit, .17, -.098, .167, .114, .026);
   body.build(valve, kit.finish).castShadow = true;
 
   const grip = new Assembly();
-  grip.ring(red, 0, 0, 0, .109, .016);
+  const arc = tau/48;
+  grip.add(new THREE.TorusGeometry(.109,.016,8,46,46*arc).rotateZ(13*arc), red, 0, 0, 0);
+  grip.add(new THREE.TorusGeometry(.109,.016,8,2,2*arc).rotateZ(11*arc), white, 0, 0, 0);
   for (let i = 0; i < 5; i++) {
     const a = tau * i / 5;
-    grip.box(red, -.06*sin(a), .06*cos(a), 0, .019, .093, .02, .005, a);
+    const spoke = new RoundedBoxGeometry(.024,.087,.018,1,.004);
+    const v = spoke.attributes.position;
+    for (let j=0; j<v.count; ++j) v.setX(j,v.getX(j)*(1-v.getY(j)*6));
+    grip.add(spoke.rotateZ(a),red,-.064*sin(a),.064*cos(a),0);
   }
-  grip.box(white, 0, .108, 0, .029, .034, .033, .006);
-  grip.cylinder(red, 0, 0, 0, .038, .034);
-  grip.cylinder(steel, 0, 0, .019, .024, .012, 6);
+  grip.cylinder(red, 0, 0, 0, .038, .034, 20);
+  grip.cylinder(black, 0, 0, .017, .028, .004, 16);
+  grip.cylinder(steel, 0, 0, .021, .024, .009, 6);
+  grip.cylinder(rubber, 0, 0, .026, .011, .002, 6);
   const wheel = grip.build(valve, kit.finish, 0, 0, .241);
   const collar = new Assembly();
-  collar.cylinder(blue, 0, 0, 0, .058, .072, 24, true);
+  collar.cylinder(blue, 0, 0, 0, .058, .072, 16, true);
   for (const sign of [-1, 1]) {
-    collar.cylinder(nickel, 0, .03 * sign, 0, .06, .011, 24, true);
+    collar.cylinder(nickel, 0, .03 * sign, 0, .06, .011, 16, true);
     collar.cylinder(steel, .063 * sign, 0, .021, .013, .029, 6);
   }
   collar.box(steel, 0, 0, 0, .155, .046, .021, .005);
@@ -519,42 +503,62 @@ function coolant(parent, kit) {
     };
   }
   const landing = new THREE.Vector2();
-  water.impact = { value:new THREE.Vector2() };
-  water.drip = { value:-1 };
-  water.strikes = { value:null };
-  return ({ a, b, t, x, errors, archive, alternate, pressure: strain }) => {
+  const ripples = createRipples();
+  const touch = new THREE.Vector4();
+  water.ripples = {value:ripples.map};
+  let center,previous=-1,drip=-1,shore;
+  function strike(x,z,amount,tap=false) {
+    const u=x-center,v=z-.715;
+    const bank=Math.min(Math.hypot(.75*u,v),Math.hypot(.66*(u+.45),v-.02)+.2,Math.hypot(.85*(u-.5),v-.08)+.21);
+    if(!(bank<shore))return false;
+    ripples.strike(u,v,amount);
+    if(tap)touch.set(x,z,previous,amount);
+    return true;
+  }
+  function animate({ a, b, t, dt, x, errors, archive, alternate, bar = alternate ? 4.6 : 2.8, pressure: strain, reset }) {
+    if(reset||center!==x+slick.position.x||t<previous) {
+      center=x+slick.position.x;
+      ripples.reset();
+      previous=drip=-1;
+      touch.w=0;
+    }
     const close = ramp(.18, .74, a);
     const fit = ramp(.22, .74, b);
     wheel.rotation.z = .49 - tau * 1.23 * close;
-    const bar = alternate ? 4.6 : 2.8;
-    gauge.rotation.z = 3.85 - bar*.81 * (1-close);
+    gauge.rotation.z = pressureAngle(bar * (1-close));
     seal.position.z = .181 + (alternate ? .023 : .122) * (1 - fit);
     seal.rotation.y = (alternate ? -.59 : 1.2) * (1 - fit);
     seal.rotation.z = alternate ? -.18*(1-fit) : 0;
     const pressure = (1 - ramp(.26, .83, a)) * (1 + .17 * strain) * sqrt(bar/2.8);
     const range = pressure * flight(.46, .44 * pressure);
     landing.set(-.35 * range, .21 + 1.7 * range);
-    water.impact.value.set(landing.x - slick.position.x, landing.y - slick.position.z);
     water.strength.value = pressure;
     water.wear.value = ramp(.25, 1, b) * (1 - .12 * errors);
-    water.strikes.value = kit.strikes;
-    for (const hit of kit.strikes) splash(kit, hit, t, x, water.wear.value);
-    water.drip.value = -1;
+    shore=.46-.13*water.wear.value;
+    for (const hit of kit.strikes) {
+      if(hit.w&&hit.z>previous)strike(hit.x,hit.y,hit.w*1.5);
+      splash(kit,hit,t,x,water.wear.value);
+    }
+    if(touch.w)splash(kit,touch,t,x,water.wear.value);
     if (a >= .83 && fit < .64) {
       const age = Math.max(0,t%1.14-.18);
       const fall = flight(.45,0);
       if (age < fall) kit.drops.emit(x-age*.121, .46-.5*gravity*age*age, .23+age*.52,
         .003+.007*ramp(0,.18,t%1.14), 0, -.004-.029*age, .001, 0, foam, .91);
-      else {
-        water.impact.value.set(-fall*.121-slick.position.x,.23+fall*.52-slick.position.z);
-        water.drip.value = age-fall;
+      else if(drip!==Math.floor(t/1.14)) {
+        drip=Math.floor(t/1.14);
+        ripples.strike(-fall*.121-slick.position.x,.23+fall*.52-slick.position.z,.42);
       }
     }
+    ripples.update(dt,landing.x-slick.position.x,landing.y-slick.position.z,pressure);
+    previous=t;
     status.setHex(fit > .9 ? good : close > .85 ? yellow : bad);
     if (pressure > 0) spray(kit.drops, x, t, pressure, kit.seeds, landing);
     park(archive);
     seal.visible = !archive && (alternate || b > .18);
-  };
+  }
+  animate.strike=strike;
+  return animate;
 }
 
 const lint = `
@@ -608,19 +612,30 @@ function thermal(parent, kit) {
   const body = new Assembly();
   body.box(enamel, 0, 0, .074, .608, .607, .156, .022);
   body.box(nickel, 0, 0, .153, .585, .585, .015, .007);
-  body.bolts(.257, .257, .164);
   body.cylinder(black, 0, 0, .164, .273, .014, 48);
-  body.ring(rubber, 0, 0, .181, .262, .021);
-  body.ring(steel, 0, 0, .203, .26, .009);
-  for (const r of [.089, .132, .176, .218, .25]) body.ring(steel, 0, 0, .219, r, .0037);
-  for (const dir of [-1,1]) body.box(nickel, 0, 0, .225, .009, .695, .009, 0, dir*tau/8);
-  body.cylinder(enamel, 0, 0, .227, .066, .024);
-  body.cylinder(steel, 0, 0, .241, .045, .008, 12);
-  body.cylinder(black, 0, 0, .248, .022, .008, 6);
+  body.ring(rubber, 0, 0, .181, .262, .021, 56);
+  body.ring(steel, 0, 0, .203, .26, .009, 56, 7);
+  for (const [r,n] of [[.089,32],[.132,36],[.176,44],[.218,48],[.25,52]]) {
+    body.ring(nickel, 0, 0, .219, r, .0037, n, 5);
+  }
+  for (const dir of [-1,1]) {
+    body.box(nickel, 0, 0, .225, .016, .719, .008, 0, dir*tau/8);
+    body.box(steel, 0, 0, .229, .004, .676, .002, 0, dir*tau/8);
+    for (const side of [-1,1]) body.cylinder(enamel, .248*side, .248*dir, .19, .018, .062, 8);
+  }
+  body.bolts(.248, .248, .229);
+  body.cylinder(rubber, 0, 0, .226, .066, .022, 32);
+  body.turned(steel, 0, 0, .232, [[.062,0],[.061,.005],[.058,.009],[.051,.008]]);
+  body.disc('hub', 0, 0, .2405, .052, 32);
+  for (const x of [-.036,.036]) body.bolt(x,0,.241,.0055);
+  body.cylinder(nickel, 0, 0, .243, .026, .007, 20);
+  body.cylinder(black, 0, 0, .248, .021, .008, 6);
+  body.cylinder(nickel, 0, 0, .252, .014, .0015, 6);
   body.box(black, 0, -.32, .098, .477, .073, .134, .011);
-  body.label('AIR   02', white, -.115, -.319, .166, .161, .042);
+  body.label('AIR', -.127, -.327, .166, .161, .042);
+  body.box(nickel, .115, -.319, .165, .193, .032, .005);
   body.build(fan, kit.finish).castShadow = true;
-  const status = lamp(fan, .115, -.319, .168, .18, .02);
+  const status = lamp(fan, kit, .115, -.319, .168, .18, .02);
   const park = parkable(fan, kit.finish);
   const rotor = new Assembly();
   const blade = new THREE.Shape();
@@ -629,12 +644,13 @@ function thermal(parent, kit) {
   blade.bezierCurveTo(.219,.104, .234,.045, .234,.011);
   blade.bezierCurveTo(.118,.067, .123,-.011, .035,-.03);
   blade.closePath();
-  for (let i = 0; i < 7; ++i) {
-    const g = new THREE.ExtrudeGeometry(blade, {
-      depth:.007, curveSegments:6, bevelSegments:1, bevelThickness:.003, bevelSize:.002,
-    });
-    rotor.add(g.rotateX(-.16).rotateZ(tau*i/7), i ? 0x88acb6 : blue, 0, 0, 0);
-  }
+  const vane = new THREE.ExtrudeGeometry(blade, {
+    depth:.007, curveSegments:7, bevelSegments:1, bevelThickness:.003, bevelSize:.002,
+  });
+  const { position, uv } = vane.attributes;
+  for (let i=0; i<uv.count; ++i) uv.setXY(i,(position.getX(i)-.03)/.21,(position.getY(i)+.04)/.19);
+  vane.rotateX(-.16);
+  for (let i=0; i<7; ++i) rotor.add(vane.clone().rotateZ(tau*i/7), i ? 0xa9c2c7 : blue, 0, 0, 0);
   const wheel = rotor.build(fan, kit.finish, 0, 0, .192);
   const filter = film(fan, kit, .51, .51, 0, 0, .21, lint);
   const cartridge = new Assembly();
@@ -642,10 +658,16 @@ function thermal(parent, kit) {
     cartridge.box(nickel, s*.258, 0, 0, .021, .5, .024);
     cartridge.box(steel, 0, s*.256, 0, .538, .023, .024);
   }
-  for(let i=0;i<34;i++) {
-    cartridge.box(i%2?0xa69370:0x726853, -.24+i*.01455, 0, .002, .0144, .486, .007);
-  }
+  const paper = new THREE.PlaneGeometry(.497,.49,34,1);
+  const folds = paper.attributes.position;
+  for (let i=0; i<folds.count; ++i) folds.setZ(i,(i%35)%2 ? .008 : -.006);
+  const pleats = paper.toNonIndexed();
+  pleats.computeVertexNormals();
+  cartridge.add(pleats,0xb59c79,0,0,0);
+  for (const s of [-1,1]) cartridge.box(nickel,0,s*.102,.011,.505,.006,.005);
+  cartridge.bolts(.256,.253,.012,0,.009);
   cartridge.box(yellow,0,-.23,.025,.163,.036,.033,.006);
+  cartridge.box(rubber,0,-.23,.042,.115,.021,.004,0,0,'grip');
   const drawer = cartridge.build(fan,kit.finish,0,0,.263);
   const residue = film(parent, kit, 1.05, .59, 0, .006, .451, specks, true);
   return ({ a, b, t, dt, x, errors, reduced, archive, alternate, pressure, after }) => {
@@ -681,50 +703,66 @@ function power(parent, kit) {
   box.box(enamel, 0, 0, .076, .571, .555, .158, .02);
   box.box(white, 0, .073, .156, .55, .374, .029, .014);
   box.bolts(.244,.157,.17,.073);
-  box.box(black, 0, .049, .174, .238, .273, .023, .01);
+  box.box(rubber, 0, .049, .174, .238, .273, .023, .01);
   for (const dir of [-1,1]) {
-    box.box(nickel, .068*dir, .049, .187, .033, .236, .01, .004);
-    box.box(black, .068*dir, .049, .192, .023, .208, .006);
+    box.box(nickel, .068*dir, .049, .187, .033, .236, .01);
+    box.box(black, .068*dir, .049, .192, .023, .202, .006);
+    for (const side of [-1,1]) {
+      box.disc('screw', .068*dir, .049+.11*side, .1925, .0064, 8);
+      box.box(0xb2c2c9, .011*side, .049+.08*dir, .186, .029, .005, .002, 0, -.58*dir*side);
+    }
+    box.box(black, .055*dir, .258, .165, .074, .022, .01);
     box.hose(dir < 0 ? rubber : 0xbf581e, .022, [
       [.148*dir,.24,.09],[.148*dir,.336,.09],[.198*dir,.396,.052],[.198*dir,.4,-.012],
     ]);
     box.cylinder(nickel, .148*dir, .286, .09, .035, .034, 8, true);
+    box.cylinder(rubber, .148*dir, .305, .09, .028, .011, 12, true);
   }
-  box.label('ATS   01', yellow, -.171, .164, .172, .101, .043);
-  box.label('A   /   B', yellow, 0, .211, .172, .205, .043);
-  const bolt = new THREE.Shape();
-  bolt.moveTo(0,.051);
-  for (const [x,y] of [[-.028,-.004],[-.005,-.004],[-.014,-.052],[.029,.012],[.006,.012],[.023,.051]]) bolt.lineTo(x,y);
-  box.box(yellow, -.181, .035, .172, .09, .134, .006, .003);
-  box.add(new THREE.ShapeGeometry(bolt), black, -.181, .035, .176);
+  box.label('ATS', -.18, .164, .172, .101, .043);
+  box.label('feeds', 0, .211, .172, .205, .043);
+  box.box(black, .174, -.022, .172, .083, .12, .005);
+  box.label('voltage', .174, -.022, .175, .083, .12);
+  box.box(nickel, .174, .109, .172, .102, .096, .005);
   box.box(black, .174, .109, .174, .093, .087, .008);
-  const feed = lamp(panel, .174, .109, .179, .071, .061);
-  const pilotA=lamp(panel,-.055,.26,.172,.062,.012);
-  const pilotB=lamp(panel,.055,.26,.172,.062,.012);
+  box.label('vent', -.182, -.051, .172, .098, .029);
+  const feed = lamp(panel, kit, .174, .109, .179, .071, .061);
+  const pilotA=lamp(panel,kit,-.055,.26,.172,.062,.012);
+  const pilotB=lamp(panel,kit,.055,.26,.172,.062,.012);
   const lever = new Assembly();
-  for (const sign of [-1,1]) lever.box(steel, sign*.068, 0, .033, .023, .027, .083, .004);
+  for (const sign of [-1,1]) {
+    lever.box(steel, sign*.068, 0, .033, .023, .027, .083, .004);
+    lever.box(rubber, 0, sign*.026, .072, .143, .003, .024, 0, 0, 'grip');
+    lever.disc('screw', sign*.084, 0, .096, .007, 10);
+  }
   lever.box(yellow, 0, 0, .072, .205, .053, .047, .009);
-  for (let i = -3; i <= 3; i++) lever.box(black, i*.021, 0, .095, .009, .039, .004);
+  for (let i = -3; i <= 3; i++) lever.box(rubber, i*.021, 0, .095, .01, .034, .005, 0, 0, 'grip');
   const handle = lever.build(panel, kit.finish, 0, .05, .181);
 
-  box.box(black, 0, -.19, .162, .548, .134, .057, .009);
-  box.label('LINK', white, .186, -.145, .191, .089, .027);
+  box.box(0x293945, 0, -.19, .162, .548, .134, .057, .009);
+  box.box(black, -.065, -.156, .191, .354, .023, .004);
+  box.label('LINK', .186, -.145, .191, .089, .027);
   for (let i=0; i<8; i++) {
     const x = -.219 + .044*i;
     box.box(nickel, x, -.204, .191, .041, .045, .009);
     box.box(black, x, -.205, .196, .034, .032, .007);
+    box.label('jack', x, -.205, .2, .034, .028);
     if (i % 3 !== 1) continue;
-    box.box(blue, x, -.206, .203, .027, .027, .031);
-    box.hose(i === 4 ? yellow : blue, .008, [[x,-.21,.214],[x,-.254,.241],[x-.056,-.378,.173],[-.245,-.313,.084]]);
+    const cable = i === 4 ? yellow : blue;
+    box.box(cable, x, -.206, .203, .027, .027, .031);
+    box.box(rubber, x, -.202, .219, .019, .017, .009);
+    box.hose(cable, .008, [[x,-.21,.214],[x,-.254,.241],[x-.056,-.378,.173],[-.245,-.313,.084]], 6);
   }
-  box.cylinder(steel, .187, -.199, .199, .046, .018);
+  box.turned(steel, .187, -.199, .192, [[.046,-.003],[.046,.009],[.043,.014],[.035,.015],[.034,.009]],24);
   box.build(panel, kit.finish).castShadow = true;
-  const button = mount(panel, new THREE.Mesh(new THREE.CylinderGeometry(.034,.034,.029,24),
-    new THREE.MeshBasicMaterial({ toneMapped:false })), .187, -.199, .219);
-  button.rotation.x = tau/4;
+  const cap = new Assembly();
+  cap.turned(rubber, 0, 0, 0, [[.034,-.018],[.034,.011],[.031,.0145]],20);
+  cap.disc('boot', 0, 0, .0145, .031, 20);
+  const button = cap.build(panel, new THREE.MeshBasicMaterial({
+    toneMapped:false, map:kit.finish.map, vertexColors:true,
+  }), .187, -.199, .219);
   const led = new Assembly();
-  for (let i=0; i<8; i++) led.box(white, -.219+i*.044, -.156, .194, .03, .014, .006);
-  const ports = led.build(panel, new THREE.MeshBasicMaterial({color:good, toneMapped:false}));
+  for (let i=0; i<8; i++) led.box(white, -.219+i*.044, -.156, .194, .03, .014, .006, 0, 0, 'lens');
+  const ports = led.build(panel, new THREE.MeshBasicMaterial({color:good, toneMapped:false, map:kit.finish.map}));
   const park = parkable(panel, kit.finish);
   const singe = film(panel, kit, .165, .085, -.146, .221, .173, specks);
   return ({ a, b, errors, archive, alternate }) => {
@@ -758,29 +796,47 @@ function remote(parent, kit) {
   const body = new Assembly();
   body.box(black, 0, .014, .342, .474, .028, .378, .011);
   body.box(nickel, 0, .036, .342, .439, .032, .351, .009);
+  for (const x of [-.184,.184]) for (const z of [.2,.484]) body.cylinder(steel,x,.056,z,.014,.009,6,true);
   body.box(enamel, 0, .498, .334, .144, .942, .123, .013);
   body.box(yellow, 0, .834, .334, .151, .068, .132, .007);
   body.hose(rubber, .018, [[.116,1.017,.32],[.103,.848,.305],[.061,.559,.29],[.068,.03,.311]]);
   body.box(enamel, 0, 1.139, .36, .434, .391, .198, .022);
   body.box(red, 0, 1.139, .451, .414, .356, .039, .013);
-  body.box(black, 0, 1.123, .468, .378, .302, .024, .008);
+  body.box(0x354550, 0, 1.123, .468, .378, .302, .024, .008);
   body.bolts(.167, .124, .481, 1.124);
-  body.label('IG-541', white, -.049, 1.221, .481, .158, .049);
-  body.label('CUT', white, -.111, 1.113, .481, .087, .038);
-  body.label('GAS', yellow, .113, 1.113, .481, .087, .038);
-  body.cylinder(nickel, 0, 1.113, .488, .066, .023);
-  body.ring(yellow, 0, 1.113, .497, .061, .007);
+  body.box(nickel, -.049, 1.221, .481, .165, .054, .004);
+  body.label('agent', -.049, 1.221, .4835, .158, .049);
+  body.box(black, .079, 1.22, .481, .09, .048, .006);
+  body.label('CUT', -.115, 1.113, .481, .083, .038);
+  body.label('GAS', .115, 1.113, .481, .083, .038);
+  body.turned(nickel, 0, 1.113, .481, [[.074,-.002],[.074,.006],[.069,.011],[.053,.012]]);
+  body.turned(yellow, 0, 1.113, .49, [[.067,-.001],[.066,.006],[.061,.009],[.051,.008],[.05,.003]]);
+  body.cylinder(black, 0, 1.113, .489, .053, .018, 24);
+  for (let i=0; i<=4; ++i) {
+    const a = tau*i/16;
+    body.box(black, .059*sin(a), 1.113+.059*cos(a), .4985, .004, i%4 ? .006 : .012, .002, 0, -a);
+  }
   for (const sign of [-1,1]) {
     body.box(red, .19*sign, 1.107, .488, .025, .205, .087, .012);
     body.box(steel, .19*sign, 1.11, .535, .026, .123, .017, .007);
+    body.box(nickel, .19*sign, 1.11, .544, .014, .065, .002, 0, 0, 'grip');
+    for (const dy of [-.046,.046]) body.disc('screw',.19*sign,1.11+dy,.544,.006,10);
   }
   body.build(stand, kit.finish).castShadow = true;
-  const status = lamp(stand, .079, 1.22, .485, .076, .035);
+  const status = lamp(stand, kit, .079, 1.22, .485, .076, .035);
   const plunger = new Assembly();
   plunger.cylinder(black, 0, 0, -.017, .033, .04);
-  plunger.cylinder(red, 0, 0, 0, .049, .029);
-  plunger.ring(red, 0, 0, .014, .044, .005);
-  plunger.box(white, 0, 0, .016, .008, .059, .004);
+  plunger.turned(red, 0, 0, 0, [
+    [.038,-.014],[.047,-.014],[.05,-.009],[.05,.01],[.047,.016],[.041,.017],[.037,.014],
+  ]);
+  plunger.cylinder(0xd42614, 0, 0, 0, .039, .029, 28);
+  for (let i=0; i<12; ++i) {
+    const a = i*tau/12;
+    plunger.box(0xa3281c, -.05*sin(a), .05*cos(a), 0, .005, .002, .017, 0, a);
+  }
+  plunger.box(0xa3281c, 0, 0, .014, .024, .062, .006, 0, 0, 'grip');
+  plunger.box(white, 0, 0, .017, .006, .053, .004);
+  for (const sign of [-1,1]) plunger.box(white, .005*sign, .022, .017, .004, .015, .003, 0, .75*sign);
   const button = plunger.build(stand, kit.finish, 0, 1.113, .521);
   const park = parkable(stand, kit.finish);
   return (target, a, b, archive) => {
@@ -826,7 +882,7 @@ function fire(parent, kit) {
     body.cylinder(yellow, x, 1.996, .25, .044, .014, 16, true);
   }
   body.build(parent, kit.finish);
-  const port = lamp(parent, 0, .857, .179, .297, .009);
+  const port = lamp(parent, kit, 0, .857, .179, .297, .009);
   const burn = film(parent, kit, .691, 1.8, 0, 1.109, .046, scorch);
   const char = film(parent, kit, 1.33, .77, 0, .006, .467, specks, true);
   return ({ a, b, t, x, errors, pressure, target, after, archive }) => {
@@ -859,12 +915,20 @@ export function createIncidents(scene, reflection, compact) {
   };
   const layers = [kit.cloud, kit.sparks, kit.drops];
   const pool = [];
-  let lastTime = 0;
+  let lastTime = 0, lastShift, held=false, lastStep=-1;
+
+  function splashAt(x,z,amount=1.47,tap=false) {
+    if(held)return false;
+    return pool.some(p=>p.root.visible&&p.animate.strike?.(x,z,amount,tap));
+  }
 
   function update(state, job, time, dt) {
     const reduced = state.reduced;
     const t = reduced ? 1.25 : time;
     const delta = reduced ? 0 : Math.min(dt, Math.max(0, time - lastTime));
+    const reset=lastShift!==state||time<lastTime||held!==reduced;
+    lastShift=state;
+    held=reduced;
     lastTime = time;
     flow.clock.value = t;
     kit.plume = null;
@@ -890,7 +954,8 @@ export function createIncidents(scene, reflection, compact) {
       if (!fixed) part.restored = null;
       else part.restored ??= active ? state.restoredAt ?? time : -Infinity;
       part.animate({
-        x, t, dt:delta, reduced, target:item.target, alternate:item.alternate, archive:!active,
+        x, t, dt:delta, reduced, reset, target:item.target, alternate:item.alternate, archive:!active,
+        bar:item.sample?.target,
         a:fixed || state.step ? 1 : progress,
         b:fixed ? 1 : state.step ? progress : 0,
         after:fixed ? reduced ? Infinity : Math.max(0, time-part.restored) : 0,
@@ -907,7 +972,14 @@ export function createIncidents(scene, reflection, compact) {
     }
     for (const item of state.history ?? []) if (item.bay !== job.bay) show(item, false);
     show(job, true);
+    const p=state.patrol;
+    const step=p?Math.floor(p.distance/.68):-1;
+    if(p&&step>0&&step!==lastStep&&p.speed>.1){
+      const side=step%2?.11:-.11;
+      splashAt(p.x+side*cos(p.yaw)+.15*p.vx,p.z+side*sin(p.yaw)+.15*p.vz,.92,true);
+    }
+    lastStep=step;
     for (const layer of layers) layer.flush();
   }
-  return { update, get plume(){return kit.plume} };
+  return { update, splashAt, get plume(){return kit.plume} };
 }

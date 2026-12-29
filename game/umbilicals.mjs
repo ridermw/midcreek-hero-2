@@ -354,9 +354,10 @@ export function createUmbilicals(parent) {
       draft = (state.speed ?? 1)/Math.max(1, gap);
     }
     for (const [bay, { mesh, pendant, vented }] of racks) {
-      const local = bay === active && !state.grid;
+      const local = bay === active && !state.grid && !state.storm;
       const tool = local && work ? Math.sin(Math.PI*work) : 0;
-      const fan = local && type === 'thermal' ? spin : vented && !state.grid ? .4 : 0;
+      const fan = state.storm ? (state.storm.plan?.id==='cool'?.88:.13) :
+        local && type === 'thermal' ? spin : vented && !state.grid ? .4 : 0;
       const wake = draft*Math.max(0, 1-Math.abs(mesh.position.x-cartX)/1.28);
       if (tool || wake || fan) pendant.awake = settle;
       if (!pendant.awake) continue;

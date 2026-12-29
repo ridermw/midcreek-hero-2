@@ -133,7 +133,7 @@ test('field sampling widens the lock band only for the measured alarm and preser
   assert.equal(survey(state,job.bay),true);
   state.patrol=null;
   startRepair(state);
-  for(const [pick,early] of [['Change filter',.45],['Spin up fan',.52]]){
+  for(const [pick,early] of [['Change filter',.48],['Spin up fan',.55]]){
     respond(state,pick);
     state.progress=early;
     assert.equal(calibrate(state),true);
@@ -145,7 +145,7 @@ test('field sampling widens the lock band only for the measured alarm and preser
   const solo=challengeCall('thermal',true);
   startRepair(solo);
   respond(solo,'Change filter');
-  solo.progress=.45;
+  solo.progress=.48;
   assert.equal(calibrate(solo),false);
 });
 
@@ -181,6 +181,30 @@ test('a wrong tool costs one mistake, leaves the rack active and allows recovery
   arrive(state);
   assert.equal(state.hint,'');
   assert.equal(state.step,1);
+});
+
+test('a sampled pressure persists across isolation; untimed credit follows the entire run',()=>{
+  const signals=new Set();
+  for(const n of [.12,.36,.61,.87]) {
+    const state=createShift(true,true,()=>n);
+    state.index=state.jobs.findIndex(([kind])=>kind==='coolant');
+    const measured=incident(state).sample;
+    signals.add(measured.reading);
+    startRepair(state);
+    respond(state,'Close valve');
+    state.progress=.55;
+    assert.equal(calibrate(state),true);
+    assert.equal(state.usedSetpoint,false);
+    arrive(state);
+    assert.equal(incident(state).sample.reading,measured.reading);
+    state.prepared=Number.parseFloat(measured.reading);
+    respond(state,incident(state).solution);
+    arrive(state);
+    assert.equal(state.history[0].marks.score,2);
+    respond(state,'next');
+    assert.equal(state.usedSetpoint,true);
+  }
+  assert.ok(signals.size>2);
 });
 
 test('a wrong diagnosis costs two energy and the direct mark; an unavailable action costs nothing',()=>{

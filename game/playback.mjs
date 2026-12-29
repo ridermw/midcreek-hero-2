@@ -9,9 +9,10 @@ const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const fields=['player','lane','cycle','progress','speed','distance','pressure','shock','wet','heading','elapsed'];
 const patrolFields=['x','z','vx','vz','pitch','yaw','speed','cycle','distance'];
 const gridFields=['spin','power','frequency','voltage','temp','charge','surge','demand'];
+const stormFields=['time','remaining','flash','rain','charge','power','temp','flywheel','loss','service'];
 const gaitFields=['time','beat','d','acceleration'];
 const cuts=['phase','index','step','route','collecting','station','inspect','scan','traced','surveyed',
-  'ponytail','reduced','zoom','errors','attempted','precision','prepared','restoredAt'];
+  'ponytail','reduced','zoom','errors','attempted','precision','prepared','restoredAt','visor'];
 
 // A switch, survey or repair can change between two ordinary motion samples.
 // Capture that instant even at high frame rates, and never blend across it.
@@ -22,6 +23,7 @@ function sameScene(a,b) {
   if(p && (p.lamp!==q.lamp || p.selected!==q.selected || p.sample!==q.sample || p.distance>q.distance))return false;
   if(g && (g.event!==h.event || g.phase!==h.phase || g.actionAt!==h.actionAt ||
     g.focus!==h.focus || g.drill?.seconds!==h.drill?.seconds))return false;
+  if(a.storm?.phase!==b.storm?.phase||a.storm?.stage!==b.storm?.stage||a.storm?.event!==b.storm?.event)return false;
   return true;
 }
 
@@ -58,6 +60,11 @@ function snapshot(source,target) {
   frame.patrol=p?{...p}:null;
   if(p?.keys)frame.patrol.keys=new Set(p.keys);
   if(p?.axis)frame.patrol.axis=p.axis.slice();
+  if(source.storm) {
+    const s=source.storm;
+    frame.storm={...s,live:s.live.slice(),forecast:s.forecast.map(front=>({...front})),
+      plan:s.plan?{...s.plan}:null,origin:s.origin?{...s.origin}:null};
+  }
   return frame;
 }
 
@@ -92,7 +99,7 @@ export function flightRecorder() {
     if(state!==previous||time<last){
       clear();
       previous=state;
-      setup=fixedCopy({jobs:state.jobs,order:state.order,alternate:state.alternate});
+      setup=fixedCopy({jobs:state.jobs,order:state.order,alternate:state.alternate,signals:state.signals});
     }
     // A slot count bounds memory, not elapsed time on a slow display.
     while(count && time-read(0).t>seconds) {
@@ -147,6 +154,7 @@ export function flightRecorder() {
       interpolate(frame,b,fields,k);
       if(a.patrol)interpolate(frame.patrol,b.patrol,patrolFields,k);
       if(a.grid)interpolate(frame.grid,b.grid,gridFields,k);
+      if(a.storm)interpolate(frame.storm,b.storm,stormFields,k);
       if(a.offset&&b.offset)interpolate(frame.offset,b.offset,[0,1],k);
       if(a.gait&&b.gait)interpolate(frame.gait,b.gait,gaitFields,k);
     }
@@ -161,7 +169,7 @@ export function flightRecorder() {
     get speed(){return speed},
     get cursor(){return cursor},
     get angle(){return angle},
-    camera(){angle=(angle+1)%3},
+    camera(){angle=(angle+1)%cameras.length},
     cycle(){speed=speed===.25?.5:speed===.5?1:.25},
     seek(t){cursor=clamp(t,0,duration());playing=false},
     play(){
@@ -175,7 +183,7 @@ export function flightRecorder() {
   };
 }
 
-const cameras=['Follow','Trackside','Cutaway'];
+const cameras=['Follow','Trackside','Cutaway','Visor'];
 export function attachReview(el, recorder, request, back) {
   const scrub=el('scrub');
   const play=el('play');
@@ -188,7 +196,7 @@ export function attachReview(el, recorder, request, back) {
     play.disabled=duration<.015;
     rate.textContent=recorder.speed+'×';
     lens.textContent=cameras[recorder.angle];
-    const label=job?(job.grid?'ISLAND':job.rack):'REPLAY';
+    const label=job?(job.storm?'WATCH':job.grid?'ISLAND':job.rack):'REPLAY';
     marker.textContent=label+'  −'+Math.max(0,duration-recorder.cursor).toFixed(1)+' s';
     scrub.max=duration;
     scrub.value=recorder.cursor;

@@ -174,7 +174,7 @@ function createScene(ctx) {
   const playing=new Set();
   // A damped mode, or a band of turbulence when Q is specified. Sustained
   // layers share the noise buffer but have independent offsets and speeds.
-  function voice(out,hz,level,length=0,{q=0,delay=0,to=hz,attack=.003,hold=0,shape}={}) {
+  function voice(out,hz,level,length=0,{q=0,delay=0,to=hz,attack=.003,hold=0,shape,buffer=noise,loops}={}) {
     if (length && playing.size>=56) return;
     const start=ctx.currentTime+delay;
     const peak=db(level)*(q ? Math.sqrt(rate*q/(Math.PI*hz)) : 1);
@@ -182,7 +182,7 @@ function createScene(ctx) {
     let source, frequency;
     if (q) {
       source=ctx.createBufferSource();
-      source.buffer=noise;
+      source.buffer=buffer;
       source.loop=true;
       source.playbackRate.value=random(.85,1.15);
       if (!length) flutter.connect(source.playbackRate);
@@ -210,22 +210,22 @@ function createScene(ctx) {
       }
       playing.add(source);
       source.onended=()=>{ playing.delete(source); source.disconnect(); };
-    }
-    source.start(start,q?random(0,noise.duration):0);
+    } else loops?.push(source);
+    source.start(start,q?random(0,buffer.duration):0);
     if (length) source.stop(start+length);
     return frequency;
   }
 
   const air=gain(hall), banks=gain(air);
   const left=pan(banks,-.78), right=pan(banks,.74);
-  voice(pan(air,-.64),1210,-47,0,{q:.62});
-  voice(pan(air,.64),1650,-48,0,{q:.72});
-  voice(left,242,-38,0,{q:1.12});
-  voice(right,331,-38,0,{q:1.3});
-  const bladeL=voice(left,433,-43,0,{q:9});
-  const bladeR=voice(right,510,-44,0,{q:8});
-  voice(left,2790,-50,0,{q:.78});
-  voice(right,3120,-50,0,{q:.87});
+  voice(pan(air,-.64),1210,-43,0,{q:.52});
+  voice(pan(air,.64),1860,-44,0,{q:.56});
+  voice(left,242,-39,0,{q:.82});
+  voice(right,331,-40,0,{q:.84});
+  const bladeL=voice(left,433,-45,0,{q:4.5});
+  const bladeR=voice(right,510,-46,0,{q:4});
+  const ductL=voice(left,1140,-40,0,{q:.57});
+  const ductR=voice(right,1560,-41,0,{q:.53});
 
   // Service wall coordinates in metres (service.mjs). The tank and P-02
   // sit on opposite sides of the cooling bay, not at the listener's head.
@@ -305,8 +305,8 @@ function createScene(ctx) {
   } catch { /* Leave the stereo path live on partial Web Audio implementations. */ }
   const rack=gain(occlusion);
   const fan=gain(rack), spill=gain(rack,0), flame=gain(rack,0), stall=gain(rack,0);
-  voice(fan,635,-40,0,{q:5});
-  voice(fan,2260,-44,0,{q:.66});
+  voice(fan,685,-42,0,{q:2.5});
+  voice(fan,1690,-42,0,{q:.55});
   voice(fan,3680,-48,0,{q:.81});
   voice(spill,370,-37,0,{q:1});
   voice(spill,3940,-41,0,{q:.8});
@@ -588,20 +588,194 @@ function createScene(ctx) {
     return {bus,drive,action,reset};
   }
 
-  let island, onGrid=false, lastGridEvent=0;
-  function selectMode(state) {
+  function createWatch() {
+    const bus=gain(roomBus,0);
+    const loops=[];
+    const layer=(out,hz,level,q,buffer)=>voice(out,hz,level,0,{q,buffer,loops});
+    function leave() {
+      for (const source of loops) {
+        if (source.playbackRate) flutter.disconnect(source.playbackRate);
+        source.stop(ctx.currentTime+.027);
+      }
+    }
+    const west=pan(bus,-.9), east=pan(bus,.86), panel=pan(bus,.42);
+    const glass=gain(west,0), roof=gain(bus,0);
+    const sheets=[pan(roof,-.42),pan(roof,.78)];
+    // Hundreds of short impacts per second without a node per raindrop.
+    // Offset, filter and vary the speed separately on glass and sheet metal.
+    const buffer=ctx.createBuffer(1,samples.length,rate), rain=buffer.getChannelData(0);
+    for (let i=0;i<rain.length;i+=Math.ceil(random(.001,.019)*rate)) {
+      const decay=Math.exp(-1/(random(.0008,.005)*rate));
+      for (let j=i,v=random(.14,1)**2;j<rain.length && v>.01;j++,v*=decay) rain[j]+=samples[j]*v;
+    }
+    layer(glass,2940,-25,1.4,buffer);
+    layer(glass,1530,-39,.58);
+    sheets.forEach((out,i)=>{
+      layer(out,740+192*i,-25,3.3,buffer);
+      layer(out,3720+610*i,-28,.81,buffer);
+      layer(out,360+65*i,-40,.74);
+    });
+    let nextDrop=0;
+    function weather(intensity) {
+      const t=ctx.currentTime;
+      const gust=1+.23*Math.sin(.81*t)+.14*Math.sin(2.14*t+.86);
+      set(glass.gain,intensity*gust,.12);
+      set(roof.gain,intensity*(1.55-.6*gust),.36);
+      if (t<nextDrop) return;
+      const pane=random(0,1)<.42, out=pane ? glass : sheets[random(0,1)<.5?0:1];
+      const hz=pane ? random(1650,3070) : random(590,1190);
+      voice(out,hz,random(-31,-22),random(.055,.13),{q:pane?4:12,attack:.001});
+      voice(out,hz*1.57,-30,.069,{q:2.4,attack:.001,delay:random(.004,.017)});
+      nextDrop=t+random(.035,.25)/(.21+intensity);
+    }
+
+    // One pressure front per outage, never the smaller warning flash.
+    // The panes answer first; the long low roll crosses to the far wall.
+    const roll=new Float32Array([0,.82,1,.63,.85,.71,.49,.62,.42,.33,.42,.23,.19,.1,.12,.05,0]);
+    function thunder() {
+      const delay=random(.46,.76), pitch=random(.88,1.09);
+      voice(west,253*pitch,-19,.46,{q:.95,attack:.009,to:86,delay});
+      voice(west,1380,-24,.21,{q:.71,attack:.004,to:440,delay:delay+.008});
+      voice(bus,95*pitch,-19,.98,{q:1.14,attack:.038,hold:.064,to:50,delay:delay+.061});
+      voice(west,126*pitch,-22,2.37,{q:.82,shape:roll,to:53,delay:delay+.043});
+      voice(east,168*pitch,-23,2.81,{q:.68,shape:roll,to:62,delay:delay+.19});
+      for (const [offset,level] of [[.062,-21],[.113,-23],[.18,-26],[.29,-31]]) {
+        const hit=delay+offset*random(.91,1.08);
+        voice(west,random(291,330),level,.148,{q:9,delay:hit});
+        voice(west,random(1300,1780),level-1,.081,{q:3,delay:hit,attack:.001});
+      }
+    }
+
+    const utility=gain(panel,0), cell=gain(panel,0);
+    layer(utility,132,-35,4.6);
+    layer(utility,815,-42,.91);
+    const inverter=layer(cell,588,-36,5.4);
+    layer(cell,1740,-42,.92);
+    const wheel=gain(pan(bus,-.19),0), casing=gain(wheel);
+    const shaft=layer(casing.gain,32,-14);
+    const bearing=layer(casing,158,-33,2.3);
+    const rim=layer(wheel,612,-32,19);
+    const mesh=layer(wheel,1331,-39,15);
+    const cooling=gain(pan(bus,-.57),0);
+    layer(cooling,226,-35,1.27);
+    const intake=layer(cooling,1170,-38,.69);
+    const sectors=[-.72,0,.72].map(x=>pan(bus,x));
+    const fans=sectors.map((out,i)=>{
+      const fan=gain(out,0);
+      layer(fan,267+55*i,-41,1.1);
+      const air=layer(fan,1260+225*i,-41,.59);
+      return {fan,air};
+    });
+
+    function transition(s) {
+      switch (s.phase) {
+        case 'warning':
+          clack(panel,364,-25);
+          voice(panel,414,-31,.28,{delay:.07,hold:.018});
+          break;
+        case 'decision':
+          clack(panel,613,-27);
+          voice(panel,621,-31,.32,{delay:.036,hold:.022});
+          break;
+        case 'outage':
+          breaker(false,0,panel);
+          voice(panel,220,-23,.83,{q:3.7,to:52,delay:.082,hold:.08});
+          for (const [i,live] of s.live.entries()) {
+            if (!live) clack(sectors[i],181,-19,.21);
+          }
+          if (s.plan.id==='cool') voice(cooling,253,-28,1.13,{q:1.8,to:818,attack:.29});
+          thunder();
+          break;
+        case 'recovery':
+          breaker(true,0,panel);
+          sectors.forEach((out,i)=>energize(out,i,true,.22+i*.29,i===2));
+          break;
+        case 'won':
+          clack(panel,287,-24);
+          sectors.forEach((out,i)=>voice(out,[277,415,554][i],-29,1.27,{attack:.014,delay:.08+.123*i}));
+          voice(east,831,-34,1.42,{attack:.025,delay:.42});
+          break;
+        case 'lost':
+          if (!s.power) {
+            sectors.forEach((out,i)=>clack(out,181+26*i,-21,.077*i));
+            voice(bus,s.charge?1740:446,-25,1.21,{q:1.6,to:107,hold:.12,delay:.16});
+          }
+          voice(panel,311,-28,.34,{delay:.28});
+          voice(panel,185,-27,.76,{delay:.45});
+          break;
+      }
+    }
+
+    let phase, onCell;
+    function drive(s,action) {
+      const cut=s.phase==='outage', battery=cut && !s.flywheel;
+      const ended=s.phase==='won' || s.phase==='lost';
+      // Commands and the next frame see the same mutable simulation. Compare
+      // edges, not the status text; don't replay missed edges after a mute.
+      if (phase!==s.phase && (phase || action)) transition(s);
+      if (battery && phase && !onCell) {
+        clack(panel,238,-20);
+        clack(panel,513,-26,.097);
+        voice(panel,339,-27,.38,{q:6,to:702,delay:.077,attack:.035});
+      }
+      const tau=phase ? .21 : .009;
+      phase=s.phase;
+      onCell=battery;
+      weather(s.rain*(ended?.5:1));
+      const live=ended ? s.power*.61 : 1;
+      const speed=Math.sqrt(s.flywheel/100);
+      set(utility.gain,live*s.power**3,.042);
+      set(wheel.gain,live*Math.sqrt(speed)*(cut ? 1.24 : s.phase==='recovery' ? .82 : .23),.079);
+      set(shaft,5+27*speed,.086);
+      set(bearing,51+107*speed,.086);
+      set(rim,85+527*speed,.056);
+      set(mesh,147+1184*speed,.063);
+      set(cell.gain,battery ? 1 : 0,.065);
+      set(inverter,433+155*s.charge/100,tau);
+      const cool=s.plan?.id==='cool', heat=clamp((s.temp-22)/18,0,1);
+      const flow=cut ? cool ? 1.27 : .14 : s.phase==='recovery' ? 1 : .58;
+      const rpm=(cut ? cool ? 1.16 : .69 : .82)+heat*.54;
+      set(cooling.gain,live*flow,tau);
+      set(intake,630+790*flow,tau);
+      fans.forEach(({fan,air},i)=>{
+        set(fan.gain,s.live[i]*live*rpm,tau);
+        set(air,(1260+225*i)*rpm,tau);
+      });
+    }
+    return {bus,drive,leave,reset(){phase=undefined}};
+  }
+
+  let island, watch, onGrid=false, lastGridEvent=0, currentStorm=null, stormTime=0;
+  function selectMode(state,skip=false) {
     const active=state.phase==='grid';
-    const restart=active && (state.grid?.event??0)<lastGridEvent;
-    if (active===onGrid && !restart) return;
-    island??=createIsland();
-    if (active) space(.9,3900);
-    fade(hall.gain,!active);
-    fade(island.bus.gain,active && !restart);
-    if (onGrid) {
-      island.reset();
+    const storm=state.phase==='storm' ? state.storm : null;
+    // A skipped front takes its scheduled thunder and contacts with it.
+    const restart=active && (state.grid?.event??0)<lastGridEvent ||
+      storm && currentStorm && (storm!==currentStorm || storm.time<stormTime || skip && storm.time>stormTime);
+    if (storm) stormTime=storm.time;
+    if (active===onGrid && storm===currentStorm && !restart) return;
+    if (active) {
+      island??=createIsland();
+      space(.9,3900);
+    }
+    if (storm) {
+      watch??=createWatch();
+      watch.reset();
+      space(.76,4660);
+    }
+    fade(hall.gain,!active && !storm);
+    if (island) fade(island.bus.gain,active && !restart);
+    if (watch) fade(watch.bus.gain,storm && !restart);
+    if (currentStorm && !storm) {
+      watch.leave();
+      watch=undefined;
+    }
+    if (onGrid) island.reset();
+    if (onGrid || currentStorm) {
       for (const source of playing) source.stop(ctx.currentTime+.027);
     }
-    if (restart) island.bus.gain.linearRampToValueAtTime(1,ctx.currentTime+.061);
+    if (restart) (active?island:watch).bus.gain.linearRampToValueAtTime(1,ctx.currentTime+.061);
+    currentStorm=storm;
     onGrid=active;
     for (const channel of [spill,flame,stall,tyres]) set(channel.gain,0,.01);
     lastGridEvent=nextMix=0;
@@ -678,7 +852,12 @@ function createScene(ctx) {
 
   let stroke=0;
   function play(event,state={},job={}) {
-    if (state.phase) selectMode(state);
+    if (state.phase) selectMode(state,event==='storm:skip');
+    if (event.startsWith('storm:')) {
+      if (currentStorm) watch.drive(currentStorm,event.slice(6));
+      nextMix=0;
+      return;
+    }
     if (event.startsWith('grid:')) {
       const g=state.grid;
       if (!onGrid || !g || !g.event || g.event===lastGridEvent) return;
@@ -694,6 +873,11 @@ function createScene(ctx) {
         voice(ui,1620,-25,.19,{q:1.8});
         pip(659,.025); pip(988,.112); break;
       case 'menu': clack(ui,485,-26); break;
+      case 'splash':
+        voice(rack,random(1400,2400),-24,.16,{q:.64,to:3600,attack:.007});
+        bead(rack,random(650,970),-25,.013);
+        bead(rack,random(1330,1610),-31,.088);
+        break;
       case 'walk': fabric(); break;
       case 'repair':
         pip(state.step?988:659);
@@ -758,6 +942,14 @@ function createScene(ctx) {
   function update(state,job,time,dt) {
     const {phase,step,cycle=0,progress=0}=state;
     selectMode(state);
+    if (currentStorm) {
+      if (time>=nextMix || time<previousTime) {
+        watch.drive(currentStorm);
+        nextMix=time+1/30;
+      }
+      previousTime=time;
+      return;
+    }
     if (onGrid) {
       if (time>=nextMix || time<previousTime) {
         island.drive(state.grid);
@@ -846,7 +1038,8 @@ function createScene(ctx) {
       set(direct.gain,state.patrol ? .98 : 0);
     }
     set(occlusion.frequency,blocked?940:(rear?7220:15000)/(1+.18*distance));
-    set(rack.gain,(state.station!=null ? .065 : blocked ? .33 : 1)/Math.hypot(1,distance/3.7));
+    const presence=state.station!=null ? .065 : blocked ? .33 : state.patrol && type ? 1.11 : 1;
+    set(rack.gain,presence/Math.hypot(1,distance/3.7));
     set(crew.pan,state.patrol ? 0 : -.24*direction);
     set(breath.gain,state.station==null ? db(15*(effort-1)-(fixed&&!walking ? 5 : 0)) : 0,.085);
     set(cart.pan,clamp((state.offset?.[0] ?? -42)/180,-.42,.42));
@@ -866,9 +1059,14 @@ function createScene(ctx) {
     const flow=type==='coolant' ? step ? .68 : .4-.21*(state.pressure??0) : .87;
     serviceWall(state,flow,standby,time);
     set(air.gain,focus ? .57 : phase==='work' ? .72 : 1-.13*effort,.12);
-    set(banks.gain,(1-.9*standby)*(state.station!=null ? .28 : state.patrol?.occluded ? .64 : 1),.24);
+    // On Floor the exhaust washes over the listener, then gives way to
+    // the localised fault as they close in on a cabinet.
+    const wash=state.patrol ? clamp(.53+.225*distance,.72,1.39) : 1;
+    set(banks.gain,(1-.9*standby)*(state.station!=null ? .28 : state.patrol?.occluded ? .64 : wash),.24);
     set(bladeL,speed*(433+11*Math.sin(.89*time)),.32);
     set(bladeR,speed*(510+14*Math.sin(.71*time)),.32);
+    set(ductL,speed*(1140+146*Math.sin(1.23*time)),.31);
+    set(ductR,speed*(1560+178*Math.sin(1.56*time)),.33);
     set(fan.gain,type==='thermal' ? repaired : type==='fire' ? 0 : 1-standby,.23);
     set(spill.gain,type==='coolant' ? strain*(1-isolated) : 0);
     set(stall.gain,type==='thermal' ? strain*(1-.6*isolated)*(1-repaired) : 0);
@@ -885,6 +1083,7 @@ function createScene(ctx) {
     fade(master.gain,open);
     if (discard) {
       island?.reset();
+      watch?.reset();
       for (const source of playing) source.stop(waiting ? now : now+.027);
       stroke=3;
       previousBeat=undefined;

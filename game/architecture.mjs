@@ -1,5 +1,6 @@
 import { Group, MeshStandardMaterial, Quaternion, Vector3 } from 'three';
 import { fabricate, painted, seeded, stencil } from './fabrication.mjs';
+import { frameWindows, westWall, windowSill } from './weather.mjs';
 
 const alloy = 0x919fa6;
 const charcoal = 0x172934;
@@ -51,21 +52,21 @@ function gantry(f) {
 }
 
 function leftWing(f) {
-  const x = -7.62;
+  const x = westWall;
   f.box(x-.16,3,2,.3,7.5,16,0x6a7d86,f.matte);
   for(let j=0;j<12;j++){
-    const z = j-4;
-    f.box(x,2.08,z,.122,4.09,.985,0x96a6ae);
+    const z = j-4, top = windowSill(z);
+    f.box(x,(top+.035)/2,z,.122,top-.035,.985,0x96a6ae);
     f.box(x+.068,.12,z,.082,.24,.99,0x34444b);
     if(j%3===1) f.box(x+.054,2.9,z+.5,.103,5.81,.076,0x596b78);
   }
+  frameWindows(f);
   const leaves = [.49,1.51];
   for(const dz of leaves) {
     const u = x+.146;
     f.box(u,1.23,dz,.112,2.46,1.01,0x203746);
     f.box(u+.071,1.245,dz,.051,2.37,.932,0x436676);
     f.box(u+.099,1.57,dz,.013,.913,.44,0x182e37);
-    f.box(u+.118,1.59,dz,.017,.817,.368,0x8dbac3);
     f.pipe([u+.187,.96,dz-.375],[u+.187,.96,dz+.375],.036,alloy);
   }
   const exit = sign(stencil('EXIT  /  01','#076c55','#e5ffee',512,122),.9);
