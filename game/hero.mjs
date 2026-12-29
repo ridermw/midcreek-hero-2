@@ -7,6 +7,8 @@ const units=60;
 const wrap=a=>atan2(sin(a),cos(a));
 const dockYaw=atan2(dock[0]+dock[1]/.63,dock[1]/.63-dock[0]);
 const reach=.87;
+const gripTravel=.044;
+const substep=1/120;
 const serviceLane=64/units;
 const crewGap=.68;
 export const riseTime=.66;
@@ -33,7 +35,7 @@ export function enableHero(state,job) {
     vx:0,vz:0,turn:0,tilt:0,keys:new Set(),axis:[0,0],
     cartX:state.parked/units+reach*sin(dockYaw),cartZ:64/units+reach*cos(dockYaw),
     cartYaw:dockYaw,pushing:false,aim:null,align:false,turnToUse:false,lamp:false,
-    hit:0,kick:0,recovery:0,knee:0,flex:0,roll:0,
+    hit:0,kick:0,recovery:0,knee:0,cartVx:0,cartVz:0,steerYaw:null,cartTime:0,
   };
   state.heading=PI-yaw;
   state.speed=state.distance=0;
@@ -68,6 +70,8 @@ export function objective(state,job) {
 export function stopHero(state) {
   if(!state.hero)return;
   stopPatrol(state.hero);
+  state.hero.cartVx=state.hero.cartVz=state.hero.cartTime=0;
+  state.hero.steerYaw=null;
   state.speed=0;
   state.hero.aim=null;
   state.hero.turnToUse=false;
@@ -90,7 +94,6 @@ export function engage(state,job) {
   stopHero(state);
   if(h.pushing) {
     h.pushing=false;
-    h.flex=h.roll=0;
     state.parked=state.player;
   } else h.align=true;
   return true;
@@ -155,8 +158,7 @@ function canMove(state,job,x,z,other) {
     const gap=hypot(x-u,z-v);
     if(gap<crewGap&&gap<hypot(state.player/units-u,state.lane/units-v))return false;
   }
-  if(h.pushing?!canRoll(state,job,h.cartX+x-state.player/units,h.cartZ+z-state.lane/units):
-    hypot(x-h.cartX,z-h.cartZ)<.72)return false;
+  if(!h.pushing&&hypot(x-h.cartX,z-h.cartZ)<.72)return false;
   // A fire can start beside us between calls. Allow retreat, not re-entry.
   const gap=fireClearance(x,z,state,job);
   return gap>=0||gap>=fireClearance(state.player/units,state.lane/units,state,job);
@@ -214,15 +216,18 @@ function advance(state,job,tick,other) {
     glance(h,x-other[0],z-other[1],tick,crewGap);
     if(hypot(beforeX-h.vx,beforeZ-h.vz)>.48)brushPast(h);
   }
-  const vx=h.vx,vz=h.vz;
+  const vx=h.vx,vz=h.vz,wx=h.cartVx,wz=h.cartVz;
   // Slide around the parked cart as a pair of axes. Treating them separately
   // can pin a technician between the curved trolley and a fresh cordon.
   if(!h.pushing)glance(h,dx,dz,tick,.72);
-  if(!canMove(state,job,x+h.vx*tick,z+h.vz*tick,other)) {
-    if(!canMove(state,job,x+h.vx*tick,z,other))h.vx=0;
-    if(!canMove(state,job,x+h.vx*tick,z+h.vz*tick,other))h.vz=0;
+  const free=(u,v,cartU,cartV)=>canMove(state,job,x+u*tick,z+v*tick,other)&&
+    (!h.pushing||canRoll(state,job,h.cartX+cartU*tick,h.cartZ+cartV*tick));
+  if(!free(h.vx,h.vz,wx,wz)) {
+    if(!free(h.vx,0,wx,0))h.vx=h.cartVx=0;
+    if(!free(h.vx,h.vz,h.cartVx,wz))h.vz=h.cartVz=0;
   }
-  const lost=hypot(vx-h.vx,vz-h.vz);
+  let lost=hypot(vx-h.vx,vz-h.vz);
+  if(h.pushing)lost=Math.max(lost,hypot(wx-h.cartVx,wz-h.cartVz));
   if(lost>.48&&h.recovery<=0) {
     const wheeled=h.pushing||hypot(dx,dz)<.745;
     h.contact=wheeled?'cart':z<.82?'rack':'stop';
@@ -232,9 +237,12 @@ function advance(state,job,tick,other) {
     h.recovery=.24;
     if(h.pushing) {
       const reboundX=h.vx-(vx-h.vx)*.24,reboundZ=h.vz-(vz-h.vz)*.24;
-      if(canMove(state,job,x+reboundX*tick,z+reboundZ*tick,other)){
+      const wheelX=h.cartVx-(wx-h.cartVx)*.07,wheelZ=h.cartVz-(wz-h.cartVz)*.07;
+      if(free(reboundX,reboundZ,wheelX,wheelZ)){
         h.vx=reboundX;
         h.vz=reboundZ;
+        h.cartVx=wheelX;
+        h.cartVz=wheelZ;
       }
     }
   }
@@ -243,39 +251,54 @@ function advance(state,job,tick,other) {
   return hypot(h.vx,h.vz)*tick;
 }
 
-function pushCart(state,job,tick,moved,turn) {
+function pushCart(state,job,tick,other,x,z) {
   const h=state.hero;
-  const sx=sin(h.cartYaw),sz=cos(h.cartYaw);
-  // The hands stay on the bar. A damped arm spring drives the load along
-  // its axis; on braking the wheels can outrun the operator by a few cm.
-  const along=h.vx*sx+h.vz*sz;
-  h.roll+=tick*(17*(along-h.roll)-185*h.flex-.65*h.roll);
-  let flex=Math.max(-.056,Math.min(.046,h.flex+tick*(h.roll-along)));
-  if(Math.abs(flex)<1e-6&&Math.abs(h.roll)<1e-4)flex=h.roll=0;
-  const extra=flex-h.flex;
-  h.cartX+=h.vx*tick;
-  h.cartZ+=h.vz*tick;
-  const x=h.cartX+extra*sx,z=h.cartZ+extra*sz;
-  if(canRoll(state,job,x,z)){
-    h.cartX=x;h.cartZ=z;
-    h.flex=flex;
-  } else {
-    const u=state.player/units-extra*sx,v=state.lane/units-extra*sz;
-    if(clearHall(u,v)&&fireClearance(u,v,state,job)>=0) {
-      state.player=u*units;
-      state.lane=v*units;
-      h.flex=flex;
-    } else h.roll=0;
+  const driving=x||z;
+  if(!driving&&h.steerYaw==null)return 0;
+  const yaw=h.steerYaw??h.cartYaw;
+  const rx=reach*sin(yaw),rz=reach*cos(yaw);
+  const fx=h.cartX-state.player/units-rx,fz=h.cartZ-state.lane/units-rz;
+  // The operator catches up to the rolling load instead of pulling it back.
+  const response=1-Math.exp(-tick*(!driving?24:h.recovery>.14?2.25:7.5));
+  h.vx+=((driving?x:8*fx)-h.vx)*response;
+  h.vz+=((driving?z:8*fz)-h.vz)*response;
+  if(!driving&&!h.cartVx&&!h.cartVz&&hypot(h.vx,h.vz)<1e-5&&hypot(fx,fz)<1e-5) {
+    h.vx=h.vz=0;
+    h.steerYaw=null;
+    return 0;
   }
-  if(!moved)return;
-  // Steer around the axle, never around a stationary look direction.
-  const yaw=h.cartYaw+Math.max(-1.14*moved,Math.min(1.14*moved,turn));
-  const u=h.cartX-(reach+h.flex)*sin(yaw),v=h.cartZ-(reach+h.flex)*cos(yaw);
-  if(clearHall(u,v)&&fireClearance(u,v,state,job)>=0){
-    h.bodyYaw=h.cartYaw=yaw;
+  // Mass-normalised grip forces in world axes. Brace before reaching the
+  // arm limit. Rolling resistance (0.8 m/s^2) cannot reverse the wheels.
+  const grip=Math.max(14,760*hypot(fx,fz));
+  const wx=h.cartVx+tick*(grip*(h.vx-h.cartVx)-144*fx);
+  const wz=h.cartVz+tick*(grip*(h.vz-h.cartVz)-144*fz);
+  const speed=hypot(wx,wz);
+  const roll=speed?Math.max(0,1-.8*tick/speed):0;
+  h.cartVx=wx*roll;
+  h.cartVz=wz*roll;
+  const ex=fx+tick*(h.cartVx-h.vx),ez=fz+tick*(h.cartVz-h.vz);
+  const bend=hypot(ex,ez);
+  if(bend>gripTravel) {
+    h.cartVx=h.vx+(gripTravel*ex/bend-fx)/tick;
+    h.cartVz=h.vz+(gripTravel*ez/bend-fz)/tick;
+  }
+  const moved=advance(state,job,tick,other);
+  h.cartX+=tick*h.cartVx;
+  h.cartZ+=tick*h.cartVz;
+  // Steer around the axle. At a blocked wheel let the elbows settle
+  // without driving through the stop or disturbing the sliding axis.
+  const aim=yaw+Math.max(-1.14*moved,Math.min(1.14*moved,wrap(PI-h.yaw-yaw)));
+  const u=state.player/units+rx-reach*sin(aim)+(h.vx||h.cartVx?0:fx*16*tick);
+  const v=state.lane/units+rz-reach*cos(aim)+(h.vz||h.cartVz?0:fz*16*tick);
+  if(canMove(state,job,u,v,other)) {
+    h.steerYaw=aim;
     state.player=u*units;
     state.lane=v*units;
-  }
+  } else h.steerYaw=yaw;
+  const bar=atan2(h.cartX-state.player/units,h.cartZ-state.lane/units);
+  h.cartYaw+=wrap(bar-h.cartYaw);
+  h.bodyYaw=h.cartYaw;
+  return moved;
 }
 
 export function heroStep(state,job,dt) {
@@ -289,6 +312,12 @@ export function heroStep(state,job,dt) {
   }
   const heavy=state.route==='foot'&&(!!state.plant||job.type==='power'||job.type==='thermal');
   const pace=h.pushing?1.32:heavy?1.33:1.62;
+  // Never split a grip impulse across fractional display frames.
+  if(h.pushing) {
+    h.cartTime+=dt;
+    dt=Math.floor(h.cartTime/substep+1e-9)*substep;
+    h.cartTime-=dt;
+  }
   let other;
   if(state.partner&&dt>0) {
     const [u,v]=operatorPosition(state.partner);
@@ -298,7 +327,7 @@ export function heroStep(state,job,dt) {
   }
   let distance=0,yielded=0;
   for(let left=dt;left>1e-9;){
-    const tick=Math.min(left,1/120);
+    const tick=h.pushing?substep:Math.min(left,substep);
     left-=tick;
     h.recovery=Math.max(0,h.recovery-tick);
     h.kick*=Math.exp(-tick*14);
@@ -340,17 +369,19 @@ export function heroStep(state,job,dt) {
     h.knee=state.reduced?0:Math.max(0,h.knee-tick/riseTime);
     const lift=Math.min(1,Math.max(0,(h.knee-.09)/.52));
     const rate=pace*(1-(h.pushing?.1:.29)*back*back-lateral)*(1-.93*lift*lift*(3-2*lift));
-    const response=1-Math.exp(-tick*(h.recovery>.14&&h.pushing?2.25:h.pushing?7.5:state.reduced?34:x||z?13:19));
+    if(h.pushing){
+      distance+=pushCart(state,job,tick,other,x*rate,z*rate);
+      continue;
+    }
+    const response=1-Math.exp(-tick*(state.reduced?34:x||z?13:19));
     h.vx+=(x*rate-h.vx)*response;
     h.vz+=(z*rate-h.vz)*response;
-    const moved=advance(state,job,tick,other);
-    distance+=moved;
-    const open=h.pushing?0:1.29*across*(1-.91*back);
+    distance+=advance(state,job,tick,other);
+    const open=1.29*across*(1-.91*back);
     const turn=wrap(PI-h.yaw-open-h.bodyYaw);
-    if(h.pushing)pushCart(state,job,tick,moved,turn);
-    else h.bodyYaw+=Math.max(-6.1*tick,Math.min(6.1*tick,turn*(1-Math.exp(-tick*13))));
+    h.bodyYaw+=Math.max(-6.1*tick,Math.min(6.1*tick,turn*(1-Math.exp(-tick*13))));
   }
-  state.speed=h.free?Math.min(1,(distance+yielded)/Math.max(.0001,dt*pace)):0;
+  if(dt||!h.pushing)state.speed=h.free?Math.min(1,(distance+yielded)/Math.max(.0001,dt*pace)):0;
   if(state.speed>.01)state.heading=atan2(h.vx,h.vz);
   state.distance+=distance*units;
   // Count the involuntary step for gait but not as another command:
@@ -363,5 +394,6 @@ export function heroStep(state,job,dt) {
   h.front=(dx*sin(h.yaw)-dz*cos(h.yaw))/depth;
   h.occluded=state.lane<0;
   return state.speed>.01||h.keys.size>0||h.aim!=null||h.align||h.kick>.002||
-    Math.abs(h.turn)+Math.abs(h.tilt)>.002||(!h.pushing&&Math.abs(wrap(PI-h.yaw-h.bodyYaw))>.002);
+    Math.abs(h.turn)+Math.abs(h.tilt)>.002||
+    (h.pushing?!!(h.cartVx||h.cartVz||h.axis[0]||h.axis[1]):Math.abs(wrap(PI-h.yaw-h.bodyYaw))>.002);
 }

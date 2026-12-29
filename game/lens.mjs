@@ -123,7 +123,19 @@ export function createLens(canvas) {
     }
     if(z<.72||z>2.49||state.phase==='listen')return trackside(state);
     target.set(x,.385,z);
-    return frameAt(x+(x< -4.5?1.13:-1.13),.2,Math.min(3.1,z+.73),narrow?65:45);
+    // The low travelling shot can pass through the field cart. Swing it
+    // around the near corner, solving from position so a scrub is reversible.
+    const side=x< -4.5?1:-1;
+    const dx=(state.hero.cartX-x)*side, dz=state.hero.cartZ-z;
+    const distance=Math.hypot(dx,dz);
+    const angle=Math.atan2(dz,dx);
+    const arc=Math.asin(Math.min(1,.61/distance));
+    const desired=.573;
+    const limitAngle=dz>=0?Math.min(desired,angle-arc):Math.max(desired,angle+arc);
+    const turn=mix(limitAngle,desired,MathUtils.smoothstep(distance,1.96,2.48));
+    const eyeZ=Math.min(3.14,z+1.35*sin(turn));
+    if(eyeZ<.55)return trackside(state);
+    return frameAt(x+side*1.35*Math.cos(turn),.2,eyeZ,narrow?65:45);
   }
 
   function together(state) {

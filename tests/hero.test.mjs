@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { arrive, createShift, incident, respond } from '../game/shift.mjs';
 import { steer, stopPatrol } from '../game/patrol.mjs';
-import { enableHero, heroStep, engage, stepAway, faceGoal, objective, requestUse } from '../game/hero.mjs';
+import { enableHero, heroStep, engage, stepAway, faceGoal, objective, requestUse, stopHero } from '../game/hero.mjs';
 import { flightRecorder } from '../game/playback.mjs';
 
 function shift(challenge=false) {
@@ -265,6 +265,61 @@ test('the cart lags a push and coasts into the grip on release, independent of t
     endings.push(h.cartX);
   }
   assert.ok(Math.max(...endings)-Math.min(...endings)<.00001);
+});
+
+test('the wheels lag a side step and roll briefly to a stop inside the brake box',()=>{
+  let previous;
+  for(const fps of [40,60,80,120,240]){
+    const s=shift(),h=s.hero,job=incident(s);
+    respond(s,'dispatch');
+    respond(s,'cart');
+    faceGoal(s,job);
+    walk(s,[],1.5,fps);
+    assert.ok(engage(s,job));
+    walk(s,[],.5,fps);
+    const start=s.player/60,cart=h.cartX;
+    walk(s,['KeyA'],.1,fps);
+    const step=s.player/60-start;
+    assert.ok(step>.025&&h.cartX>cart&&h.cartX-cart<step-.01);
+    walk(s,['KeyA'],1.95,fps);
+    const release=h.cartX;
+    walk(s,[],.3,fps);
+    const stop=[h.cartX,h.cartZ];
+    assert.ok(h.cartX-release>.05&&h.cartX-release<.09);
+    walk(s,[],1,fps);
+    assert.deepEqual([h.cartX,h.cartZ],stop);
+    if(previous)assert.deepEqual(stop,previous);
+    previous=stop;
+    assert.ok(engage(s,job));
+  }
+});
+
+test('a glancing blow checks the load harder than the operator without losing the slide',()=>{
+  const s=shift(),h=s.hero,job=incident(s);
+  s.phase='walk';
+  s.route='cart';
+  s.lane=2.17*60;
+  Object.assign(h,{pushing:true,cartX:s.player/60+.87,cartZ:2.17,
+    cartYaw:Math.PI/2,bodyYaw:Math.PI/2,yaw:Math.PI/2});
+  steer(h,'KeyW',true);
+  steer(h,'KeyD',true);
+  for(let i=0;i<240;i++){
+    const {cartX,cartZ,hit}=h,z=s.lane/60;
+    heroStep(s,job,1/120);
+    const dx=h.cartX-s.player/60,dz=h.cartZ-s.lane/60;
+    assert.ok(Math.abs(dx*Math.cos(h.cartYaw)-dz*Math.sin(h.cartYaw))<1e-7);
+    assert.ok(Math.abs(Math.hypot(dx,dz)-.87)<.046&&h.cartZ<=3.07);
+    if(h.hit!==hit){
+      const recoil=120*(h.cartZ-cartZ),step=120*(s.lane/60-z);
+      assert.ok(step<-.15&&recoil<0&&recoil>step+.06);
+      assert.ok(120*(h.cartX-cartX)>.7);
+    }
+  }
+  assert.equal(h.hit,1);
+  stopHero(s);
+  const held=[h.cartX,h.cartZ,h.cartYaw,s.distance];
+  walk(s,[],1);
+  assert.deepEqual([h.cartX,h.cartZ,h.cartYaw,s.distance],held);
 });
 
 test('a rolling cart rebounds once into its operator instead of hammering a rack every frame',()=>{

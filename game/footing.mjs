@@ -148,6 +148,9 @@ export function createFooting() {
       const distance=delta.length();
       const catchUp=(1-step.phase)*distance/max(.001,room+distance);
       const rate=moving ? max(distance/max(.04,stride),catchUp) : dt/.23;
+      // Once the descending lug reaches the wet contact band, finish the
+      // roll in place. During a rise this pose is only a blend target.
+      const seated=step.phase>.55 && boot.lift*scale<.011 && !state.servicePose && !state.reduced;
       const next=step.phase+clamp(max(rate,abs(rotation)/.91),dt/.5,dt/.14);
       step.phase=next>1-1e-6 ? 1 : next;
       const t=step.phase, u=smoothstep(t,.1,1), arc=4*u*(1-u);
@@ -175,12 +178,12 @@ export function createFooting() {
       // Re-aim in flight, limiting late corrections when the stick reverses.
       step.aim.add(landing.sub(step.aim).clampLength(0,3.5*dt));
       step.toe+=clamp(turn(angle-step.toe),-6*dt,6*dt);
-      const nextAngle=lerp(step.angle,step.toe,u);
-      boot.angle+=clamp(turn(nextAngle-boot.angle),-14*dt,14*dt);
-      const point=step.from.clone().lerp(step.aim,u).addScaledVector(across,s*.021*arc);
       // Leave enough reach for the next support interval even if the stick
       // changed direction after this step was planned.
-      if (u>0) {
+      if (u>0 && !seated) {
+        const nextAngle=lerp(step.angle,step.toe,u);
+        boot.angle+=clamp(turn(nextAngle-boot.angle),-14*dt,14*dt);
+        const point=step.from.clone().lerp(step.aim,u).addScaledVector(across,s*.021*arc);
         const hip=center.clone().addScaledVector(across,s*.094*scale)
           .addScaledVector(direction,.109*pace*u);
         point.sub(hip).clampLength(0,scale*(.57-.31*u)).add(hip);

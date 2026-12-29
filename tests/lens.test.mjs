@@ -147,6 +147,27 @@ test('trackside does not back into a cabinet and fill the shot with the helmet',
   }
 });
 
+test('the low detail tracking shot keeps the parked cart off the sight line while passing B03',()=>{
+  const lens=createLens({clientWidth:1440,clientHeight:900});
+  const s=createCascade(false);
+  Object.assign(s,{phase:'walk',replayAngle:4,replaying:true,frozen:true,index:1});
+  const job=incident(s);
+  for(const sign of [1,-1]){
+    for(let n=0;n<=60;n++) {
+      const x=s.hero.cartX+sign*(n-30)/14;
+      s.player=x*60;
+      s.lane=64;
+      lens.follow(s,job,n/60,0);
+      const eye=lens.camera.position;
+      for(let j=0;j<=20;j++) {
+        const gap=Math.hypot(eye.x+(x-eye.x)*j/20-s.hero.cartX,
+          eye.z+(s.lane/60-eye.z)*j/20-s.hero.cartZ);
+        assert.ok(gap>.53||eye.y+(.385-eye.y)*j/20>1.1,'cart blocks the boots');
+      }
+    }
+  }
+});
+
 test('a service close-up keeps the union, gauge and wet contact on screen when scrubbing from either direction',()=>{
   const s=createShift(),job=incident(s);
   enableHero(s,job);
