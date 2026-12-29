@@ -21,7 +21,7 @@ function studio() {
     createBiquadFilter:()=>({...node(),frequency:param(),Q:param()}),createDelay:()=>({...node(),delayTime:param()})};
   const scene=createScene(ctx), state=createCascade(false,()=>.33);
   const band=hz=>starts.find(s=>s.out?.frequency?.value===hz)?.out;
-  const hiss=band(3940),body=band(370);
+  const hiss=band(3940),body=band(370),tyres=band(175).out.out;
   startRun(state);
   state.plant.role='partner';
   selectSite(state,2);
@@ -41,8 +41,51 @@ function studio() {
       phase:'walk',step:0,progress:0,wet:0,...pose});
     return render(state,.01);
   }
-  return {state,scene,frame,render,hiss,body};
+  return {state,scene,frame,render,hiss,body,tyres};
 }
+
+test('the trolley coasts independently, scrubs once on a loaded turn and never rattles on rejoin',()=>{
+  const {scene,render,tyres}=studio(),s=createShift();
+  s.phase='walk';
+  s.route='cart';
+  s.speed=1;
+  const h=s.hero={free:true,pushing:true,cartX:0,cartZ:2,cartYaw:0,cartVz:0,
+    vx:0,vz:0,bodyYaw:0,yaw:0,hit:0};
+  function roll(speed,turn=0) {
+    h.cartVx=speed;
+    h.cartX+=speed*.05;
+    h.cartYaw+=turn;
+    return render(s,.05).filter(source=>{
+      for(let n=source;n;n=n.out)if(n===tyres.out)return true;
+    });
+  }
+  assert.equal(roll(0).length,0);
+  s.distance=48;
+  assert.equal(roll(0).length,0);
+  assert.equal(tyres.gain.value,0);
+  s.speed=0;
+  roll(.7);
+  assert.ok(tyres.gain.value>0,'rolls after the boots stop');
+  h.vx=.7;
+  roll(.7,.06);
+  assert.ok(roll(.7,.06).length);
+  assert.equal(roll(.7,.06).length,0);
+  Object.assign(h,{contact:'cart',hit:1,kick:.6});
+  assert.ok(roll(.7).length);
+  assert.equal(roll(.7).length,0);
+  s.frozen=true;
+  h.hit++;
+  assert.equal(roll(.7,.3).length,0);
+  assert.equal(tyres.gain.value,0);
+  s.frozen=false;
+  assert.equal(roll(.7).length,0);
+  scene.gate(false,true);
+  scene.gate(true);
+  assert.equal(roll(.7).length,0);
+  h.pushing=false;
+  assert.equal(roll(0).length,0);
+  assert.equal(tyres.gain.value,0);
+});
 
 function panOf(node) {
   while(node&&!node.pan)node=node.out;

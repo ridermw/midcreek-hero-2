@@ -430,8 +430,8 @@ export function createScene(ctx,output=ctx.destination) {
   const crew=pan(hall), boots=[pan(crew,-.13),pan(crew,.13)];
   const cart=pan(crew,-.2), tyres=gain(cart,0);
   const spray=gain(tyres,0);
-  voice(tyres,175,-31,0,{q:1.5});
-  voice(tyres,740,-39,0,{q:1.7});
+  const rumble=voice(tyres,175,-31,0,{q:1.5});
+  const whirr=voice(tyres,740,-39,0,{q:1.7});
   voice(spray,3420,-34,0,{q:.64});
 
   const folds=new Float32Array([0,.15,.48,.29,.79,.54,.92,1,.52,.73,.41,.19,.32,.06,0]);
@@ -543,6 +543,66 @@ export function createScene(ctx,output=ctx.destination) {
     voice(out,pitch*3.71,level-12,.17,{delay:delay+.002});
     voice(out,random(2460,3940),level-5,.053,{q:1.1,attack:.001,delay});
     voice(out,pitch*2.28,level-7,.098,{q:4,delay:delay+random(.014,.032)});
+  }
+  const chatter=new Float32Array([0,1,.25,.07,.58,.13,.03,.36,.12,.02,0]);
+  let caster;
+  function stopWheels() {
+    if(!caster)return;
+    // Don't reopen a pending contact from before a stop or seek.
+    if(caster.shots)set(caster.shots.gain,0,.004);
+    caster=undefined;
+    set(tyres.gain,0,.004);
+    set(rumble,175);
+    set(whirr,740);
+  }
+  function rollCart(h,wet,elapsed,replay) {
+    const {cartX:x,cartZ:z,cartYaw:yaw,cartVx:vx,cartVz:vz,hit,vx:ux=0,vz:uz=0}=h;
+    const speed=Math.hypot(vx,vz);
+    const distance=caster?Math.hypot(x-caster.x,z-caster.z):0;
+    // Anchor a seek or a return; a jump is never a wheel revolution.
+    if(!caster||caster.replay!==replay||distance>.016+1.8*elapsed) {
+      stopWheels();
+      caster={x,z,yaw,hit,replay,arc:0,scrub:0,still:0};
+      return;
+    }
+    const turn=yaw-caster.yaw;
+    const angle=Math.abs(Math.atan2(Math.sin(turn),Math.cos(turn)));
+    const glance=hit>caster.hit&&h.contact==='cart'&&speed>.32;
+    caster.x=x;caster.z=z;caster.yaw=yaw;caster.hit=hit;
+    // Displays faster than the 120 Hz solver can repeat a pose.
+    const span=caster.still+elapsed;
+    caster.still=distance<1e-6?span:0;
+    if(!(speed>.018)||caster.still>=1/120) {
+      if(caster.shots)stopWheels();
+      return;
+    }
+    if(caster.still)return;
+    const shots=caster.shots??=gain(tyres);
+    const pace=Math.min(1,speed/1.32);
+    const load=Math.min(1,2.5*Math.hypot(ux-vx,uz-vz));
+    const arc=caster.arc+distance/.057;
+    set(tyres.gain,pace*(.84+.13*Math.cos(arc)+.21*load),.017);
+    set(rumble,115+64*pace+18*load,.036);
+    set(whirr,502+263*pace+126*load,.031);
+    // A glancing impact leaves the forks rattling along the open axis.
+    // Only a sustained change of bar bearing scrubs the planted rubber.
+    const scrub=clamp(caster.scrub+angle-.45*span,0,.16);
+    const braced=ux*vx+uz*vz>.7*speed*speed;
+    if(glance) {
+      const level=-27+6*(h.kick??0);
+      voice(shots,1840,level,.115,{q:5,shape:chatter,to:1180});
+      voice(shots,570,level-2,.102,{q:2.3,shape:chatter,delay:.009});
+    } else if(scrub>=.068&&!caster.squeak&&speed>.25&&braced) {
+      voice(shots,1150+220*load,-30,.102,{to:850,attack:.012,hold:.009});
+      voice(shots,2150,-34,.12,{q:15,to:1620,shape:folds});
+      caster.squeak=true;
+    } else if(arc>=2*Math.PI&&pace>.18&&braced) {
+      tread(shots,wet*pace,false);
+      voice(shots,random(184,232),-28,.083,{q:1.7});
+    }
+    caster.arc=arc%(2*Math.PI);
+    caster.scrub=scrub;
+    if(!scrub)caster.squeak=false;
   }
   function breaker(on,delay=0,out=rack) {
     clack(out,408,-21,delay);
@@ -958,6 +1018,7 @@ export function createScene(ctx,output=ctx.destination) {
     lastGridEvent=nextMix=0;
     previousFault=previousBeat=restoredAt=undefined;
     pushing=false;
+    stopWheels();
     effort=nextBreath=breathEnd=0;
     sole.fill(0);
   }
@@ -1163,7 +1224,8 @@ export function createScene(ctx,output=ctx.destination) {
         if(state.hero.contact==='cart') {
           voice(cart,137,level,.21,{q:2.3,to:73});
           clack(cart,749,level-2,.013);
-          clack(cart,1255,level-7,.062);
+          if(!state.hero.pushing||Math.hypot(state.hero.cartVx,state.hero.cartVz)<=.32)
+            clack(cart,1255,level-7,.062);
           voice(cart,313,level-11,.39,{q:13,delay:.04});
         }else{
           voice(crew,330,level-5,.13,{q:.76,to:130});
@@ -1380,8 +1442,8 @@ export function createScene(ctx,output=ctx.destination) {
     // Free travel continues before dispatch and after repair. A turn, a
     // blocked push or a menu phase change does not advance either axle.
     const walking=hero ? pace>.01 : phase==='walk' && (!state.reduced || !!state.patrol);
-    const rolling=hero ? !!hero.pushing : walking && state.route==='cart' && !state.collecting;
-    const load=hero ? pace*(rolling ? 1 : .84) : .51+.49*pace;
+    const guided=!state.hero && walking && state.route==='cart' && !state.collecting;
+    const load=hero ? pace*(hero.pushing ? 1 : .84) : .51+.49*pace;
     const exertion=walking ? load : .91*ramp(.025,.33,travel);
     effort+=(exertion-effort)*(1-Math.exp(-dt*(exertion>effort ? 3.2 : .53)));
     previousProgress=progress;
@@ -1393,20 +1455,22 @@ export function createScene(ctx,output=ctx.destination) {
     // The boot that was raised last frame is the one that just landed.
     if (footing) airborne=footing.at(-7)>footing.at(-2) ? 0 : 1;
     previousBeat=walking || hero ? beat : undefined;
-    // The 57 mm castors only turn after pickup.
-    const axle=(state.distance ?? cycle*82/(2*Math.PI))/(60*.057);
+    if(hero?.pushing&&running)rollCart(hero,wet,elapsed,!!state.replaying);
+    else stopWheels();
+    // The guided route still measures travel from its pickup marker.
+    const axle=guided?(state.distance ?? cycle*82/(2*Math.PI))/(60*.057):0;
     const turn=Math.floor(axle/(2*Math.PI));
-    if (rolling!==pushing) {
+    if (!state.hero && guided!==pushing) {
       clack(cart,216,-23);
       nextMix=0;
-    } else if (rolling && walking && turn>previousTurn) {
+    } else if (guided && turn>previousTurn) {
       tread(cart,wet*pace,false);
       voice(cart,random(187,241),-29,.083,{q:1.7});
       if (turn%2===0) clack(cart,random(285,341),-28,random(.014,.04));
       if (random(0,1)<.35) voice(cart,random(780,1020),-31,.087,{q:5,to:633,delay:.053});
     }
     previousTurn=turn;
-    pushing=rolling;
+    pushing=guided;
     if(state.partner||lead)relaySound(state,job,elapsed,dt);
 
     if (time<nextMix) return;
@@ -1458,7 +1522,7 @@ export function createScene(ctx,output=ctx.destination) {
     const breathLevel=15*(effort-1)-(fixed&&!walking ? 5 : 0)-(hero&&!visor ? 3 : 0);
     set(breath.gain,state.station==null ? db(breathLevel) : 0,.085);
     set(cart.pan,hero ? .38*Math.sin(relative) : clamp((state.offset?.[0] ?? -42)/180,-.42,.42));
-    set(tyres.gain,rolling && walking ? pace*(.92+.16*Math.cos(axle)) : 0,.026);
+    if(!state.hero)set(tyres.gain,guided ? pace*(.92+.16*Math.cos(axle)) : 0,.026);
     set(spray.gain,wet,.05);
 
     const work=working ? progress : 0;
@@ -1548,6 +1612,7 @@ export function createScene(ctx,output=ctx.destination) {
     const now=ctx.currentTime;
     fade(master.gain,open);
     if (!open) {
+      stopWheels();
       set(spill.gain,0,.009);
       set(runoff.gain,0,.009);
       frontTime=undefined;
@@ -1577,6 +1642,7 @@ export function createScene(ctx,output=ctx.destination) {
   function changeShift(state) {
     // The master is behind the pause gate here. Reset shared source sends
     // before opening it, rather than one render frame after the first note.
+    stopWheels();
     for(const source of playing)source.stop(ctx.currentTime);
     leaveLead();
     stopFront();

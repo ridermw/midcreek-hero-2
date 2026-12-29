@@ -151,10 +151,14 @@ export function createTracks(parent) {
       state.wet = max(state.wet, foot.wet);
     }
 
+    const h=state.hero;
+    const speed=h?.pushing ? hypot(h.cartVx,h.cartVz) : 0;
+    const moving=h ? h.free&&!state.patrol&&speed>.018 : walking&&state.route==='cart'&&!state.collecting;
+    const pressure=h&&moving ? min(1.1,.7*speed+.6*hypot((h.vx??0)-h.cartVx,(h.vz??0)-h.cartVz)) : 1;
     for (const wheel of wheels) {
       hub.setFromMatrixPosition(locate(wheel.node));
       const grounded = abs(hub.y-.057) < .012;
-      const rolling = grounded && walking && (state.hero ? state.hero.pushing : state.route === 'cart' && !state.collecting);
+      const rolling = grounded && moving;
       const dx = hub.x-wheel.x, dz = hub.z-wheel.z;
       const distance = hypot(dx, dz);
       if (!rolling || !wheel.rolling || distance > .6) {
@@ -171,7 +175,7 @@ export function createTracks(parent) {
         const x = wheel.x+sx/2, z = wheel.z+sz/2;
         const water=pickup(state,job,x,z);
         wheel.wet = max(wheel.wet,water);
-        if(water>.04)disturb?.(x,z,.39*water);
+        if(water>.04)disturb?.(x,z,.39*water*pressure);
         for (const foot of boots) if (foot.down && foot.wet) {
           const gap = hypot(x-foot.x, z-foot.z);
           wheel.wet = max(wheel.wet, .76*foot.wet*(1-smoothstep(gap, .22, .56)));
@@ -184,6 +188,8 @@ export function createTracks(parent) {
     }
   }
   function update(state,job,time,dt,disturb) {
+    if(wheels&&(state.replaying||state.frozen||state.station!=null||state.inspect!=null))
+      for(const wheel of wheels)wheel.rolling=false;
     if(!state.replaying)advance(state,job,time,dt,disturb);
     soles.show(state,time);
     tread.show(state,time);

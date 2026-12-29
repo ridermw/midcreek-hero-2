@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MathUtils, Scene, Vector3 } from 'three';
+import { MathUtils, Object3D, Scene, Vector3 } from 'three';
+import { createTracks } from '../game/tracks.mjs';
 import { createRig } from '../game/rig.mjs';
 import { createShift, incident } from '../game/shift.mjs';
 import { enableHero, heroStep, stepAway } from '../game/hero.mjs';
@@ -38,6 +39,40 @@ function technician(jo) {
 }
 
 const lugs=boots=>boots.flatMap(boot=>[-.063,.189].map(z=>boot.localToWorld(new Vector3(0,0,z))));
+
+test('wet tread follows the coasting hub, not a walking boot or a replay jump',()=>{
+  const floor=new Scene(),wheel=new Object3D(),tracks=createTracks(floor);
+  wheel.name='Tyre';
+  wheel.position.set(-.1,.057,.94);
+  floor.add(wheel);
+  const s=createShift(),job=incident(s);
+  s.hero={free:true,pushing:true,cartVx:1,cartVz:0,vx:0,vz:0};
+  s.speed=0;
+  let t=0;
+  const splashes=[];
+  function sweep(distance) {
+    wheel.position.x+=distance;
+    tracks.update(s,job,t+=.05,.05,(x,z,power)=>splashes.push(power));
+  }
+  sweep(0);
+  for(let i=0;i<3;i++)sweep(.05);
+  const marks=s.tyreMarks;
+  assert.equal(marks?.length,1);
+  assert.ok(Math.abs(marks[0].x+.04)<1e-6);
+  s.hero.vx=1;
+  sweep(.05);
+  sweep(.05);
+  assert.ok(splashes[1]<splashes[0]);
+  const live=s.tyreMarks;
+  s.replaying=true;
+  sweep(.2);
+  s.replaying=false;
+  sweep(.05);
+  s.speed=1;
+  s.hero.cartVx=0;
+  sweep(.15);
+  assert.equal(s.tyreMarks,live);
+});
 
 test('both technicians plant a heel or toe through strafing, reverse, turns and stopping',()=>{
   for (const jo of [true,false]) {
