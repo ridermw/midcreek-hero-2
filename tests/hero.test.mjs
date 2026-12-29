@@ -146,7 +146,7 @@ test('the cart stays behind until the handle is taken and the brake leaves it wh
   walk(state,[],.45);
   assert.equal(h.pushing,true);
   assert.equal(engage(state,job),false);
-  walk(state,['KeyA'],1.6);
+  walk(state,['KeyA'],2.08);
   assert.ok(h.cartX>pickup+1.8);
   assert.equal(objective(state,job).kind,'park');
   assert.equal(engage(state,job),true);

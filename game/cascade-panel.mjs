@@ -54,8 +54,8 @@ export function plantPanel(el,select,shed) {
       const site=list[i];
       const selected=site?state.index===i&&!site.done:plant.shed;
       const label=site?names[i]+(site.done?' ✓':site.step?' ½':''):plant.shed?'Restore':'Shed';
-      b.classList.toggle('risk',warning[i]);
-      b.classList.toggle('urgent',warning[i]&&urgent);
+      b.classList.toggle('risk',!!warning[i]);
+      b.classList.toggle('urgent',!!warning[i]&&urgent);
       b.classList.toggle('restored',!!site?.done);
       b.setAttribute('aria-pressed',String(selected));
       if(b.firstElementChild.textContent!==label)b.firstElementChild.textContent=label;

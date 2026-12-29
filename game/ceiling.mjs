@@ -291,6 +291,7 @@ function diffusers() {
 function strips(group, f) {
   // Probe plane 2.82 m above the rack centre, in linear HDR (surfaces.mjs).
   const battery = new Color(2.1, .86, .22), alarm = new Color(2.7, .23, .052);
+  const caution=new Color(8.7,2.59,.39), emergency=new Color(10.8,.79,.16);
   const lamps = diffusers();
   const matrix = new Matrix4(), tubes = [];
   for (let row = -2; row <= 2; row++) {
@@ -377,12 +378,14 @@ function strips(group, f) {
         if (stable) target.lerp(tube.white, reduced ? 1 :
           MathUtils.smoothstep(time - syncedAt - tube.delay, 0, .2));
       } else if(state.plant){
-        const {load,temp,sites,trip}=state.plant;
+        const {load,alert,sites,trip}=state.plant;
         const offline=!sites[2].step&&tube.bank===1;
-        if(trip)target.copy(tube.backup?alarm:battery).multiplyScalar(tube.backup?1:.019);
-        else if(offline)target.copy(tube.backup?battery:alarm).multiplyScalar(tube.backup?.83:.012);
-        else if(temp>=36&&tube.backup)target.lerp(alarm,Math.min(1,(temp-36)/3.5));
-        else target.multiplyScalar(tube.primary?.26+.74*load:load*load);
+        if(trip)target.copy(tube.backup?emergency:battery).multiplyScalar(tube.backup?.69:.025);
+        else if(tube.backup&&(offline||alert)) {
+          target.copy(caution).lerp(emergency,Math.min(1,alert*.34));
+          target.multiplyScalar(.66+.14*alert);
+        } else if(offline)target.multiplyScalar(tube.primary?.065:.006);
+        else target.multiplyScalar(tube.primary?.68+.32*load:load*load);
       } else if (state.phase==='listen') {
         target.multiplyScalar(tube.primary?.075:.018);
         if(tube.backup)target.setRGB(.95,2.01,2.77);

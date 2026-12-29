@@ -74,7 +74,7 @@ function luminaires(scene, compact, illumination) {
     const fire=job.type==='fire'?on:0;
     const sag=state.grid?.spin===0 ? 1-.19*smoothstep(state.grid.surge,15,57) : 1;
     const flash=(!storm||state.reduced)?0:storm.flash;
-    const base=state.plant?state.plant.trip?.25:.35+.65*state.plant.load-.18*power:
+    const base=state.plant?state.plant.trip?.22:.7+.3*state.plant.load-.045*power:
       listening?.49:storm ? .42+.62*storm.power-.137*storm.rain :
       circuit ? (.295+.705*circuit.energy)*sag : 1-.18*power-.17*fire;
     const intensity=base*(1-.57*scan)*(state.patrol ? .75 : 1);
@@ -116,10 +116,11 @@ function luminaires(scene, compact, illumination) {
       const [loop,fan]=p.sites;
       fault.position.set(state.jobs[0][1]*.8+.4,.57,.59);
       fault.color.setHex(0x64dcff);
-      fault.intensity=loop.done?0:loop.step?.12:.38;
-      bridge.position.set(state.jobs[1][1]*.8+.4,1.48,.59);
-      bridge.color.setHex(0xff7843);
-      bridge.intensity=fan.done?0:.23+Math.max(0,p.temp-27)*.057;
+      fault.intensity=loop.done||p.trip?0:loop.step?.09:.26;
+      const heat=Math.max(0,p.temp-27)/13;
+      bridge.position.set(state.jobs[1][1]*.8+.4,1.84,.48);
+      bridge.color.setHex(p.alert>=2?0xff5421:0xffb457);
+      bridge.intensity=fan.done||p.trip?0:.16+heat*.32;
     }
     if(fire && !scan && !boot) {
       bridge.position.set(x+.14,1.72,.41);
@@ -156,12 +157,18 @@ function luminaires(scene, compact, illumination) {
       fault.intensity=.5+(grid.bypass?.46:0)+grid.surge*.022;
     }
     for(let n=0;n<36;n++){
-      const distance=Math.abs((n%18)*.8-5.32-x);
+      const u=(n%18)*.8-5.32;
+      const distance=Math.abs(u-x);
       const pulse=boot && restored<2.8 ? Math.exp(-Math.abs(distance-restored*4.7)*1.8) : 0;
       color.setHex(fire?0xf17336:power?0x75ccfc:0x91dddb);
       if(circuit)color.setHex(circuit.energy<.25?0xffa246:0x6cfde4);
       const live=!storm||storm.live[Math.floor(n%18/6)];
-      ticks.setColorAt(n,color.multiplyScalar(live?.25+.46*power+.41*fire+1.56*pulse:.015));
+      if(state.plant?.alert) {
+        const {alert,trip}=state.plant;
+        color.setHex(alert>=3?0xff5123:0xffac35);
+        const sweep=state.reduced||trip?0:.21*Math.cos(u*1.24+time*4.86);
+        ticks.setColorAt(n,color.multiplyScalar(.24+.29*alert+sweep));
+      } else ticks.setColorAt(n,color.multiplyScalar(live?.25+.46*power+.41*fire+1.56*pulse:.015));
     }
     ticks.instanceColor.needsUpdate=true;
   };
@@ -332,9 +339,9 @@ export async function createStage(canvas,map,marker,context) {
   function resize() {
     const w=canvas.clientWidth,h=canvas.clientHeight;
     const pixels=w*h;
-    upper=Math.min(devicePixelRatio,2,Math.sqrt((compact?1980000:4620000)/pixels));
+    upper=Math.min(devicePixelRatio,2,Math.sqrt((compact?1130000:2880000)/pixels));
     lower=Math.min(upper,Math.max(.62,Math.sqrt(740000/pixels)));
-    ratio=Math.min(upper,Math.sqrt((compact?1130000:2880000)/pixels));
+    ratio=upper;
     frames=late=cool=0;
     renderer.setPixelRatio(ratio);
     renderer.setSize(w,h,false);
@@ -373,8 +380,7 @@ export async function createStage(canvas,map,marker,context) {
   }
   const indirect=indirectLight(scene,ceiling,cabinets);
   await yieldFrame();
-  if(bounce)await bounce.prepare(scene);
-  else await renderer.compileAsync(scene,lens.camera);
+  await bounce.prepare(scene);
   await yieldFrame();
   const textures=new Set();
   scene.traverse(({material})=>{
@@ -452,8 +458,7 @@ export async function createStage(canvas,map,marker,context) {
     if(search&&state.infrared){
       imager??=createImager(renderer,lens.camera);
       imager(scene,state);
-    } else if(bounce)bounce.draw(scene,damage.visible&&hall.visible?calls:null);
-    else renderer.render(scene,lens.camera);
+    } else bounce.draw(scene,damage.visible&&hall.visible?calls:null,state,job,time);
     const markerPosition=state.patrol?state.patrol.x*60:player;
     const selected=state.patrol?state.patrol.selected:inspect;
     const pilot=state.hero&&!state.patrol&&station==null&&inspect==null;

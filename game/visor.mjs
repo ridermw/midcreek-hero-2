@@ -135,5 +135,9 @@ export function createVisor(camera) {
     return !reduced&&(Math.abs(wrap(yaw-bearing))+Math.abs(pitch-dip)>.005||settling||Math.abs(lens-camera.fov)>.03);
   }
   function reset(){previous=null}
-  return {follow,reset};
+  function hold(){
+    const pose={bearing,dip,previous,time,spin,tilt};
+    return ()=>{({bearing,dip,previous,time,spin,tilt}=pose)};
+  }
+  return {follow,reset,hold};
 }

@@ -1,6 +1,6 @@
 import {
   DataTexture, FloatType, LinearFilter, LinearMipmapLinearFilter, MathUtils, MeshStandardMaterial,
-  PlaneGeometry, RedFormat, RepeatWrapping, RGBAFormat, Vector2, Vector3,
+  PlaneGeometry, RedFormat, RepeatWrapping, RGBAFormat, SRGBColorSpace, UnsignedByteType, Vector2, Vector3,
 } from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { unzlibSync } from 'three/addons/libs/fflate.module.js';
@@ -174,13 +174,18 @@ export function raisedFloor(scene, renderer, worn, compact) {
   const floorLight=new DataTexture(irradiance,width,height*rows.length,RedFormat);
   floorLight.magFilter=floorLight.minFilter=LinearFilter;
   floorLight.needsUpdate=true;
-  const canReflect = renderer.extensions.has('EXT_color_buffer_float');
+  const hdr = renderer.extensions.has('EXT_color_buffer_float');
   const floor = new Reflector(new PlaneGeometry(48, 48), {
     textureWidth: 1, textureHeight: 1, multisample: 0,
   });
   const mirror = floor.material;
   const refresh = floor.onBeforeRender;
   const texture = floor.getRenderTarget().texture;
+  // Reflector defaults to half-float. Set the format before its first bind.
+  if(!hdr) {
+    texture.type=UnsignedByteType;
+    texture.colorSpace=SRGBColorSpace;
+  }
   texture.generateMipmaps = true;
   texture.minFilter = LinearMipmapLinearFilter;
   const footprint = new Vector2();
@@ -260,7 +265,6 @@ export function raisedFloor(scene, renderer, worn, compact) {
         normal = normalize(mat3(viewMatrix)*vec3(slope.x,1.,slope.y));
     `).replace('#include <opaque_fragment>', `
         outgoingLight *= occlusion;
-        ${canReflect ? `
         vec2 uv = mirrored.xy/mirrored.w;
         uv += (.003*vec2(grain.r-.5,tracks.r-.5)+slope*.012)*(1.-slick);
         float grazing = pow(1.-clamp(dot(normal, normalize(vViewPosition)),0.,1.),5.);
@@ -274,7 +278,6 @@ export function raisedFloor(scene, renderer, worn, compact) {
         float glare = max(0.,dot(bounced,vec3(.213,.715,.072))-.85);
         bounced /= 1.+(.53-.19*polish)*(1.-slick)*glare;
         outgoingLight = mix(outgoingLight, min(bounced,vec3(9.)), gloss);
-        ` : ''}
         #include <opaque_fragment>`);
   };
   floor.material = surface;
@@ -285,15 +288,14 @@ export function raisedFloor(scene, renderer, worn, compact) {
   let last = -Infinity;
   let dirty = true;
   function resize(width,height) {
-    if(!canReflect)return;
     // Keep the film isotropic in portrait as well as landscape. Bound its
     // pixel cost independently of adaptive main-view resolution changes.
-    const scale=Math.min(1,devicePixelRatio*.67,Math.sqrt((compact?245760:648000)/Math.max(1,width*height)));
+    const scale=Math.min(1,devicePixelRatio*.67,Math.sqrt((compact||!hdr?245760:648000)/Math.max(1,width*height)));
     floor.getRenderTarget().setSize(Math.max(1,Math.ceil(width*scale)),Math.max(1,Math.ceil(height*scale)));
     dirty=true;
   }
   floor.onBeforeRender = function (...args) {
-    if (canReflect && dirty) {
+    if (dirty) {
       // The reflected camera inherits the layer mask on its first draw. Do
       // not let the coolant material sample the very target it is writing.
       const layers=args[2].layers;
@@ -320,7 +322,7 @@ export function raisedFloor(scene, renderer, worn, compact) {
       last = seconds;
     }
   }
-  return { update, resize, reflection:canReflect?{texture,matrix:mirror.uniforms.textureMatrix.value}:undefined };
+  return { update, resize, reflection:{texture,matrix:mirror.uniforms.textureMatrix.value} };
 }
 
 // Build a linear, high-dynamic-range light probe for the indoor metalwork.

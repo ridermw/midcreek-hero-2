@@ -91,6 +91,25 @@ test('the shoulder camera eases into and out of repair without a jump or a trip 
   }
 });
 
+test('exiting a cutaway restores the live service lens, including orbit and field of view',()=>{
+  const lens=createLens({clientWidth:1100,clientHeight:700});
+  const state=createShift(),job=incident(state);
+  enableHero(state,job);
+  state.player=job.target;
+  state.hero.free=false;
+  state.phase='repair';
+  lens.orbit(11,41);
+  for(let i=0;i<55;i++)lens.follow(state,job,i/60,1/60);
+  const {camera}=lens,eye=camera.position.clone(),rotation=camera.quaternion.clone(),fov=camera.fov;
+  lens.follow({...state,hero:{...state.hero,free:true},phase:'walk',player:-86,replaying:true,
+    replayAngle:2,frozen:true},job,.49,1/60);
+  assert.ok(eye.distanceTo(camera.position)>2);
+  lens.follow(state,job,55/60,1/60);
+  assert.ok(eye.distanceTo(camera.position)<.02);
+  assert.ok(rotation.angleTo(camera.quaternion)<.002);
+  assert.ok(Math.abs(camera.fov-fov)<.2);
+});
+
 test('trackside does not back into a cabinet and fill the shot with the helmet',()=>{
   const lens=createLens({clientWidth:1440,clientHeight:900});
   const state=createShift(),job=incident(state);

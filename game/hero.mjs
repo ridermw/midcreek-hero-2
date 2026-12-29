@@ -225,7 +225,8 @@ export function heroStep(state,job,dt) {
     // input ray on diagonals, just shorten the stride when backing up.
     const across=x*cos(h.yaw)+z*sin(h.yaw);
     const back=Math.max(0,z*cos(h.yaw)-x*sin(h.yaw));
-    const rate=pace*(1-(h.pushing?.1:.29)*back*back);
+    const lateral=h.pushing?.235*across*across:0;
+    const rate=pace*(1-(h.pushing?.1:.29)*back*back-lateral);
     const response=1-Math.exp(-tick*(h.recovery>.14&&h.pushing?2.25:h.pushing?7.5:state.reduced?34:x||z?13:19));
     h.vx+=(x*rate-h.vx)*response;
     h.vz+=(z*rate-h.vz)*response;

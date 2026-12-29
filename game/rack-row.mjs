@@ -166,7 +166,28 @@ function wireway(f, left, width) {
 // Each activity light has a different hold time. Brownouts shed the affected
 // branch; a boot ripples out from the switches rather than flashing the hall.
 function indicators(group, entries, rand) {
-  const pixels = new InstancedMesh(new PlaneGeometry(),new MeshBasicMaterial({toneMapped:false}),entries.length);
+  const cover=new MeshBasicMaterial();
+  cover.onBeforeCompile=shader=>{
+    shader.vertexShader='varying vec3 lensCoord;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      lensCoord=vec3(uv*2.-1.,step(.1,length(instanceMatrix[1].xyz)));
+    `);
+    shader.fragmentShader='varying vec3 lensCoord;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
+      vec2 q=abs(lensCoord.xy);
+      float rail=lensCoord.z;
+      float r=length(vec2(max(0.,2.*q.x-1.),q.y));
+      float edge=mix(r,q.x,rail);
+      float aa=clamp(fwidth(edge),.035,.65);
+      float core=1.-smoothstep(.6-aa,.93+aa,edge);
+      float diode=.5+.5*cos(lensCoord.y*119.38);
+      float ripple=(1.-smoothstep(.009,.065,fwidth(lensCoord.y)))*diode;
+      float glare=exp(-9.*dot(lensCoord.xy,lensCoord.xy));
+      outgoingLight=outgoingLight*(.12+core*(1.58+.87*glare+rail*ripple));
+      outgoingLight+=vec3(.041,.055,.067)*core*(1.-q.y);
+      #include <opaque_fragment>
+    `);
+  };
+  const pixels = new InstancedMesh(new PlaneGeometry(),cover,entries.length);
   const matrix = new Matrix4();
   const color = new Color();
   const white = new Color(0x9ddcff);
@@ -175,14 +196,14 @@ function indicators(group, entries, rand) {
   light.minFilter=light.magFilter=LinearFilter;
   const lamps = entries.map(({x,y,z,bay,section}, i) => {
     const long = section === 'rail';
-    matrix.makeScale(long ? .012 : .01, long ? .47 : .005, 1);
+    matrix.makeScale(long ? .012 : .013, long ? .47 : .0065, 1);
     matrix.setPosition(x,y,z);
     pixels.setMatrixAt(i, matrix);
     pixels.setColorAt(i, color.setHex(0x62ffe1));
     return {
       bay, section, address:4*(bay+6+16*Math.max(0,Math.min(6,Math.floor((y-.17)/.267)))),
       offset: rand()*20, period: .23+rand()*.91,
-      tint: new Color(long ? 0x336881 : rand()<.21 ? 0xffaf42 : rand()<.39 ? 0x55a6ff : 0x80efab),
+      tint: new Color(long ? 0x226b95 : rand()<.18 ? 0xffaf42 : rand()<.46 ? 0x3595ff : 0x48f59e),
     };
   });
   pixels.instanceColor.setUsage(DynamicDrawUsage);
@@ -226,6 +247,9 @@ function indicators(group, entries, rand) {
         if(rail&&site&&!p.trip) {
           color.setHex(site.done?0x61e4ae:site.step?0xffba52:0xff4628);
           level=site.done?1.3:1.95+.56*Math.sin(3.4*t+bay);
+        }else if(rail&&p.alert){
+          color.setHex(p.alert>=3?0xff371c:0xff9619);
+          level=.46+.46*p.alert;
         }
       } else if(state.storm) {
         const s=state.storm;
@@ -257,6 +281,7 @@ function indicators(group, entries, rand) {
       field[address]=Math.min(255,field[address]+Math.round(scale*color.r));
       field[address+1]=Math.min(255,field[address+1]+Math.round(scale*color.g));
       field[address+2]=Math.min(255,field[address+2]+Math.round(scale*color.b));
+      if(!rail)field[address+3]=Math.min(255,field[address+3]+Math.round(13*level));
     });
     pixels.instanceColor.needsUpdate = true;
     light.needsUpdate=true;

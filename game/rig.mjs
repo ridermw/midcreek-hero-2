@@ -2204,11 +2204,11 @@ export function createRig(scene) {
       if (plan) walkFoot(f,root,plan,gait.beat,velocity);
       footContact(f,root,contact);
     }
-    const bob = free ? .01*velocity+.02*Math.abs(side)+(.041+.023*side*side)*
+    const bob = free ? .01*velocity+.02*Math.abs(side)+(1-weight)*(.041+.023*side*side)*
       ease(.25,.69,legs[0].plant.distanceTo(legs[1].plant)/root.scale.x)
       : velocity*(.015+.018*(1-cos(2*cycle))+.017*(1-forward*forward));
     const transfer = free?.transfer ?? cos(cycle)*velocity*(plan?.first??1);
-    const support = walk || state.grid ? 0 : .27*(legs[0].lift-legs[1].lift);
+    const support = state.grid ? 0 : .27*(walk?weight:1)*(legs[0].lift-legs[1].lift);
     const effortShift=reach*(reduced?0:sin(state.progress*tau*1.5));
     const swayX = shift-(.033+.017*Math.abs(side))*transfer+.016*load+support+.013*effortShift;
     pelvis.position.set(swayX,lerp(.905-bob,.481,kneel)-.007*Math.abs(effortShift),

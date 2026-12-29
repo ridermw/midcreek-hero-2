@@ -9,6 +9,7 @@ const probeShader = `
   uniform sampler2D tubes;
   uniform sampler2D rackEmitters;
   uniform float bounceGain;
+  uniform vec2 rackDrive;
   uniform vec3 windowLight, sunlight;
   uniform vec3 shoulders, trolley;
   #ifdef ACCESS_FLOOR
@@ -53,16 +54,42 @@ const probeShader = `
     return texture2D(tubes,address).rgb*12.;
   }
 
+  #ifndef USE_ENVMAP
+  // On WebGL2 without renderable half floats, PMREM cannot run. These
+  // are the six cosine-weighted averages of the same hall probe. Blend
+  // by squared direction; the sharp strip reflections are added below.
+  vec3 diffuseProbe(vec3 n) {
+    vec3 horizontal=mix(vec3(.327,.423,.494),vec3(.379,.383,.384),step(0.,n.z));
+    vec3 vertical=mix(vec3(.130,.143,.153),vec3(1.083,1.189,1.265),step(0.,n.y));
+    vec3 w=n*n;
+    return w.x*vec3(.435,.476,.504)+w.y*vertical+w.z*horizontal;
+  }
+  #endif
+
+  // Alpha is the activity of the boards behind the grille. RGB includes
+  // the independent alarm rail. The gap at B10 has no emitters.
+  vec3 liner(vec4 feed,float bay) {
+    float bank=fract((bay+7.)*.61803);
+    vec3 circuit=mix(vec3(.039,.39,1.56),vec3(.034,1.17,.67),smoothstep(.62,.92,bank));
+    return feed.a*circuit*(.67+.68*bank)*rackDrive.x;
+  }
   vec3 aisleTransfer(vec3 p,vec3 n) {
-    if(p.z<-.13||p.z>2.15||p.x< -5.02||p.x>8.22||p.y>2.36)return vec3(0.);
-    // One measured cluster per three trays, including the vertical rail.
+    if(p.z<-.13||p.z>2.6||p.x< -5.02||p.x>8.22||p.y>2.56)return vec3(0.);
     vec2 uv=vec2((p.x+4.8)/12.8,(p.y-.17)/1.869);
+    float bay=floor(p.x/.8);
     float row=fract(uv.x*16.);
-    float gap=smoothstep(.0,.19,min(row,1.-row))+.29;
-    float falloff=1./(1.+p.z*p.z*9.);
-    float reach=1.-smoothstep(1.23,2.15,p.z);
-    float incidence=.32+.65*max(0.,n.z)+max(0.,n.y*(1.-.3*p.y)-n.z);
-    return texture2D(rackEmitters,uv).rgb*gap*falloff*reach*incidence*vec3(.46,.76,1.38);
+    float gap=.45+.55*smoothstep(.0,.17,min(row,1.-row));
+    float falloff=1./(1.+p.z*p.z*6.);
+    float reach=(1.-smoothstep(1.24,2.6,p.z))*(1.-smoothstep(2.16,2.56,p.y));
+    vec4 feed=texture2D(rackEmitters,uv);
+    vec3 light=feed.rgb*vec3(.62,.84,1.12)+liner(feed,bay);
+    float incidence=.29+.47*max(0.,n.z)+max(0.,n.y*(1.-.31*p.y)-n.z);
+    // Linear guide strips wash the toe board and cast short pools on
+    // the tiles. During a cut these run on the emergency circuit.
+    float foot=exp(-4.5*abs(p.z-.13)-8.*p.y);
+    vec3 escape=mix(vec3(1.,.21,.029),vec3(1.,.043,.008),smoothstep(.46,.98,rackDrive.y));
+    light+=escape*(2.9*rackDrive.y*foot);
+    return light*gap*falloff*reach*incidence;
   }
 
   #ifdef BACKLIT_TRAY
@@ -72,17 +99,16 @@ const probeShader = `
     float bay=floor(site.x/.8);
     float slot=floor((site.y-.16155)/.0889);
     vec2 source=vec2((bay+6.5)/16.,(floor(slot/3.)+.5)/7.);
-    vec3 feed=texture2D(rackEmitters,source).rgb;
-    float drive=dot(feed,vec3(.19,.64,.17));
+    vec4 feed=texture2D(rackEmitters,source);
     float vent=smoothstep(.03,.48,eye.z);
     vec2 behind=site.xy-eye.xy*(.023/max(.23,eye.z));
     float circuit=fract(sin(bay*9.79+slot*61.7)*334.56);
     vec2 cell=fract(vec2(behind.x*6.25,behind.y/.0889)+vec2(circuit,.14))-.5;
-    vec3 tint=mix(vec3(.064,.55,1.68),vec3(.04,1.05,.72),smoothstep(.79,.91,circuit));
+    vec3 tint=liner(feed,bay);
     float point=exp(-25.*dot(cell,cell));
-    float filament=.05+.26*point+.19*exp(-31.*cell.x*cell.x);
-    float window=smoothstep(.46,.59,circuit);
-    return tint*(drive*filament*aperture*vent*(.086+window));
+    float filament=.043+1.19*point+.38*exp(-31.*cell.x*cell.x);
+    float window=smoothstep(.39,.63,circuit);
+    return tint*filament*aperture*vent*(.046+window);
   }
   #endif
 
@@ -232,6 +258,7 @@ export function indirectLight(scene,ceiling,cabinets) {
   const shoulders=new Vector3(),trolley=new Vector3();
   const windowLight=new Vector3();
   const sunlight=new Vector3();
+  const rackDrive={value:[1,0]};
   const vest=scene.getObjectByName('High visibility vest');
   const cart=scene.getObjectByName('Field cart');
   const touched=new Set();
@@ -247,6 +274,7 @@ export function indirectLight(scene,ceiling,cabinets) {
       shader.uniforms.hallSH={value:texture};
       shader.uniforms.tubes={value:ceiling.radiance};
       shader.uniforms.rackEmitters={value:cabinets.light};
+      shader.uniforms.rackDrive=rackDrive;
       shader.uniforms.windowLight={value:windowLight};
       shader.uniforms.sunlight={value:sunlight};
       shader.uniforms.bounceGain=gain;
@@ -267,12 +295,22 @@ export function indirectLight(scene,ceiling,cabinets) {
         irradiance*=baseContact;
         reflectedLight.directDiffuse*=baseContact;
         vec3 rayOut=reflect(normalize(sampleSite-cameraPosition),worldN);
+        #ifndef USE_ENVMAP
+          float weight=.48*bounceGain;
+          vec3 env=diffuseProbe(worldN);
+          iblIrradiance+=PI*weight*env;
+          vec3 highlight=diffuseProbe(rayOut);
+          radiance+=weight*mix(highlight*.64,env,material.roughness*material.roughness);
+        #endif
         radiance+=bounceGain*lightingStrips(sampleSite,rayOut,material.roughness);
         #include <lights_fragment_end>`);
     };
   });
   return (level,state)=>{
     gain.value=level;
+    const p=state.plant;
+    rackDrive.value[0]=state.phase==='listen'?2.15:p&&!p.sites[2].step?1.62:.86;
+    rackDrive.value[1]=p?Math.max(p.sites[2].step?0:.34,p.alert/3):0;
     const storm=state.storm;
     const sun=storm?.rain??(state.grid?.85:.37);
     const flash=state.reduced?0:storm?.flash??0;
