@@ -323,13 +323,13 @@ export async function createStage(canvas,map,marker,context) {
   const tracks=createTracks(hall);
   const damage=new Group();
   hall.add(damage);
-  const calls=createIncidents(damage,floor.reflection,compact);
   const second=new Group();
   second.visible=false;
   hall.add(second);
   await yieldFrame();
   const lead=createRig(second,true);
   const leadTracks=createTracks(second);
+  const calls=createIncidents(damage,floor.reflection,compact);
   const scanner=createTracer(hall);
   const path=routeLines(hall);
   const limits=safetyMarks(hall);

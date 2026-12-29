@@ -90,7 +90,7 @@ surface.onBeforeCompile=function(shader) {
         vec3 spot=grainAt.xyz-damp.xyz;
         spot.y*=.64;
         soak=damp.w*(1.-smoothstep(.05,.16,length(spot)+.031*fleck+.059*(rubbed-.5)));
-        diffuseColor.rgb*=1.-soak*vec3(.54,.46,.37);
+        diffuseColor.rgb*=1.-soak*mix(vec3(.18,.13,.09),vec3(.56,.47,.39),max(cloth,leather));
       }
       if(textile<5.5) {
         diffuseColor.rgb*=1.+drape*(.17+.8*cloth+.4*leather);
@@ -221,7 +221,17 @@ surface.onBeforeCompile=function(shader) {
     `).replace('#include <roughnessmap_fragment>',`
       #include <roughnessmap_fragment>
       roughnessFactor=clamp(roughnessFactor+.115*fleck+.12*(rubbed-.46)+.17*nap+finish,.14,.98);
-      roughnessFactor=mix(roughnessFactor,.2,soak);
+      if(damp.w>0.) {
+        vec2 bead=pattern*177.;
+        float pick=fiberHash(floor(bead));
+        vec2 d=fract(bead)-.5+.39*(fract(pick*vec2(21.,33.))-.5);
+        float aa=clamp(.57*length(fwidth(bead)),.012,.39);
+        float cap=(1.-smoothstep(.051,.16+aa,length(d)))*smoothstep(.65,.89,pick);
+        float pearls=soak*cap*(1.-smoothstep(.17,.39,aa));
+        relief+=.61*pearls;
+        glint+=.52*pearls;
+        roughnessFactor=mix(roughnessFactor,.155,soak);
+      }
     `).replace('#include <normal_fragment_maps>',`
       #include <normal_fragment_maps>
       vec3 slope=vec3(dFdx(relief),dFdy(relief),0.);

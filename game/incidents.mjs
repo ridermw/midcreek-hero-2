@@ -375,8 +375,9 @@ const flight = (h, vy) => (vy + sqrt(vy * vy + 2 * gravity * h)) / gravity;
 // Follow the rubber, not the pelvis or the wetness carried out of the spill.
 function wetSteps(scene) {
   const crew = scene.parent?.getObjectByName('Technician') ?? scene;
-  const lugs = crew.getObjectsByProperty('name','Boot').flatMap(boot =>
-    [-.063,.189].map(offset => ({ boot, offset, point:new THREE.Vector3() })));
+  const partner=scene.parent?.getObjectByName('Relay lead');
+  const lugs = [crew,partner].flatMap(actor=>(actor?.getObjectsByProperty('name','Boot')??[]).flatMap(boot =>
+    [-.063,.189].map(offset => ({ boot, offset, point:new THREE.Vector3(), remote:actor===partner }))));
   const local = new THREE.Matrix4(), contacts = [];
   let lastStep;
   return (state, dt, reset) => {
@@ -390,6 +391,7 @@ function wetSteps(scene) {
     scene.updateWorldMatrix(true,false);
     local.copy(scene.matrixWorld).invert();
     for (const lug of lugs) {
+      if(lug.remote&&!state.partner){lug.down=undefined;continue}
       const {boot,offset,point,down} = lug;
       const {x,y,z} = point;
       boot.localToWorld(point.set(0,0,offset)).applyMatrix4(local);
@@ -615,11 +617,11 @@ function coolant(parent, kit) {
     seal.rotation.z = alternate ? -.18*(1-fit) : 0;
     const pressure = (1-close) * (state.plant?1:1 + .17 * strain) * sqrt(head/2.8);
     const impact=jet.update(t,pressure,state,bay);
-    if(!state.reduced&&!archive&&(pressure>.02||impact.speed>.02||state.wash?.bay===bay))
+    if(!state.reduced&&((!archive&&(pressure>.02||impact.speed>.02))||state.wash?.bay===bay))
       kit.wash.collect(state,t,dt,bay,x,jet,impact);
     const {range}=impact;
     landing.set(-.35 * range, .21 + 1.7 * range);
-    water.strength.value = impact.speed;
+    water.strength.value = jet.stop<impact.age?0:impact.speed;
     water.wear.value = state.plant ? (.46-shoreline(state.plant))/.13 : ramp(.25, 1, b) * (1 - .12 * errors);
     if (a >= .83 && fit < .64 && impact.speed<.02) {
       const age = Math.max(0,t%1.14-.18);
@@ -1103,7 +1105,7 @@ export function createIncidents(scene, reflection, compact) {
     seeds: Array.from({length:232}, () => ({a:random(), b:random(), c:random(), d:random()})),
     debris: particles(group, flow, sweeps*flakes+motes, tumble, flake, 2),
     sparks: particles(group, flow, 32, tracer, spark, 4, true),
-    drops: particles(group, flow, 308, trail, drop, 5),
+    drops: particles(group, flow, 384, trail, drop, 5),
   };
   const layers = [kit.debris, kit.sparks, kit.drops];
   const pool = [];

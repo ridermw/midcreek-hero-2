@@ -7,6 +7,7 @@ import { createShift, incident } from '../game/shift.mjs';
 import { createRig } from '../game/rig.mjs';
 import { createIncidents } from '../game/incidents.mjs';
 import { enableHero } from '../game/hero.mjs';
+import { createCascade, startRun } from '../game/cascade.mjs';
 
 test('scrubbing a closing jet restores launch samples without draining the live tail',()=>{
   const parent=new Group(),jet=createJet(parent,{value:0},false);
@@ -137,4 +138,75 @@ test('recording a deflected stream preserves the contact, but a repeated seek ca
   assert.equal(state.wash,last);
   draw(state,1.1,0);
   assert.deepEqual(at(),dry);
+});
+
+test('a second operator can catch the live leak without staining the first operator or the next shift',()=>{
+  const hall=new Scene(),damage=new Group(),other=new Group();
+  const player=createRig(hall),lead=createRig(other,true);
+  hall.add(other,damage);
+  const calls=createIncidents(damage);
+  const state=createCascade(false,()=>.25);
+  startRun(state);
+  const job=incident(state);
+  const partner=createShift(true);
+  enableHero(partner,job);
+  Object.assign(partner,{player:25,lane:44,phase:'walk'});
+  Object.assign(partner.hero,{bodyYaw:Math.PI,yaw:0});
+  state.partner=partner;
+  const damp=node=>node.getObjectsByProperty('name','Shin').some(m=>m.material.userData.damp?.w>.5);
+  for(let n=0;n<25;n++){
+    player.update(state,job,n/60,1/60);
+    lead.update(partner,job,n/60,1/60);
+    calls.update(state,job,n/60,1/60);
+  }
+  assert.ok(calls.jet.stop<.32);
+  assert.ok(damp(other));
+  assert.ok(!damp(hall.getObjectByName('Technician')));
+  other.visible=false;
+  const next=createShift();
+  calls.update(next,incident(next),1,1/60);
+  assert.equal(calls.jet.stop,1);
+  assert.ok(!damp(other));
+});
+
+test('fine spray from a live union leaves pinpricks on the actual moving grip and drains on release',()=>{
+  for(const jo of [true,false]){
+    const {state,draw,scene,job}=service();
+    state.player=job.target;
+    state.lane=64;
+    state.ponytail=jo;
+    state.hero.free=false;
+    state.phase='repair';
+    draw(state,0);
+    state.phase='work';
+    state.progress=.16;
+    const camera=flightRecorder();
+    camera.remember(state,0);
+    for(let k=1;k<=90;k++){
+      const t=k/60;
+      assert.equal(draw(state,t),1,'fine mist cannot turn off the main flow');
+      camera.remember(state,t);
+    }
+    const key=scene.getObjectByName('Valve key');
+    const damp=node=>node.material.userData.damp?.w??0;
+    assert.ok(damp(key)>.15,'dry key');
+    assert.ok(scene.getObjectsByProperty('name','Glove').some(node=>damp(node)>.15),'dry gloves');
+    assert.ok(scene.getObjectsByProperty('name',jo?'Rolled sleeve':'Long sleeve').some(node=>damp(node)>.15),'dry cuffs');
+    const prior=state.wash;
+    assert.ok(prior.mist.length>0&&prior.mist.length<80);
+    draw(state,1.5,0);
+    assert.equal(state.wash,prior);
+    state.progress=.87;
+    for(let k=91;k<=190;k++)draw(state,k/60);
+    assert.equal(state.wash.mist.length,0);
+    assert.ok(damp(key)>0);
+    camera.open(false);
+    const sample=camera.sample();
+    draw(sample.state,sample.time,0);
+    assert.deepEqual(sample.state.wash,prior);
+    assert.equal(state.wash.mist.length,0);
+    state.reduced=true;
+    draw(state,4);
+    assert.equal(damp(key),0);
+  }
 });
