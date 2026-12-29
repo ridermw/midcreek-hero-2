@@ -403,6 +403,8 @@ export function createHandset(camera) {
   mount(new T.Mesh(new T.PlaneGeometry(70.4, 88), glass), 0, 20, 21.95);
   const light = new T.MeshBasicMaterial({ ...foreground, toneMapped: false });
   const leds = mount(new T.InstancedMesh(new T.BoxGeometry(7.5, 3.6, 1.8), light, 4));
+  // Include instanced colour in the startup program, not on first Sample.
+  leds.setColorAt(0, new T.Color(0));
   for (let i = 0; i < 4; i++) leds.setMatrixAt(i, new T.Matrix4().makeTranslation((i - 1.5) * 10, 74, 21));
 
   let last, sample, tap, primary, draw = 0, sway = 0, bob = 0;

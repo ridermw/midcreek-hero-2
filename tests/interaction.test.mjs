@@ -31,6 +31,20 @@ test('one shaft follows the same clock at 30 Hz and 120 Hz',()=>{
   assert.ok(Math.abs(advance(30)-advance(120))<.001);
 });
 
+test('a reset lifts the transfer handle while a replacement filter slides down',()=>{
+  for(const [type,sign] of [['thermal',1],['power',-1]]){
+    const state=createShift(true,true,()=>.99);
+    state.index=state.jobs.findIndex(([kind])=>kind===type);
+    const drive=driveFor(incident(state));
+    for(let i=0;i<5;i++)driveStep(drive,.05);
+    const stop=drive.travel;
+    stroke(drive,0,-sign*.22,0);
+    assert.equal(driveStep(drive,.05),stop);
+    stroke(drive,0,sign*.22,0);
+    assert.ok(driveStep(drive,.05)>stop);
+  }
+});
+
 test('the observer can walk along the row, cannot cross a rack, and stops on pause',()=>{
   const state=createShift();
   const job=incident(state);

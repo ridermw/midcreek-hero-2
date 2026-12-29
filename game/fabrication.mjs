@@ -6,13 +6,7 @@ import {
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-// Keep surface wear, patch layouts and cable runs stable across frames and devices.
-export function seeded(seed) {
-  return () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-}
+export { seeded } from './random.mjs';
 
 export function painted(width, height, draw, color = true) {
   const canvas = document.createElement('canvas');

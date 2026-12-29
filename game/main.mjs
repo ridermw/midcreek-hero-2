@@ -244,7 +244,7 @@ function act(choice) {
   if(choice==='drive'&&animation?.drive){
     const drive=animation.drive;
     if(state.progress>=animation.band.start)releaseTool();
-    else stroke(drive,0,.15,1.4);
+    else stroke(drive,0,drive.kind==='lift'?-.15:.15,1.4);
     return;
   }
   if(state.patrol) {

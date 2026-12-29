@@ -3,7 +3,6 @@ import {
   MeshStandardMaterial, Quaternion, Vector3,
 } from 'three';
 import { bays } from './hall.mjs';
-import { createInserts } from './inserts.mjs';
 import { createDressing } from './dressing.mjs';
 import { fabricate, painted, seeded, stencil } from './fabrication.mjs';
 
@@ -152,11 +151,10 @@ function indicators(group, entries, rand) {
   };
 }
 
-export async function rackRow(group, worn, compact) {
+export function rackRow(group, worn, compact, inserts) {
   const f = fabricate(group);
   f.enamel.roughnessMap = worn;
   f.metal.roughnessMap = worn;
-  const inserts = await createInserts({compact});
   const dressing = createDressing(group,f,compact,onFloor);
   const leds = [];
   for (const bay of bays) {

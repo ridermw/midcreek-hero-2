@@ -2,15 +2,17 @@ const operations={
   'Close valve':['Turn','turn',.84],
   'Fit seal':['Tighten','turn',.98],
   'Clear vent':['Brush','sweep',1.25],
+  'Change filter':['Slide','pull',.86],
   'Spin up fan':['Drive','turn',1.02],
   'Use backup':['Pull','pull',.91],
+  'Reset feed':['Lift','lift',.91],
   'Boot switch':['Press','press',1.31],
   'Isolate rack':['Turn','turn',.98],
   'Suppress':['Press','press',.88],
 };
 
 export function driveFor(job) {
-  const [label,kind,speed]=operations[job.action];
+  const [label,kind,speed]=operations[job.solution]??operations[job.action];
   return {label,kind,speed,held:false,velocity:0,travel:0,effort:0,finish:false};
 }
 
@@ -44,6 +46,7 @@ export function stroke(drive,dx,dy,rotation) {
   if(drive.finish)return;
   const effort=drive.kind==='turn'?Math.abs(rotation)*.31:
     drive.kind==='sweep'?Math.hypot(dx,dy)*1.6:
-    drive.kind==='pull'?Math.max(0,dy)*3:Math.abs(dy)*.42;
+    drive.kind==='pull'?Math.max(0,dy)*3:
+    drive.kind==='lift'?Math.max(0,-dy)*3:Math.abs(dy)*.42;
   drive.effort=Math.min(.71,drive.effort+effort);
 }

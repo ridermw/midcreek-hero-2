@@ -16,6 +16,7 @@ import { fireOutput } from './plume.mjs';
 import { createArchitecture } from './architecture.mjs';
 import { finishPlant, lightProbe, raisedFloor, wear } from './surfaces.mjs';
 import { rackRow } from './rack-row.mjs';
+import { createInserts } from './inserts.mjs';
 import { createTracer } from './tracer.mjs';
 import { bouncePass } from './bounce.mjs';
 import { createSubstation } from './substation.mjs';
@@ -200,6 +201,7 @@ function yieldFrame() {
 export async function createStage(canvas,map,marker) {
   const compact=canvas.clientWidth<750||canvas.clientHeight<500;
   const renderer=new WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'});
+  const plates=createInserts({compact});
   renderer.shadowMap.enabled=true;
   renderer.shadowMap.type=PCFShadowMap;
   renderer.toneMapping=NeutralToneMapping;
@@ -213,6 +215,7 @@ export async function createStage(canvas,map,marker) {
   const lens=createLens(canvas);
   scene.add(lens.camera);
   const handset=createHandset(lens.camera);
+  await yieldFrame();
   lens.camera.layers.enable(1);
   const bounce=bouncePass(renderer,lens.camera,compact);
   const mainRow=new Group();
@@ -228,8 +231,6 @@ export async function createStage(canvas,map,marker) {
   await yieldFrame();
   const floor=raisedFloor(scene,renderer,worn,compact);
   await yieldFrame();
-  const cabinets=await rackRow(mainRow,worn,compact);
-  await yieldFrame();
   const looms=createUmbilicals(mainRow);
   const roof=new Group();
   scene.add(roof);
@@ -238,10 +239,13 @@ export async function createStage(canvas,map,marker) {
   await yieldFrame();
   const service=createService(structure);
   const handover=createHandover(scene);
+  await yieldFrame();
+  const cabinets=rackRow(mainRow,worn,compact,await plates);
   finishPlant(mainRow,worn,illumination);
   finishPlant(structure,worn,illumination);
   await yieldFrame();
   const crew=createRig(hall);
+  await yieldFrame();
   const tracks=createTracks(hall);
   const damage=new Group();
   hall.add(damage);
@@ -250,6 +254,7 @@ export async function createStage(canvas,map,marker) {
   const path=routeLines(hall);
   const alarm=beacon(marker,lens,canvas);
   const substation=createSubstation(scene);
+  await yieldFrame();
   let lastMap, current, upper, lower, ratio, frames=0, late=0, cool=0;
 
   function resize() {
@@ -372,8 +377,11 @@ export async function createStage(canvas,map,marker) {
   }
   function contact(state,job) {
     const remote=job.type==='fire';
-    const height={coolant:state.step?.46:.63,power:state.step?.96:1.21,thermal:1.48,fire:1.116};
-    return lens.project(remote?job.target/60-.23:job.bay*.8+.4,height[job.type],remote?.52:.238);
+    const slide=job.solution==='Change filter';
+    const h=slide?1.25-.39*smoothstep(state.progress,.17,.8):1.48;
+    const height={coolant:state.step?.46:.63,power:state.step?.96:1.21,thermal:h,fire:1.116};
+    const x=job.bay*.8+.4+(job.action==='Boot switch'?.187:0);
+    return lens.project(remote?job.target/60-.23:x,height[job.type],remote?.52:slide?.36:.238);
   }
   return {
     draw, resize, pickRack, contact, orbit:lens.orbit, home:lens.home,tug:looms.tug,
