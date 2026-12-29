@@ -1,6 +1,11 @@
 // Distances are in aisle coordinates. Each segment is parallel to a floor seam.
-export function journey(from, to, cart, parked=from) {
-  const points = cart ? [[from,64],[parked,64],[parked,130],[to,130],[to,64]] : [[from,64],[to,64]];
+export function journey(from, to, cart, parked=from, heavy=false, bypass=false) {
+  const aisle=bypass?159:130;
+  const pickupRoute=cart && from!==parked && bypass
+    ? [[from,64],[from,aisle],[parked,aisle],[parked,64]]
+    : [[from,64],[parked,64]];
+  const points=cart ? [...pickupRoute,[parked,aisle],[to,aisle],[to,64]]
+    : bypass ? [[from,64],[from,aisle],[to,aisle],[to,64]] : [[from,64],[to,64]];
   const legs = [];
   let distance = 0;
   for (let i=1; i<points.length; i++) {
@@ -11,8 +16,19 @@ export function journey(from, to, cart, parked=from) {
     legs.push({ u,v,du,dv,start:distance,length });
     distance += length;
   }
-  const pickup=cart?Math.abs(parked-from):0;
-  return { legs, pickup, cart, distance, duration: Math.max(520,distance * (cart ? 8 : 7.5)) };
+  const pickup=cart?Math.abs(parked-from)+(bypass&&from!==parked?2*(aisle-64):0):0;
+  const speed=cart ? .098 : heavy ? .087 : .111;
+  return { legs, pickup, cart, distance, duration: Math.max(570,distance/speed+(cart?420:320)) };
+}
+
+// Smooth ramp-up and braking, constant cruise velocity in the middle.
+export function stride(path, progress) {
+  const t=Math.max(0,Math.min(1,progress));
+  const ramp=Math.min(.36,(path.cart?420:320)/path.duration);
+  const rampDistance=u=>u*u*u*(1-.5*u/ramp)/(ramp*ramp);
+  const distance=t<ramp?rampDistance(t):t>1-ramp?1-ramp-rampDistance(1-t):t-ramp*.5;
+  const unit=Math.min(1,t/ramp,(1-t)/ramp);
+  return { ...travel(path,distance/(1-ramp)), speed:unit*unit*(3-2*unit) };
 }
 
 // The cart starts and finishes on the aisle side of the technician. Sweep the
@@ -36,11 +52,23 @@ export function travel(path, t) {
   const f = (d-leg.start)/leg.length;
   const facing = Math.sign(leg.du-leg.dv);
   const away = leg.du+leg.dv<0;
-  const cycle = d/61 * Math.PI*2;
+  const cycle = d/82 * Math.PI*2;
+  let heading=Math.atan2(leg.du,leg.dv);
+  if (path.legs.length>1) {
+    const index=path.legs.indexOf(leg);
+    for(const neighbor of [path.legs[index-1],path.legs[index+1]]) {
+      if (!neighbor) continue;
+      const edge=Math.max(leg.start,neighbor.start);
+      const shoulder=Math.min(22,leg.length/2,neighbor.length/2);
+      const u=Math.max(0,1-Math.abs(d-edge)/shoulder);
+      const turn=Math.atan2(neighbor.du,neighbor.dv)-heading;
+      heading+=Math.atan2(Math.sin(turn),Math.cos(turn))*u*u*(3-2*u)*.5;
+    }
+  }
   const collecting=path.cart && d<path.pickup;
   const offset=path.cart && !collecting?cartOffset(path,d):null;
   return { player:leg.u+leg.du*f, lane:leg.v+leg.dv*f, facing, away, cycle,
-    collecting, offset, distance:Math.max(0,d-path.pickup) };
+    collecting, offset, heading, distance:Math.max(0,d-path.pickup) };
 }
 
 export function pose(state, job) {

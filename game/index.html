@@ -3,20 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#162837">
+  <meta name="theme-color" content="#0c1b23">
   <title>Cel Shift | Midcreek Hero</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c1b23'/%3E%3Cpath d='M12 6h7L11 26H4zm10 0h7l-8 20h-7z' fill='%23ffcc52'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./panel.css">
 </head>
 <body>
-  <main>
+  <main aria-busy="true">
     <canvas id="hall" aria-label="Midcreek data hall. Use the dispatch controls below to reach the marked rack."></canvas>
+    <div id="beacon" aria-hidden="true" hidden><b>!</b><span></span></div>
+    <div id="loading" role="status">Powering up Hall 01</div>
     <section id="systems" class="panel" aria-label="Facility status">
-      <h1>CEL <em>SHIFT</em></h1>
+      <h1><svg viewBox="0 0 32 24" aria-hidden="true"><path d="M10 1h8L9 23H1zm11 0h9l-9 22h-9z"/></svg>CEL<span>SHIFT</span></h1>
       <div id="gauges"></div>
     </section>
     <aside class="panel" id="overview">
-      <strong>HALL 01</strong>
+      <strong>HALL 01 <span id="sector">ROW B</span></strong>
       <canvas width="320" height="150" id="map" aria-label="Rack row map. Blue marks your position."></canvas>
       <div class="row">
         <button id="out" aria-label="Zoom out">−</button>
@@ -25,10 +27,18 @@
       </div>
     </aside>
     <section class="panel" id="dispatch" aria-label="Dispatch">
-      <div id="message" aria-live="polite" aria-atomic="true"></div>
+      <div id="readout">
+        <div id="call"></div>
+        <div id="message" aria-live="polite" aria-atomic="true"></div>
+        <div id="meter" aria-hidden="true" hidden><i></i><b></b></div>
+      </div>
       <div class="row" id="actions"></div>
     </section>
     <nav id="tools" class="panel" aria-label="Shift tools">
+      <button id="scan" aria-label="Trace systems" title="Trace systems (T)" aria-pressed="false">
+        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M3 11V5h6m14 0h6v6M3 21v6h6m14 0h6v-6M2 17h8l4-8 5 14 3-6h8"/></svg>
+        <span>Trace</span>
+      </button>
       <button id="inspect" aria-label="Inspect racks" title="Inspect racks" aria-pressed="false">
         <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="3"/><path d="M16 20l4-4 11 11-4 4zM7 9h10v2H7zm0 5h10v2H7z"/></svg>
       </button>
@@ -40,10 +50,12 @@
       </button>
     </nav>
     <dialog id="settings" aria-labelledby="heading">
-      <h2 id="heading">Midcreek dispatch</h2>
-      <p>Follow the red alarm, choose a route and pick a tool for each clue. Use the magnifier to inspect racks or tour the facility. Blue marks your crew.</p>
-      <p><strong>Practice:</strong> four calls, unlimited retries.</p>
-      <p><strong>Challenge:</strong> six shuffled calls, 32 energy and two cart charges. Save the cart for heavy kits. Each repair step costs 1 energy, a mistake costs 2.</p>
+      <small>MID CREEK &nbsp; / &nbsp; OPERATIONS</small>
+      <h2 id="heading">Shift paused</h2>
+      <p>Follow the rack alarm, choose a route and use the readings to restore service. The magnifier opens inspection and the facility tour.</p>
+      <p id="advanced"><strong>Trace (T)</strong> reveals system flow. Tap a rack to sample its readings. Drag to orbit, use the wheel to zoom. Select the percentage to recenter.</p>
+      <p><strong>Precision:</strong> while working, tap Lock or press Space when the needle reaches the mint band. Optional, no penalty. Number keys choose actions.</p>
+      <p><strong>Practice:</strong> four calls, unlimited retries. <strong>Challenge:</strong> six calls, 32 energy and two cart charges. Each repair step costs 1 energy, a mistake costs 2.</p>
       <p id="record"></p>
       <button class="primary" id="resume" autofocus>Resume</button>
       <button id="practice">Restart practice</button>

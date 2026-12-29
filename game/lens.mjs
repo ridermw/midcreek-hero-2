@@ -1,0 +1,160 @@
+import { MathUtils, PerspectiveCamera, Vector3 } from 'three';
+
+const mix = MathUtils.lerp;
+const limit = MathUtils.clamp;
+const sin = Math.sin;
+
+// Long lens for dispatch. During the approach the camera descends into the
+// service aisle and settles beside the technician, keeping the work visible.
+export function createLens(canvas) {
+  const camera = new PerspectiveCamera(35, 1, .055, 65);
+  const aim = new Vector3();
+  const target = new Vector3();
+  const ray = new Vector3();
+  const stationTargets = [-5,0,5];
+  let yaw, pitch, radius, width, height, focus, lastStation;
+  let orbitX = 0, orbitY = 0;
+
+  function resize() {
+    width = canvas.clientWidth;
+    height = canvas.clientHeight;
+    camera.aspect = width/height;
+    camera.updateProjectionMatrix();
+    yaw = undefined;
+  }
+  resize();
+
+  function follow(state, job, seconds, dt) {
+    const {phase,station,inspect,reduced} = state;
+    const inspecting = inspect!=null;
+    const touring = station!=null;
+    const working = phase==='repair'||phase==='work';
+    const moving = phase==='walk';
+    const end = phase==='done'||phase==='clear';
+    const compact = camera.aspect<.82;
+    const fire = job.type==='fire';
+    const release=fire && state.step===1 && working;
+    const tx = (inspect??job.bay)*.8+.4;
+    const player = state.player/60;
+    const foot = state.lane/60;
+    const closing = moving ? MathUtils.smoothstep(state.progress,.74,.99) : Number(working);
+    const easing = reduced||yaw===undefined||(touring!==lastStation) ? 1 : 1-Math.exp(-dt*(moving?9.5:6.7));
+    const t = reduced ? 0 : seconds;
+    let azimuth = compact ? .45 : .57;
+    let elevation = .493;
+    let frame = 5.25;
+    let fov = 36;
+    target.set(mix(player,tx,.49),1.16,foot*.43);
+    if (touring) {
+      azimuth=.24;
+      elevation=.229;
+      frame=Math.max(height<540?7.49:6.15,5.85/camera.aspect);
+      target.set(stationTargets[station],1.84,-4.37);
+    } else if (inspecting) {
+      azimuth=.29;
+      elevation=.235;
+      frame=3.3;
+      target.set(tx,1.19,0);
+    } else if (state.scan&&!moving&&!working) {
+      azimuth=.22;
+      elevation=.81;
+      frame=6.05;
+      target.set(mix(player,tx,.64),.69,.83);
+    } else if (moving || working) {
+      const reachY = {coolant:.83, thermal:1.18, power:1.08, fire:1.06}[job.type];
+      const lead = Math.sin(state.heading??0)*.23*(state.speed??0);
+      const action = fire ? job.target/60-.22 : tx;
+      target.x=mix(player+lead, action+(fire?.18:.145),closing);
+      target.y=mix(1.03,reachY,closing);
+      target.z=mix(foot*.78,fire?.66:.24,closing);
+      azimuth=mix(.44,-.42,closing);
+      elevation=mix(.457,job.type==='coolant'?.288:.17,closing);
+      frame=mix(4.13,fire?3.11:2.87,closing);
+      fov=mix(36,39,closing);
+      if (fire) {
+        azimuth=mix(.43,-.11,closing);
+        target.x-=.112*closing;
+        if(release) {
+          const swing=phase==='work'?smoothRelease(state.progress):0;
+          const travel=tx-action;
+          const weight=mix(compact?.11:.26,.995,swing);
+          target.x=mix(action,tx,weight);
+          target.y=mix(1.09,1.31,swing);
+          target.z=mix(.57,.17,swing);
+          frame=mix(compact?3.94:Math.max(3.31,2+travel*.5),3.69,swing);
+          azimuth=mix(-.19,.41,swing);
+          elevation=mix(.223,.256,swing);
+        }
+      }
+    } else if (end) {
+      frame=4.69;
+      target.y=1.07;
+    } else if (phase==='route') {
+      elevation=.75;
+      azimuth=.31;
+      const routeX=job.target/60;
+      const pickup=state.cartCharges ? (state.parked??state.player)/60 : player;
+      const a=Math.min(routeX,player,pickup);
+      const b=Math.max(routeX,player,pickup);
+      target.x=(a+b)/2;
+      target.z=1.38;
+      target.y=.68;
+      frame=Math.max(5.72,(b-a+1.7)/camera.aspect);
+    }
+    if (!inspecting && !touring && !moving && !working) {
+      const span=Math.abs(player-tx);
+      frame=Math.max(frame,(span*.83+1.42)/camera.aspect);
+    }
+    if (compact && !touring) frame=Math.max(frame,working||inspecting?4.56:6.4);
+    if (height<520 && !touring) frame=Math.max(frame,working||inspecting?4.15:6.45);
+    const shift=height<520?-.031:compact?.002:-.04;
+    const distance=frame/(2*Math.tan(fov*Math.PI/360))/state.zoom;
+    const hand = (working&&!reduced?.00165:.00052);
+    const shock = reduced?0:state.shock*state.shock;
+    azimuth+=orbitX+hand*(sin(t*.87)+sin(t*2.39)*.25);
+    elevation=limit(elevation+orbitY+.0011*sin(1.43*t)+shock*.007*sin(t*26),.074,1.29);
+    azimuth=limit(azimuth, -1.23, 1.23);
+    target.y+=limit(frame*shift,-.25,.16);
+    yaw=mix(yaw??azimuth,azimuth,easing);
+    pitch=mix(pitch??elevation,elevation,easing);
+    radius=mix(radius??distance,distance,easing);
+    focus=mix(focus??fov,fov,easing);
+    aim.lerp(target,easing);
+    camera.fov=focus;
+    camera.updateProjectionMatrix();
+    const rf=radius*Math.cos(pitch);
+    // Stay on the aisle side of the exit doors and the first gallery.
+    const lateral=limit(sin(yaw)*rf,-6.67-aim.x,8.79-aim.x);
+    camera.position.set(aim.x+lateral,aim.y+sin(pitch)*radius,
+      aim.z+Math.sqrt(Math.max(.001,rf*rf-lateral*lateral)));
+    camera.lookAt(aim);
+    camera.updateMatrixWorld();
+    lastStation=touring;
+    state.soundDistance=Math.hypot(job.bay*.8+.4-player,foot);
+    state.soundPan=limit(((job.bay*.8+.4-player)*Math.cos(yaw)+foot*sin(yaw))/3,-1,1);
+    return Math.abs(yaw-azimuth)+Math.abs(radius-distance)+Math.abs(pitch-elevation)+aim.distanceTo(target)>.012;
+  }
+
+  function project(x,y,z) {
+    ray.set(x,y,z).project(camera);
+    return [(ray.x+1)*width*.5,(1-ray.y)*height*.5,ray.z];
+  }
+  function onRack(x,y) {
+    ray.set(x/width*2-1,1-y/height*2,.5).unproject(camera).sub(camera.position);
+    if(ray.z>=0)return;
+    const f=-camera.position.z/ray.z;
+    const h=camera.position.y+f*ray.y;
+    if (h<0||h>2.22)return;
+    return Math.floor((camera.position.x+f*ray.x)/.8);
+  }
+  function orbit(dx,dy) {
+    orbitX=limit(orbitX-dx*3/width,-1.16,.86);
+    orbitY=limit(orbitY+dy*1.8/height,-.4,.55);
+  }
+  function home() { orbitX=orbitY=0; }
+  return { camera, resize, follow, project, onRack, orbit, home };
+}
+
+function smoothRelease(progress) {
+  return MathUtils.smoothstep(progress, .025, .255);
+}

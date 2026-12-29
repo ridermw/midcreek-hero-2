@@ -12,7 +12,8 @@
     "test": "node --test"
   },
   "dependencies": {
-    "pixi.js": "8.15.0"
+    "pixi.js": "8.15.0",
+    "three": "0.184.0"
   },
   "devDependencies": {
     "esbuild": "0.25.12",

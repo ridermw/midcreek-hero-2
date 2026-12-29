@@ -49,20 +49,20 @@ function marker(c, working, zoom, height) {
   },Math.max(.85,.77/zoom));
 }
 
-function overview(map, player, target, fixed, selected) {
+export function overview(map, player, target, fixed, selected) {
   const c=map.getContext('2d');
   const { rect, oval }=pen(c);
-  rect(0,0,320,150,'#edf2f3');
+  rect(0,0,320,150,'#0c1c26');
   for(const i of bays) {
     const x=18+(i+6)*18;
     for (const y of [12,58,105]) {
-      rect(x,y,13,31,y===58? '#25b8a4':'#8295a3',ink,1.6);
-      for (let j=1;j<5;j++) rect(x+1,y+j*6,11,1,ink);
+      rect(x,y,13,31,y===58? '#64c6bc':'#304756','#132731',1.6);
+      for (let j=1;j<5;j++) rect(x+1,y+j*6,11,1,'#0c2430');
     }
   }
-  if (!fixed) rect(17+(target+6)*18,57,15,33,'#ff3a25',ink,2);
-  if (selected!=null) rect(15+(selected+6)*18,54,19,39,null,'#ce5800',4);
-  oval(15+(player/48+6)*18,97,8,8,'#159bee',ink,2);
+  if (!fixed) rect(17+(target+6)*18,57,15,33,'#ff6346','#ff9e66',2);
+  if (selected!=null) rect(15+(selected+6)*18,54,19,39,null,gold,4);
+  oval(Math.max(10,15+(player/48+6)*18),97,8,8,'#6ab5ff','#e1f5ff',2);
 }
 
 export function createWorld(canvas, map) {
@@ -177,7 +177,7 @@ export function createWorld(canvas, map) {
       }
     }
     destination={x:alarmX, y:alarmY, scale,pinX,pinY,left,top};
-    if(type==='fire') at(c,tx-75,ty+11,()=>consoleStand(c,fixed));
+    if(type==='fire') at(c,...project(target,32),()=>consoleStand(c,fixed));
     else at(c,tx+46,ty+87,()=>stool(c));
     if (!character.push) {
       const [cx,cy]=project(state.parked??player,64);
