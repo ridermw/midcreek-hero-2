@@ -8,6 +8,27 @@ Dispatch Jo or Max through a data hall, walk the aisles or switch to the technic
 
 These are in-game captures. Top: the original illustrated hall and the new 3D dispatch view. Bottom: working the valve in Visor and keeping the hall online during a storm.
 
+## Cloud build and playthrough
+
+The full build, asset bake, mobile touch playthrough and downloadable offline build run in GitHub Actions on a clean Linux runner. No local laptop, GUI editor, physical phone or hardware GPU is required. The source scene, reference artwork, light-bake script and generated light data are in this repository. CI regenerates the light data and verifies it matches the committed files.
+
+The reproducible CLI sequence is:
+
+```sh
+npm ci
+npm run bake:light
+npm test
+npm run build:preview
+npm run build
+npm run build:offline
+npx playwright install --with-deps chromium
+npm run test:browser
+```
+
+`npm run test:browser` serves the production-path build and plays all four Practice calls using touch taps in Chromium at 390×844 portrait and 844×390 landscape. It tests the WebGL2 hall under SwiftShader software rendering and the illustrated `?classic` Canvas variant, follows both foot and cart routes, repairs the systems, wins, retries and starts a fresh shift. It also opens the single-file offline build and completes a touch-only run. CI captures each variant and records browser, renderer, startup, JavaScript transfer, viewport and touch-mode details under `artifacts/captures/`. Captures distinguish SwiftShader/emulated touch from real hardware; WebKit, physical-device and live Pages checks remain separate evidence.
+
+The **Validate Cel Shift** workflow uploads the offline HTML as the playable `cel-shift-offline` artifact and uploads browser captures separately, each retained for seven days. The manual owner-gated Pages workflow remains an opt-in publish path; CI validation does not deploy or change Pages settings.
+
 ```sh
 npm ci
 npm run dev
