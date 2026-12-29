@@ -376,6 +376,9 @@ function strips(group, f) {
         if (tube.backup) target.copy(trip ? alarm : battery);
         if (stable) target.lerp(tube.white, reduced ? 1 :
           MathUtils.smoothstep(time - syncedAt - tube.delay, 0, .2));
+      } else if (state.phase==='listen') {
+        target.multiplyScalar(tube.primary?.075:.018);
+        if(tube.backup)target.setRGB(.95,2.01,2.77);
       } else if (fire || outage) {
         const local = Math.abs(job.bay * .8 + .4 - tube.x) < 2.6;
         target.multiplyScalar(fire ? .19 : local ? .006 : .56);

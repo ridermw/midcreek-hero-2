@@ -251,9 +251,10 @@ export function indirectLight(scene,ceiling,cabinets) {
     const storm=state.storm;
     const sun=storm?.rain??(state.grid?.85:.37);
     const flash=state.reduced?0:storm?.flash??0;
-    const evening=storm||state.grid?0:Math.max(0,1-state.index*.36);
+    const evening=storm||state.grid||state.echo?0:Math.max(0,1-state.index*.36);
     sunlight.set(8.2,5.14,2.92).multiplyScalar(evening);
     windowLight.set(.54-.34*sun+flash*3.6,.57-.29*sun+flash*4.2,.62-.17*sun+flash*5.1);
+    if(state.echo)windowLight.multiplyScalar(.32);
     vest.localToWorld(shoulders.set(0,.34,0));
     cart.localToWorld(trolley.set(0,.57,0));
   };

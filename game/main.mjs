@@ -18,6 +18,8 @@ import { flightRecorder, attachReview } from './playback.mjs';
 import { replayCapture } from './capture.mjs';
 import { duration as testDuration, probeAction, runPulse } from './thermal.mjs';
 import { probePanel } from './probe-panel.mjs';
+import { startEcho, nextEcho, listen, faceEcho } from './echo.mjs';
+import { echoPanel } from './echo-panel.mjs';
 
 const el = id => document.getElementById(id);
 let canvas = el('hall');
@@ -31,6 +33,7 @@ guided.checked=new URLSearchParams(location.search).has('guided');
 const gridPanel=switchboard(el,act);
 const watch=watchPanel(el,act);
 const probe=probePanel(el,act);
+const receivers=echoPanel(el,act);
 const recorder=flightRecorder();
 const review=attachReview(el,recorder,invalidate,leaveReview);
 const capture=replayCapture(el,recorder,invalidate);
@@ -84,7 +87,7 @@ const grips={
 };
 
 function gaugesFor(job) {
-  if(state.grid||state.storm||state.sweep)return;
+  if(state.grid||state.storm||state.sweep||state.phase==='listen')return;
   const meters=readings(state,state.patrol?.selected??state.inspect??job.bay);
   const key=meters.join();
   if (key===lastMeters) return;
@@ -264,7 +267,7 @@ function frame(time) {
     sample.state.frozen=elapsed===0;
     const easing=world.draw(sample.state,sample.time*1000,elapsed,dt);
     capture.draw(sample);
-    review(sample.state.sweep?{rack:'HUNT'}:sample.state.storm?{storm:true}:sample.state.grid?{grid:true}:sample.job);
+    review(sample.state.phase==='listen'?{rack:'ECHO'}:sample.state.sweep?{rack:'HUNT'}:sample.state.storm?{storm:true}:sample.state.grid?{grid:true}:sample.job);
     if(recorder.playing||easing)scheduled=requestAnimationFrame(frame);
     return;
   }
@@ -334,7 +337,8 @@ function frame(time) {
     controls();
     return;
   }
-  if(state.patrol)patrolControls(job);
+  if(state.phase==='listen')receivers(state,clock);
+  else if(state.patrol)patrolControls(job);
   else if(state.hero&&state.phase==='walk')pilotControls(job);
   const active=animation || walking || moving || state.storm?.remaining>0 || state.pulse>=0&&state.pulse<testDuration ||
     state.shock>0 || state.restoredAt!=null && clock-state.restoredAt<3.8;
@@ -355,6 +359,24 @@ function frame(time) {
 }
 
 function act(choice,bay) {
+  if(state.phase==='listen'){
+    if(choice==='listen'){
+      const event=listen(state,clock);
+      if(event==='blocked')return;
+      feedback(event);
+      if(event==='found'){
+        faceGoal(state,incident(state));
+        controls();
+        return;
+      }
+    }else if(choice==='face')faceEcho(state);
+    else if(choice==='lamp')state.hero.lamp=!state.hero.lamp;
+    else if(choice==='waves')state.echo={...state.echo,field:!state.echo.field};
+    else return;
+    receivers(state,clock,true);
+    invalidate();
+    return;
+  }
   if(state.sweep) {
     const event=probeAction(state,choice,bay);
     if(!event)return;
@@ -509,6 +531,7 @@ function act(choice,bay) {
     return;
   }
   if (choice==='again') {
+    if(state.echo)return startMode('echo');
     state = createShift(state.ponytail,state.challenge,Math.random,state.hunt);
     state.reduced=reduced.matches;
     assignHero();
@@ -516,7 +539,8 @@ function act(choice,bay) {
   } else if (choice==='crew') {
     state.ponytail=!state.ponytail;
   } else {
-    respond(state,choice);
+    if(choice==='next'&&state.echo)nextEcho(state);
+    else respond(state,choice);
     const { target }=incident(state);
     feedback(state.hint?'wrong':choice==='dispatch'?choice:state.phase);
     if (state.phase==='walk'&&!state.hero) {
@@ -555,9 +579,11 @@ function invalidate() {
 function controls() {
   const grid=Boolean(state.grid||state.storm);
   const searching=Boolean(state.sweep);
+  const listening=state.phase==='listen';
+  if(!listening)el('gauges').removeAttribute('aria-label');
   el('call').classList.remove('deficit');
   const patrol=Boolean(state.patrol);
-  if(state.hero)state.hero.free=['ready','route','walk','clear','done'].includes(state.phase);
+  if(state.hero)state.hero.free=listening||['ready','route','walk','clear','done'].includes(state.phase);
   const direct=inControl()&&(state.hero.free||state.phase==='repair');
   const piloting=Boolean(direct&&state.phase==='walk');
   const drive=animation?.drive;
@@ -565,20 +591,31 @@ function controls() {
   canvas.parentNode.classList.toggle('island',grid);
   canvas.parentNode.classList.toggle('watch',Boolean(state.storm));
   canvas.parentNode.classList.toggle('hunting',searching);
+  canvas.parentNode.classList.toggle('listening',listening);
   el('probe').hidden=!searching;
   canvas.parentNode.classList.toggle('patrol',patrol);
   canvas.parentNode.classList.toggle('piloting',piloting);
   el('move').hidden=!patrol&&!direct;
   el('crosshair').hidden=!patrol&&!(direct&&state.hero.free&&state.visor);
   if(!patrol)el('crosshair').classList.remove('found');
-  el('floor').hidden=grid||searching||canvas.dataset.renderer!=='webgl2';
+  el('floor').hidden=grid||searching||listening||canvas.dataset.renderer!=='webgl2';
   el('floor').disabled=Boolean(animation||setting||state.station!=null||piloting);
   el('floor').setAttribute('aria-pressed',String(patrol));
   el('visor').hidden=canvas.dataset.renderer!=='webgl2'||patrol||state.station!=null||state.inspect!=null;
   el('visor').setAttribute('aria-pressed',String(Boolean(state.visor)));
   el('scan').hidden=grid;
-  el('inspect').hidden=grid||searching;
+  el('inspect').hidden=grid||searching||listening;
   const scan=el('scan');
+  if(listening) {
+    scan.disabled=false;
+    scan.querySelector('span').textContent='Waves';
+    scan.setAttribute('aria-label','Acoustic field');
+    scan.title='Acoustic field (T)';
+    el('meter').hidden=true;
+    receivers(state,clock,true);
+    invalidate();
+    return;
+  }
   scan.querySelector('span').textContent=searching?'IR':'Trace';
   scan.setAttribute('aria-label',searching?'Infrared camera':'Trace systems');
   scan.title=searching?'Infrared camera (T)':'Trace systems (T)';
@@ -630,16 +667,16 @@ function controls() {
   const choosing=state.phase==='route'&&!inspecting&&!station;
   const reserve=short?` · Short ${-plan.margin}`:choosing?` · Need ${plan.minimum}`:'';
   const call=state.challenge?`Challenge · ${state.energy} energy · ${state.index+1}/${tasks}${reserve}`:
-    `${state.hunt?'Heat hunt':'Practice'} · Call 0${state.index+1} / 0${tasks}`;
+    `${state.echo?'Echo shift':state.hunt?'Heat hunt':'Practice'} · Call 0${state.index+1} / 0${tasks}`;
   el('call').classList.toggle('deficit',Boolean(short));
   el('call').textContent=station?'Facility tour':inspecting?state.scan?'Trace · Rack telemetry':'Rack inspection':setting?'Untimed precision':call;
   el('inspect').setAttribute('aria-pressed',String(inspecting || Boolean(station)));
   const dial=calibration(state);
   const workTools=job.choices.map(label=>[label,label]);
   if(untimed())workTools.push(['setpoint',state.prepared===false?'Setpoint':state.prepared+' '+dial.unit]);
-  const diagnosis=state.traced?job.telemetry:state.challenge||state.hunt?job.symptom:job.clue;
+  const diagnosis=state.traced?job.telemetry:state.measured?job.symptom:job.clue;
   const [title,description,buttons]=setting?[
-    'Choose a setpoint', state.challenge||state.hunt?job.symptom+' · '+dial.clue:dial.clue,
+    'Choose a setpoint', state.measured?job.symptom+' · '+dial.clue:dial.clue,
     [...dial.choices.map(n=>[String(n),n+' '+dial.unit]),['cancel','Back']],
   ]:station?[
     station.name,station.detail,[['previous','Previous'],['next','Next'],['return','Return']],
@@ -733,6 +770,7 @@ el('inspect').onclick=()=>{
   controls();
 };
 el('scan').onclick=()=>{
+  if(state.phase==='listen')return act('waves');
   if(state.sweep)return act('infrared');
   if(state.grid||state.storm)return;
   state.scan=!state.scan;
@@ -870,6 +908,7 @@ function bindScene() {
 function resetCamera() {
   world.home?.();
   if(state.patrol)resetPatrol(state,incident(state));
+  else if(state.phase==='listen')faceEcho(state);
   else if(inControl()&&state.hero.free)faceGoal(state,incident(state));
   zoom(1);
 }
@@ -881,7 +920,10 @@ function fallback() {
   el('beacon').hidden=true;
   el('advanced').hidden=true;
   el('travelPref').hidden=el('heroGuide').hidden=el('cartGuide').hidden=true;
+  el('echo').hidden=el('echoGuide').hidden=true;
   if(state.hero) {
+    if(state.phase==='listen')state.phase='ready';
+    state.echo=null;
     state.hero=null;
     state.lane=64;
     if(state.phase==='walk')arrive(state);
@@ -1011,7 +1053,7 @@ function startMode(mode) {
   recorder.clear();
   animation=null;
   setting=false;
-  state=createShift(state.ponytail,mode==='challenge',Math.random,mode==='hunt');
+  state=mode==='echo'?startEcho(state.ponytail):createShift(state.ponytail,mode==='challenge',Math.random,mode==='hunt');
   state.reduced=reduced.matches;
   if(mode==='grid'||mode==='drill'||mode==='storm') {
     if(mode==='storm')state.storm=createStorm();
@@ -1022,13 +1064,13 @@ function startMode(mode) {
     state.lane=64;
     feedback(state.phase+':entry');
   }
-  assignHero();
+  if(!state.echo)assignHero();
   menu.close();
   resetCamera();
   controls();
   el('actions').firstElementChild.focus({preventScroll:true});
 }
-for (const mode of ['practice','challenge','grid','drill','storm','hunt']) el(mode).onclick=()=>startMode(mode);
+for (const mode of ['practice','challenge','grid','drill','storm','hunt','echo']) el(mode).onclick=()=>startMode(mode);
 el('sound').onclick=()=>{
   sound=toggleSound();
   el('sound').setAttribute('aria-pressed',String(sound));
@@ -1081,9 +1123,9 @@ document.addEventListener('keydown',event=>{
         return;
       }
       if(key==='KeyR'||key==='KeyL')return act(key==='KeyR'?'face':'lamp');
-      if(key==='Space'&&state.phase==='walk'){
+      if(key==='Space'&&(state.phase==='walk'||state.phase==='listen')){
         event.preventDefault();
-        act('engage');
+        act(state.phase==='listen'?'listen':'engage');
         return;
       }
     }

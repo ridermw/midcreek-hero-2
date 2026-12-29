@@ -20,6 +20,7 @@ const cuts=['phase','index','step','route','collecting','station','inspect','sca
 // Capture that instant even at high frame rates, and never blend across it.
 function sameScene(a,b) {
   for(const key of cuts)if(a[key]!==b[key])return false;
+  if(a.echo!==b.echo)return false;
   if(a.sweep&&(a.pulse>b.pulse||a.pulse<0&&b.pulse>=0))return false;
   const p=a.patrol,q=b.patrol,g=a.grid,h=b.grid;
   if(a.history.length!==b.history.length || !!p!==!!q || !!g!==!!h)return false;

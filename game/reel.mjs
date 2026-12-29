@@ -40,7 +40,9 @@ export function reelMix(context,output) {
       }
     } else {
       if(previous) {
-        if(previous.phase==='hunt'&&phase==='ready')scene.play('precision',state,task);
+        if(phase==='listen'&&state.echo.pins.length>(previous.pins??0))scene.play('ping',state,task);
+        else if(previous.phase==='listen'&&phase==='walk')scene.play('found',state,task);
+        else if(previous.phase==='hunt'&&phase==='ready')scene.play('precision',state,task);
         else if(phase!==previous.phase)scene.play(phase==='route'?'dispatch':phase,state,task);
         if(errors>previous.errors)scene.play('wrong',state,task);
         if(attempted&&!previous.attempted)scene.play(state.precision?'precision':'miss',state,task);
@@ -49,7 +51,7 @@ export function reelMix(context,output) {
         if(probe||(sample!=null&&sample!==previous.sample)||(traced&&!previous.traced))scene.play('sample',state,task);
         else if(phase===previous.phase&&(scan!==previous.scan||infrared!==previous.infrared))scene.play('scan',state,task);
       }
-      previous={phase,errors,attempted,traced,scan,sample,pulse,infrared};
+      previous={phase,errors,attempted,traced,scan,sample,pulse,infrared,pins:state.echo?.pins.length};
       if(patrol?.speed>.02)listener={...state,phase:'walk',survey:true,route:'foot',cycle:patrol.cycle,speed:patrol.speed};
     }
     scene.update(listener,task,time,dt);

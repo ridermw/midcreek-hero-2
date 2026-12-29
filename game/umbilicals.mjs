@@ -338,8 +338,9 @@ class Pendant {
 }
 
 function fixturePlan(bay, original, state, job) {
-  const fixture = !state.sweep && bay === job.bay ? job.type :
-    (state.sweep ? null : state.jobs?.find(pair => pair[1] === bay)?.[0])
+  const hidden=state.sweep||state.phase==='listen';
+  const fixture = !hidden && bay === job.bay ? job.type :
+    (hidden ? null : state.jobs?.find(pair => pair[1] === bay)?.[0])
     ?? state.history?.find(item => item.bay === bay)?.type;
   if (fixture === 'power' || fixture === 'thermal') return fixture;
   return fixture === 'fire' || fixture === 'coolant' ? 'coolant' : original;
@@ -490,7 +491,7 @@ export function createUmbilicals(parent) {
       replaying = false;
     }
     // Resolve the shuffled fixtures once, including the ones awaiting service.
-    const layout=state.sweep?null:state.jobs;
+    const layout=state.sweep||state.phase==='listen'?null:state.jobs;
     if (shift !== state || jobs !== layout || !state.sweep&&(active !== job.bay || type !== job.type)) {
       jobs = layout;
       active = state.sweep?null:job.bay;

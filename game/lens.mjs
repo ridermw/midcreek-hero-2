@@ -180,7 +180,7 @@ export function createLens(canvas) {
     }
     const fire = job.type==='fire';
     const release=fire && state.step===1 && working;
-    const tx = (inspect??job.bay)*.8+.4;
+    const tx = phase==='listen'?state.player/60:(inspect??job.bay)*.8+.4;
     const player = state.player/60;
     const foot = state.lane/60;
     const closing = moving ? MathUtils.smoothstep(state.progress,.74,.99) : Number(working);

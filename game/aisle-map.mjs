@@ -1,6 +1,7 @@
 import { at, pen } from './ink.mjs';
 import { bays } from './hall.mjs';
 import { brakeZone } from './hero.mjs';
+import { locate, range, rowZ } from './echo.mjs';
 
 const left=x=>139+x*19;
 const top=z=>73+z*19;
@@ -19,6 +20,17 @@ export function aisleMap(map,state,job,fixed) {
   }
   const fire=!fixed&&job.type==='fire';
   if(fire)oval(left(job.bay*.8+.4),top(.11),40,40,'#fb643532','#ff714f',2);
+  if(state.phase==='listen') {
+    const {pins,field}=state.echo;
+    for(const [i,pin] of pins.entries()){
+      const accent=i?'#ffc359':'#65efdb';
+      const x=left(pin.x),z=top(pin.z),radius=19*range(pin);
+      if(field)oval(x,z,radius,radius,null,accent,2.8);
+      oval(x,z,5,5,accent);
+    }
+    const fix=locate(pins);
+    if(field&&fix!=null)oval(left(fix),top(rowZ),6,6,'#ffffff','#091b26',1.5);
+  }
   rect(left(-5.94)-6,top(.42)-5,12,10,fire?'#ffbf35':'#8fabb1');
   if(h.pushing) {
     const zone=brakeZone(job);

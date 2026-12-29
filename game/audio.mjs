@@ -1004,6 +1004,20 @@ export function createScene(ctx,output=ctx.destination) {
         voice(ui,1620,-25,.19,{q:1.8});
         pip(659,.025); pip(988,.112); break;
       case 'menu': clack(ui,485,-26); break;
+      case 'ping': {
+        const {pins}=state.echo;
+        const hz=pins.length===1?690:1035;
+        const delay=pins.at(-1).ms/1000;
+        clack(crew,330,-26);
+        voice(ui,hz,-27,.11,{attack:.006,to:hz*2});
+        voice(rack,hz*2,-23,.36,{delay,attack:.01,to:hz*.72});
+        voice(rack,hz*.5,-32,.48,{delay:delay+.069,q:3.8});
+        break;
+      }
+      case 'found':
+        pip(518,0,.2);pip(777,.079,.29);pip(1036,.14,.42);
+        voice(hall,177,-25,.34,{to:58,q:1.34});
+        break;
       case 'pluck':
         voice(crew,random(110,158),-28,.32,{to:88});
         voice(crew,random(980,1390),-33,.085,{q:1.7,to:453,delay:.014});
@@ -1138,7 +1152,17 @@ export function createScene(ctx,output=ctx.destination) {
       nextMix=0;
       previousFault=type;
     }
-    if (type && time>=nextDetail) nextDetail=time+detail(type,step);
+    if(type&&phase==='listen') {
+      const period=[1.14,.67,.94][state.index];
+      if(time>=nextDetail) {
+        const hz=[281,815,120][state.index];
+        const delay=(state.soundDistance??0)/343;
+        voice(rack,hz,-22,.32,{delay,q:5.6,to:hz*.81});
+        voice(rack,hz*2.09,-29,.21,{delay:delay+.084,q:4});
+        if(state.index===2)clack(rack,768,-26,delay+.167);
+        nextDetail=time+period;
+      }
+    }else if(type&&time>=nextDetail)nextDetail=time+detail(type,step);
     const working=phase==='work' && !state.reduced;
     const travel=working && dt>0 ? clamp((progress-(previousProgress??progress))/dt,0,2.1) : 0;
     const marks=working && contacts[job.solution];
@@ -1256,7 +1280,7 @@ export function createScene(ctx,output=ctx.destination) {
     // Make space in the exhaust bed near a live cabinet rather than
     // increasing the gain of the spray, bearing or entire room.
     const close=hero && type ? (1-shadow)*(1-ramp(.85,5.1,distance)) : 0;
-    const bed=focus ? .57 : phase==='work' ? .72 : 1-.13*effort;
+    const bed=phase==='listen'?.46:focus ? .57 : phase==='work' ? .72 : 1-.13*effort;
     set(air.gain,hero ? bed*db(-3.5-.75*close) : bed,.12);
     const wash=state.patrol ? clamp(.53+.225*distance,.72,1.39) : 1-.2*close;
     set(banks.gain,(1-.9*standby)*(state.station!=null ? .28 : listener?.occluded ? .64 : wash),.24);

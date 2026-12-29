@@ -306,7 +306,7 @@ export function rackRow(group, worn, compact, inserts) {
   return {
     light:lamps.light,
     update(state, job, time, restored, circuit) {
-      updatePatches(state.sweep?null:state.jobs);
+      updatePatches(state.sweep||state.phase==='listen'?null:state.jobs);
       lamps.update(state,job,time,restored,circuit);
     },
   };

@@ -1039,7 +1039,7 @@ export function createIncidents(scene, reflection, compact) {
       }
     }
     for (const item of state.history ?? []) if (item.bay !== job.bay) show(item, false);
-    show(job, true);
+    if(state.phase!=='listen')show(job, true);
     for (const layer of layers) layer.flush();
   }
   return { update, splashAt, get plume(){return kit.plume}, get jet(){return kit.jet} };

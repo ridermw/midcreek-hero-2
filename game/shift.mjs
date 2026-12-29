@@ -52,8 +52,8 @@ const variants={
   thermal:{step:0,label:'Change filter',other:['Clear vent','Spin up fan'],clue:'Inlet clear. The filter is clogged.'},
   power:{step:0,label:'Reset feed',other:['Use backup','Boot switch'],clue:'Primary feed ready. Backup locked out.'},
 };
-export function createShift(ponytail = true, challenge = false, random = Math.random, hunt = false) {
-  const jobs=challenge ? [...training, ['thermal',0], ['coolant',1]] : hunt ? huntJobs(random) : training;
+export function createShift(ponytail = true, challenge = false, random = Math.random, hunt = false, assignment = training) {
+  const jobs=challenge ? [...training, ['thermal',0], ['coolant',1]] : hunt ? huntJobs(random) : assignment;
   if (challenge) {
     for (let i=jobs.length-1;i>0;i--) {
       const j=Math.floor(random()*(i+1));
@@ -63,12 +63,13 @@ export function createShift(ponytail = true, challenge = false, random = Math.ra
     jobs.forEach(([type],i)=>{ jobs[i]=[type,locations[i]]; });
   }
   const order=jobs.map(()=>[random(),random()].map(value=>Math.floor(value*6)));
-  const alternate=jobs.map(([type])=>Boolean((challenge||hunt)&&variants[type]&&random()>=.5));
-  const signals=jobs.map(([type],i)=>measure(type,alternate[i],challenge||hunt?random:null));
+  const measured=challenge||hunt||assignment!==training;
+  const alternate=jobs.map(([type])=>Boolean(measured&&variants[type]&&random()>=.5));
+  const signals=jobs.map(([type],i)=>measure(type,alternate[i],measured?random:null));
   const state={
     jobs, index:0, step:0, errors:0, phase:'ready', player:-128,
     order,alternate,signals,
-    facing:1, cycle:0, progress:0, ponytail, zoom:1, hint:'', challenge, hunt,
+    facing:1, cycle:0, progress:0, ponytail, zoom:1, hint:'', challenge, hunt, measured,
     energy:challenge ? 32 : null, cartCharges:2, route:null, lane:64,
     history:[], scan:false, pressure:0, elapsed:0, jobErrors:0,
     precise:0, locked:0, precision:false, attempted:false, shock:0,
@@ -87,7 +88,7 @@ export function incident(state) {
   const solveVariant=variant&&variant.step===state.step;
   const clue=solveVariant?variant.clue:defaultClue;
   const solution=solveVariant?variant.label:action;
-  const measured=state.challenge||state.hunt;
+  const {measured}=state;
   const other=solveVariant?variant.other:measured&&type==='thermal'&&!state.step
     ? ['Change filter','Spin up fan'] : measured&&type==='coolant'&&state.step
       ? ['Tighten clamp','Start pump'] : distractors;
@@ -198,7 +199,7 @@ export function calibration(state) {
   const offset=value>=100?20:value<10?1:2;
   const choices=[value+offset,value+(value? -offset:2*offset)].map(n=>Math.round(n*10)/10);
   choices.splice(state.order[state.index][1-state.step]%3,0,value);
-  const clue=state.challenge||state.hunt?sample.rule:{
+  const clue=state.measured?sample.rule:{
     coolant:`Test at half of ${(value*2).toFixed(1)} bar.`,
     thermal:`Allow 4°C below the ${value+4}°C limit.`,
     power:'Two 240 V feeds in series.',

@@ -256,6 +256,12 @@ button.primary:hover:enabled { background-color: #ffdc80; }
 #settings #storm:hover, #settings #hunt:hover { background: #224958; }
 #storm svg, #hunt svg { color: var(--brass); }
 #settings #hunt svg { fill: none; }
+#settings #echo {
+  grid-column: 1/-1; align-content: center;
+  background: #14373e; border-color: #54bbab8c; color: var(--mint);
+}
+#settings #echo:hover { background: #224958; }
+#settings #echo svg { fill: none; color: var(--brass); }
 .pref, #settings summary {
   cursor: pointer; min-height: 44px; border-radius: 4px; font-size: .94rem;
   touch-action: manipulation; -webkit-tap-highlight-color: transparent;
@@ -518,6 +524,22 @@ button.primary:hover:enabled { background-color: #ffdc80; }
   box-shadow: 0 2px 7px #051216a0;
 }
 .patrol #hall { cursor: crosshair; }
+#gauges.acoustics { display: flex; flex-direction: column; gap: 4px; }
+#gauges.acoustics canvas { display: block; width: 100%; max-height: 54px; }
+#gauges.acoustics .ears { display: grid; grid-template-columns: auto 1fr 1fr auto; gap: 4px; margin: 0; }
+#gauges.acoustics .ears b { height: auto; background: none; color: #b1cdd2; font: 700 .69rem var(--mono); }
+#gauges.acoustics .ears i {
+  height: 6px;
+  background: linear-gradient(to right,#72e7d2 var(--level),#355164 var(--level));
+}
+#gauges.acoustics .ears i:first-of-type { transform: scaleX(-1); }
+.listening #actions button { min-width: 70px; min-height: 48px; }
+#actions [value=lamp][aria-pressed=true] { border-color: var(--brass); color: var(--brass); }
+@media (max-width: 820px), (max-height: 540px) {
+  .listening #actions button { min-width: 44px; }
+  #gauges.acoustics canvas { max-height: 29px; }
+  #gauges.acoustics { gap: 1px; }
+}
 #hall.pullable { cursor: grab; }
 #hall.pullable:active { cursor: grabbing; }
 #travelPref { margin-bottom: var(--gap); }
@@ -563,6 +585,11 @@ button.primary:hover:enabled { background-color: #ffdc80; }
   #gauges.switches > div { margin:0; height:11px; }
   #dispatch { gap: 7px; padding: 10px; }
   #actions button { min-height: 49px; }
+  .listening #overview .row { display: none; }
+  .listening #overview { height: 58px; padding: 4px; }
+  .listening #map { display: block; height: 100%; }
+  .listening #gauges.acoustics { gap: 1px; }
+  .listening #gauges.acoustics canvas { max-height: 30px; }
 }
 @media (max-width: 380px) and (min-height: 541px) {
   #dispatch { gap: 5px; padding: 8px; }

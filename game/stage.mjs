@@ -11,6 +11,7 @@ import { createLens, inAisle } from './lens.mjs';
 import { objective } from './hero.mjs';
 import { aisleMap } from './aisle-map.mjs';
 import { safetyMarks } from './safety-marks.mjs';
+import { echoField } from './echo-field.mjs';
 import { controlPoint, usesVisor } from './visor.mjs';
 import { createRig } from './rig.mjs';
 import { createTracks } from './tracks.mjs';
@@ -66,19 +67,20 @@ function luminaires(scene, compact, illumination) {
   const height={coolant:.51,power:1.16,thermal:1.47,fire:.99};
   return (state,job,time,dt,restored,scan,circuit,camera)=>{
     const {phase,step,shock,storm}=state;
-    const boot=phase==='clear'||phase==='done'||phase==='hunt';
+    const listening=phase==='listen';
+    const boot=phase==='clear'||phase==='done'||phase==='hunt'||listening;
     const on=circuit?0:boot ? Math.max(0,1-restored*1.2) : 1;
     const power=job.type==='power' && !step ? on : 0;
     const fire=job.type==='fire'?on:0;
     const sag=state.grid?.spin===0 ? 1-.19*smoothstep(state.grid.surge,15,57) : 1;
     const flash=(!storm||state.reduced)?0:storm.flash;
-    const base=storm ? .42+.62*storm.power-.137*storm.rain :
+    const base=listening?.49:storm ? .42+.62*storm.power-.137*storm.rain :
       circuit ? (.295+.705*circuit.energy)*sag : 1-.18*power-.17*fire;
     const intensity=base*(1-.57*scan)*(state.patrol ? .75 : 1);
     const easing=state.reduced||state.replaying?1:1-Math.exp(-dt*8);
     const x=job.bay*.8+.4;
     if(state.patrol?.lamp||inAisle(state)&&state.hero.lamp) {
-      const length=state.soundDistance??2;
+      const length=listening?3.7:state.soundDistance??2;
       lamp.position.copy(camera.position);
       if(!state.patrol&&!usesVisor(state))lamp.position.set(state.player/60,1.63,state.lane/60);
       lamp.position.y+=.07;
@@ -102,6 +104,12 @@ function luminaires(scene, compact, illumination) {
     bridge.position.set(x,1.41,.8);
     bridge.color.setHex(0xa1eaff);
     bridge.intensity=scan*.91;
+    if(listening&&state.echo.pins.length){
+      const pin=state.echo.pins.at(-1);
+      bridge.position.set(pin.x,.19,pin.z);
+      bridge.color.setHex(state.echo.pins.length===1?0x69ffec:0xffb547);
+      bridge.intensity=.12+.26*(state.reduced?0:Math.max(0,1-(time-pin.time)*1.9));
+    }
     if(fire && !scan && !boot) {
       bridge.position.set(x+.14,1.72,.41);
       bridge.color.setHex(0xff5421);
@@ -292,6 +300,7 @@ export async function createStage(canvas,map,marker,context) {
   const scanner=createTracer(hall);
   const path=routeLines(hall);
   const limits=safetyMarks(hall);
+  const echo=echoField(hall);
   const alarm=beacon(marker,lens,canvas);
   const substation=createSubstation(scene);
   const buffer=createBufferBank(scene);
@@ -365,6 +374,7 @@ export async function createStage(canvas,map,marker,context) {
     const search=state.sweep;
     // Keep the alarm, dimmed lamps and fault geometry latent until tagged.
     if(search)Object.assign(job,{bay:inspect,type:'thermal'});
+    if(phase==='listen')Object.assign(job,{bay:-30,type:'thermal'});
     const fixed=phase==='clear'||phase==='done'||state.grid?.phase==='stable';
     const time=reduced?0:ms/1000;
     const restored=fixed?reduced?10:Math.max(0,time-(state.restoredAt??time)):Infinity;
@@ -411,6 +421,7 @@ export async function createStage(canvas,map,marker,context) {
     }
     path(state,job);
     limits(state,job,time);
+    echo(state,time,canvas.height);
     alarm.position(state,job);
     current=job.bay;
     if(search&&!state.replaying) {
@@ -426,10 +437,11 @@ export async function createStage(canvas,map,marker,context) {
     const selected=state.patrol?state.patrol.selected:inspect;
     const pilot=state.hero&&!state.patrol&&station==null&&inspect==null;
     const key=[Math.round(markerPosition),job.bay,fixed,selected,!!search,state.grid?.event,state.storm?.live.join(''),
+      phase==='listen'&&state.echo.pins.length,phase==='listen'&&state.echo.field,
       pilot&&Math.round(state.lane),pilot&&Math.round(state.hero.yaw*32),pilot&&state.collecting,
       pilot&&state.hero.pushing,pilot&&Math.round(state.hero.cartYaw*20)].join('/');
     if (lastMap!==key) {
-      if(pilot)aisleMap(map,state,job,fixed);
+      if(pilot)aisleMap(map,state,job,fixed||phase==='listen');
       else overview(map,markerPosition,job.bay,fixed||circuit||search,selected,state.grid||state.storm);
       lastMap=key;
     }
