@@ -16,7 +16,24 @@ The Pixi renderer is loaded only after selecting it. The game has touch controls
 
 ## Static build
 
-`npm run build` writes a GitHub Pages-compatible site rooted at `/midcreek-hero-2/`. Pull requests validate both the disabled build and the enabled preview build without publishing either. The repository owner can run **Validate renderer shootout** with `enable_preview` checked to create a downloadable static preview artifact that expires after seven days.
+`npm run build` writes a GitHub Pages-compatible site rooted at `/midcreek-hero-2/`. Pull requests validate the disabled build, enabled preview build and browser playthrough without publishing either. A repository owner can dispatch **Validate renderer shootout** with `enable_preview` checked to create a seven-day downloadable static preview artifact. Pull-request and owner-preview artifacts contain the playable `dist/` site plus browser captures and measurements. The separate Pages workflow is manual-only, owner-gated and requires an explicit `deploy` opt-in; it has not been run, and Pages settings are not changed.
+
+## Reproducible cloud test loop
+
+The project is fully sourced in this repository: gameplay and its vector scene are code, the Cel Shift concept art is checked in as design reference, and `package-lock.json` pins the build and browser-test dependencies. The scene uses code-drawn assets, so no GUI editor or image-conversion step is required. The build, test and preview need no backend or hardware GPU. From a clean Linux checkout, reproduce the CI build and touch run with:
+
+```sh
+npm ci
+npm test
+npm run build
+npm run build:preview
+npx playwright install --with-deps chromium
+npm run test:browser
+```
+
+The browser test serves the preview build at the production subpath, then uses headless Chromium with SwiftShader software WebGL and emulated touch at 390×844 portrait and 844×390 landscape. For both Canvas and Pixi it taps through start, the short foot route, repair, retry on the longer cart route, and reset; it checks for page errors and overflow, saves one winning screenshot per renderer/orientation, and writes the run conditions and renderer readouts to `artifacts/captures/metrics.json`. These are repeatable software-emulation results, not physical-device, hardware-GPU, WebKit, or live Pages evidence.
+
+GitHub Actions runs this same browser script on pull requests and uploads the playable preview build and captures as a seven-day artifact. To create a manual owner-only build artifact without deployment, dispatch **Validate renderer shootout** with `enable_preview` checked, then download `cel-shift-shootout-preview` from that workflow run. To publish, the separate **Publish Cel Shift preview to Pages** workflow requires the repository owner to opt in with `deploy` checked.
 
 ## Comparison notes
 

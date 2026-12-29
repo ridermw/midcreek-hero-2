@@ -29,6 +29,17 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run build:preview
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cel-shift-playable-build-and-captures
+          path: |
+            dist/
+            artifacts/captures/
+          if-no-files-found: error
+          retention-days: 7
 
   owner-preview:
     if: github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && inputs.enable_preview
@@ -42,9 +53,14 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build:preview
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: cel-shift-shootout-preview
-          path: dist/
+          path: |
+            dist/
+            artifacts/captures/
           if-no-files-found: error
           retention-days: 7

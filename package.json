@@ -8,12 +8,14 @@
     "build": "vite build",
     "build:preview": "VITE_ENABLE_SHOOTOUT=true vite build",
     "preview": "vite preview --host 0.0.0.0",
-    "test": "node --test"
+    "test": "node --test",
+    "test:browser": "node scripts/playthrough.mjs"
   },
   "dependencies": {
     "pixi.js": "8.15.0"
   },
   "devDependencies": {
+    "playwright": "1.66.1",
     "vite": "6.4.6"
   }
 }
