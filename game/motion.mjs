@@ -88,7 +88,7 @@ export function pose(state, job) {
   const hip = -61 + kneel*34 + (walk ? 2.4*Math.cos(2*cycle) : 0);
   const lean = (push ? 9 : 0) + reach*(low ? 16 : high ? 3 : 7);
   const shoulders = [lean, hip+ (low ? reach*10 : 0)-34];
-  const tool = working ? job.solution : null;
+  const tool = working ? job.action??job.solution : null;
   const hands = [[17+Math.sin(cycle)*17,hip+5],[-13-Math.sin(cycle)*17,hip+7]];
   if (push) {
     // Both the bar and the two grips use the same endpoints, even on a lane change.

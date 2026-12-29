@@ -1,0 +1,166 @@
+import {
+  AdditiveBlending, Color, CylinderGeometry, Group, InstancedMesh, Matrix4,
+  Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, ShaderMaterial,
+  Vector3,
+} from 'three';
+import { fabricate, stencil } from './fabrication.mjs';
+
+const rails=[0xffa949,0x6ce9cb,0x7ebdff];
+const up=new Quaternion().setFromAxisAngle(new Vector3(1,0,0),-Math.PI/2);
+const black=0x16272d,grey=0x61727a;
+
+function trench(group) {
+  const f=fabricate(group);
+  const steel=f.metal;
+  f.box(0,-.584,1.81,11.91,.075,1.67,0x42505b);
+  for(const z of [1.037,2.573]) {
+    f.box(0,-.306,z,12.12,.612,.081,black);
+    f.box(0,.03,z,12.1,.048,.051,0x768990,steel);
+  }
+  for(const x of [-5.9,5.9])f.box(x,-.322,1.8,.065,.647,1.6,black);
+  for(let j=-7;j<=7;j++) {
+    const x=j*.8;
+    f.box(x,-.452,1.81,.071,.074,1.54,grey,steel);
+    for(const z of [1.142,2.468]) {
+      f.box(x,-.221,z,.07,.463,.069,grey);
+      f.box(x,-.022,z,.134,.044,.112,0x9bafba);
+    }
+    if((j+1)%3===0) f.box(x,-.132,1.8,.04,.041,1.52,grey,steel);
+  }
+  for(let i=0;i<3;i++){
+    const z=1.346+.45*i;
+    const tint=[0xb46d21,0x168d86,0x235e9c][i];
+    for(const dz of [-.133,0,.133]){
+      f.pipe([-5.895,-.329,z+dz],[5.895,-.329,z+dz],.058,dz===0?tint:black,f.enamel);
+    }
+    for(let j=-3;j<=3;j++){
+      const x=j*1.6;
+      f.box(x,-.325,z,.082,.172,.416,grey,steel);
+      f.box(x,-.227,z,.036,.019,.354,0x364750);
+    }
+    for(const end of [-1,1]){
+      const x=5.47*end;
+      f.body(x,-.269,z,.682,.356,.396,0x40515a);
+      f.box(x,-.081,z,.609,.028,.328,0x13252b);
+      f.panel(x,-.06,z,.371,.224,new MeshStandardMaterial({
+        map:stencil('ABC'[i],'#142433',['#ffb356','#65edd9','#86c9ff'][i],128,112),
+      }),up);
+      for(const dir of [-1,1]) f.box(x+.23*dir,-.061,z,.029,.008,.235,tint);
+    }
+  }
+  f.finish();
+}
+
+function pulses(group) {
+  const timing={value:0},voltage={value:0},chosen={value:new Vector3()};
+  const flow=new Mesh(new PlaneGeometry(10.8,1.35),new ShaderMaterial({
+    transparent:true,depthWrite:false,blending:AdditiveBlending,
+    uniforms:{clock:timing,volts:voltage,paths:chosen},
+    vertexShader:`
+      varying vec2 coord;
+      void main(){
+        coord=uv;
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+      }`,
+    fragmentShader:`
+      varying vec2 coord;
+      uniform float clock, volts;
+      uniform vec3 paths;
+      void main() {
+        float conduit=(1.-coord.y)*3.;
+        float i=clamp(floor(conduit),0.,2.);
+        float line=abs(fract(conduit)-.5);
+        float x=coord.x;
+        float activeLine=i<.5?paths.x:i<1.5?paths.y:paths.z;
+        vec3 hue=i<.5?vec3(1.,.38,.057):i<1.5?vec3(.081,.89,.64):vec3(.094,.48,1.);
+        float signal=fract(clock*.43);
+        float head=signal*2.;
+        float echo=2.-head;
+        float forward=exp(-36.*abs(head-x));
+        float reflected=step(.5,i)*exp(-36.*abs(echo-x));
+        float duplicate=step(1.5,i)*exp(-36.*abs(echo-x+.123));
+        float probe=.21+min(1.,forward+reflected+duplicate);
+        float live=.42+.92*pow(fract(x*6.-clock*1.58),6.);
+        float beam=mix(probe,live,volts);
+        float core=exp(-line*line*105.);
+        float halo=exp(-line*line*13.);
+        gl_FragColor=vec4(hue*beam*activeLine*(core*2.6+halo*.49),1.);
+        #include <colorspace_fragment>
+      }`,
+  }));
+  flow.position.set(0,-.182,1.795);
+  flow.rotation.x=-Math.PI/2;
+  group.add(flow);
+  return (g,t)=>{
+    timing.value=t;
+    voltage.value=g.voltage/480;
+    chosen.value.set(...g.isolated.map((isolated,i)=>isolated?.035:g.spin==null?1:i===1?1:.07));
+  };
+}
+
+function bridge(group) {
+  const f=fabricate(group);
+  f.box(-5.78,.073,1.875,.612,.14,1.788,black);
+  f.box(-5.78,.146,1.875,.612,.016,1.79,grey);
+  for(let i=0;i<12;i++) f.box(-5.78,.166,1.102+i*.14,.54,.02,.029,black);
+  for(const z of [1.006,2.754]) {
+    f.box(-5.78,.173,z,.631,.033,.069,0xd69b30);
+  }
+  f.finish();
+}
+
+// This is a section through the service plenum, not a literal floor opening.
+// A luminous glass edge cuts across the insulation as the generator starts.
+export function createSubstation(scene) {
+  const root=new Group();
+  scene.add(root);
+  root.visible=false;
+  const cables=new Group();
+  root.add(cables);
+  trench(cables);
+  bridge(root);
+  const lines=pulses(cables);
+  const slab=new Mesh(new PlaneGeometry(11.82,1.46),new MeshStandardMaterial({
+    color:0x86cdd9,metalness:.25,roughness:.13,transparent:true,opacity:.093,depthWrite:false,
+  }));
+  slab.rotation.x=-Math.PI/2;
+  slab.position.set(0,.025,1.81);
+  root.add(slab);
+  const indicator=new InstancedMesh(new CylinderGeometry(.045,.048,.028,12),
+    new MeshBasicMaterial({toneMapped:false}),36);
+  const matrix=new Matrix4(), color=new Color();
+  for(let i=0;i<36;i++){
+    indicator.setMatrixAt(i,matrix.makeTranslation(-5.41+i%18*.636,.071,i<18?1.024:2.596));
+    indicator.setColorAt(i,color.setHex(0xa4cef7));
+  }
+  root.add(indicator);
+  let lastGrid,previous=0,energy=0;
+  const arrivals=[0,0,0];
+  return (grid,time,dt,reduced)=>{
+    root.visible=Boolean(grid);
+    if(!grid)return;
+    if(grid!==lastGrid) {
+      energy=previous=0;
+      arrivals.fill(-100);
+      lastGrid=grid;
+    }
+    if (grid.banks>previous) {
+      for(let i=previous;i<grid.banks;i++)arrivals[i]=time+.32*(i-previous);
+      previous=grid.banks;
+    }
+    lines(grid,time);
+    energy+=(grid.power-energy)*(reduced?1:1-Math.exp(-dt*5));
+    for(let i=0;i<36;i++) {
+      const bay=i%18;
+      const index=Math.floor(bay/6);
+      const wave=reduced?0:Math.exp(-Math.abs(time-arrivals[index]-(bay%6)*.08)*9);
+      const trip=grid.phase==='tripped';
+      const online=index<grid.banks;
+      color.setHex(trip?0xff492b:online?0x74fddf:rails[index]);
+      indicator.setColorAt(i,color.multiplyScalar((trip?1.6:online?1.16:.21)+wave*4.5));
+    }
+    indicator.instanceColor.needsUpdate=true;
+    slab.material.opacity=.082+.036*energy;
+    return {arrivals,energy};
+  };
+}

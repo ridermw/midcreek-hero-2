@@ -50,16 +50,19 @@
       </button>
     </nav>
     <dialog id="settings" aria-labelledby="heading">
-      <small>MID CREEK &nbsp; / &nbsp; OPERATIONS</small>
+      <small>MIDCREEK &nbsp; / &nbsp; OPERATIONS</small>
       <h2 id="heading">Shift paused</h2>
       <p>Follow the rack alarm, choose a route and use the readings to restore service. The magnifier opens inspection and the facility tour.</p>
       <p id="advanced"><strong>Trace (T)</strong> reveals system flow. Tap a rack to sample its readings. Drag to orbit, use the wheel to zoom. Select the percentage to recenter.</p>
-      <p><strong>Precision:</strong> while working, tap Lock or press Space when the needle reaches the mint band. Optional, no penalty. Number keys choose actions.</p>
+      <p><strong>Marks:</strong> diagnose without mistakes or Trace for one mark. Earn another by locking both steps in the mint band (Space or Lock). Number keys choose actions.</p>
+      <label class="pref"><input type="checkbox" id="untimed"> Use untimed setpoints instead of the lock meter</label>
       <p><strong>Practice:</strong> four calls, unlimited retries. <strong>Challenge:</strong> six calls, 32 energy and two cart charges. Each repair step costs 1 energy, a mistake costs 2.</p>
+      <p><strong>Black start:</strong> bring a dead hall back online. Trace the underfloor feeds, balance the load and watch the banks restart.</p>
       <p id="record"></p>
       <button class="primary" id="resume" autofocus>Resume</button>
       <button id="practice">Restart practice</button>
       <button id="challenge">Start challenge</button>
+      <button id="grid">Black start</button>
     </dialog>
     <noscript>Turn on JavaScript to play Cel Shift.</noscript>
   </main>

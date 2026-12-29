@@ -74,7 +74,14 @@ function createScene(ctx) {
   guard.connect(master);
   const mix=filter(guard,'highpass',28,0);
   const ui=gain(mix,db(-2));
-  const hall=gain(mix,db(4));
+  const roomBus=gain(mix,db(4)), hall=gain(roomBus);
+  const set=(param,value,tau=.055)=>param.setTargetAtTime(value,ctx.currentTime,tau);
+  function fade(param,open) {
+    const now=ctx.currentTime, level=param.value;
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(level,now);
+    param.linearRampToValueAtTime(open?1:0,now+.026);
+  }
 
   // Short, discrete returns off the opposing rack faces and ceiling, then
   // progressively darker diffusion down the aisle. Keep the handset UI dry.
@@ -96,11 +103,17 @@ function createScene(ctx) {
   room.channelCount=1;
   room.normalize=false;
   room.buffer=impulse;
-  hall.connect(room).connect(gain(mix,db(-10)));
+  roomBus.connect(room).connect(gain(mix,db(-10)));
 
   const noise=ctx.createBuffer(1,rate*4,rate);
   const samples=noise.getChannelData(0);
   for (let i=0;i<samples.length;i++) samples[i]=random(-1,1);
+  // Keep each loop from returning to its exact waveform every four seconds.
+  const drift=ctx.createOscillator(), flutter=ctx.createGain();
+  drift.frequency.value=.073;
+  flutter.gain.value=.012;
+  drift.connect(flutter);
+  drift.start();
   const playing=new Set();
   // A damped mode, or a band of turbulence when Q is specified. Sustained
   // layers share the noise buffer but have independent offsets and speeds.
@@ -115,6 +128,7 @@ function createScene(ctx) {
       source.buffer=noise;
       source.loop=true;
       source.playbackRate.value=random(.85,1.15);
+      if (!length) flutter.connect(source.playbackRate);
       const band=filter(amp,'bandpass',hz,q);
       source.connect(band);
       frequency=band.frequency;
@@ -142,7 +156,7 @@ function createScene(ctx) {
     return frequency;
   }
 
-  const air=gain(hall), banks=gain(air), plant=gain(pan(banks,-.3));
+  const air=gain(hall), banks=gain(air), plantPan=pan(air), plant=gain(plantPan);
   const left=pan(banks,-.78), right=pan(banks,.74);
   voice(pan(air,-.64),1290,-43,0,{q:.5});
   voice(pan(air,.64),1740,-44,0,{q:.6});
@@ -168,19 +182,32 @@ function createScene(ctx) {
 
   const crew=pan(hall), boots=[pan(crew,-.13),pan(crew,.13)];
   const cart=pan(crew,-.2), tyres=gain(cart,0);
+  const spray=gain(tyres,0);
   voice(tyres,175,-28,0,{q:1.5});
   voice(tyres,740,-38,0,{q:1.7});
+  voice(spray,3420,-34,0,{q:.64});
   function fabric(delay=0) {
     voice(crew,random(850,1300),-34,.24,{q:.7,attack:.05,to:1950,delay});
     voice(crew,3560,-41,.16,{q:.85,attack:.035,to:1840,delay:delay+.06});
   }
-  function stride(side,weight) {
+  function tread(out,wet,boot) {
+    if (wet<.01) return;
+    const film=14*Math.log10(wet);
+    voice(out,random(1480,2070),film-(boot?25:31),boot ? .17 : .09,
+      {q:.64,attack:.009,to:3650,hold:.012});
+    voice(out,random(760,1100),film-(boot?32:37),.075,
+      {to:random(1250,2020),delay:random(.03,.067)});
+    if (boot) voice(out,580,film-26,.13,{q:3.4,to:287,delay:.016});
+  }
+  function stride(side,weight,wet,pace,late) {
     const foot=boots[side];
     const pitch=random(.91,1.09)*weight;
-    voice(foot,163*pitch,-18,.18,{q:1.2,to:92});
-    voice(foot,114*pitch,-24,.15,{to:64});
-    voice(foot,random(810,1270),-25,.11,{q:.66,delay:random(.035,.06)});
-    fabric(.065);
+    const load=random(-1.6,.7)-5*(1-pace);
+    voice(foot,163*pitch,load-19-2*wet,.18,{q:1.2,to:92});
+    voice(foot,114*pitch,load-24,.15,{to:64});
+    voice(foot,random(810,1270),load-25-4*wet,.11,{q:.66,delay:Math.max(.009,random(.035,.06)-late)});
+    tread(foot,wet*pace,true);
+    fabric(Math.max(0,.065-late));
   }
   function clack(out,hz,level,delay=0) {
     const pitch=hz*random(.94,1.06);
@@ -188,11 +215,179 @@ function createScene(ctx) {
     voice(out,pitch*3.71,level-13,.2,{delay});
     voice(out,3250,level-5,.046,{q:.8,delay});
   }
-  function breaker(on,delay=0) {
-    clack(rack,408,-21,delay);
-    clack(rack,132,-15,delay+.064);
-    voice(rack,62,-23,.42,{delay:delay+.07,to:on?120:46});
-    voice(rack,2100,-25,.095,{q:1.1,delay:delay+.085,to:5600});
+  function breaker(on,delay=0,out=rack) {
+    clack(out,408,-21,delay);
+    clack(out,132,-15,delay+.064);
+    voice(out,62,-23,.42,{delay:delay+.07,to:on?120:46});
+    voice(out,2100,-25,.095,{q:1.1,delay:delay+.085,to:5600});
+  }
+
+  // Contactor banks close in sequence from the affected end of the aisle.
+  // The rotor pitch approaches operating speed as its airflow overtakes it.
+  function energize(out,i,power,delay,last) {
+    clack(out,(power?165:226)+13*i,last?-24:-25,delay);
+    voice(out,490,-31,.084,{q:2.6,delay:delay+.033,to:270});
+    const rotor=voice(out,123+7*i,-39,1.58,{q:9,attack:.49,hold:.17,delay:delay+.06});
+    rotor?.setTargetAtTime((power?368:465)+i*18,ctx.currentTime+delay+.06,.39);
+    voice(out,234,-39,1.75,{q:.78,attack:.7,hold:.32,to:875,delay:delay+.075});
+  }
+  const row=[-.79,-.28,.28,.79].map(x=>pan(hall,x));
+  const transfers=[.14,.42,.66,.86];
+  let restoredAt, fromRight, nextTransfer;
+  function recovery(state,job,time) {
+    const start=state.restoredAt ?? restoredAt ?? time;
+    if (restoredAt!==start) {
+      restoredAt=start;
+      fromRight=Math.abs(state.soundPan)>.12 ? state.soundPan>0 : job.type==='fire';
+      nextTransfer=0;
+    }
+    const age=time-start;
+    if (age>=2.7) return 0;
+    const power=job.type==='power';
+    // Schedule one capped frame ahead, skipping contacts missed while muted.
+    while (nextTransfer<row.length && transfers[nextTransfer]<=age+.105) {
+      const i=nextTransfer++;
+      const delay=transfers[i]-age;
+      if (delay<0) continue;
+      const out=row[fromRight ? row.length-1-i : i];
+      energize(out,i,power,delay,i===row.length-1);
+    }
+    return clamp((2.65-age)/2.4,0,1);
+  }
+
+  function createIsland() {
+    const bus=gain(roomBus,0);
+    const machines=gain(bus);
+    const sectors=[-.6,0,.6].map(x=>pan(machines,x));
+    const [water,panel,air]=sectors;
+    const cell=gain(panel), engine=gain(pan(machines,-.09),0), exhaust=gain(engine);
+    voice(water,440,-42,0,{q:.58});
+    voice(air,1290,-43,0,{q:.52});
+    voice(cell,217,-42,0,{q:2});
+    voice(cell,1460,-47,0,{q:7});
+    const shaft=voice(engine,60,-36), winding=voice(engine,120,-39);
+    const cam=voice(exhaust.gain,5,-9);
+    const caseBand=voice(exhaust,125,-33,0,{q:1.5});
+    const stator=voice(engine,360,-40,0,{q:11});
+    const pump=gain(water,0), blower=gain(air,0);
+    voice(pump,172,-35,0,{q:2.2});
+    voice(pump,570,-40,0,{q:.7});
+    const blades=voice(blower,472,-35,0,{q:6});
+    voice(blower,1690,-38,0,{q:.62});
+    const racks=sectors.map((sector,i)=>{
+      const rack=gain(sector,0);
+      voice(rack,680+144*i,-37,0,{q:.76});
+      return rack;
+    });
+
+    // Read the governor, not just the switch positions. Inrush depresses
+    // voltage first, then RPM. A rejected tie leaves the other motors live.
+    function drive(g={}) {
+      const hz=g.frequency??0, volts=(g.voltage??0)/480;
+      const surge=clamp((g.surge??0)/56,0,1.2);
+      const idle=g.spin==null;
+      set(cell.gain,g.bypass ? .85+surge : idle ? .96 : .14);
+      set(engine.gain,idle ? 0 : .28+.38*hz/60+.25*g.power+.35*surge,idle ? .008 : .085);
+      set(shaft,hz);
+      set(winding,hz*2);
+      set(cam,Math.max(4,hz/2));
+      set(caseBand,52+hz*1.3);
+      set(stator,Math.max(60,hz*6));
+      set(pump.gain,g.ties?.[0] ? volts : 0,idle ? .008 : .16);
+      set(blower.gain,g.ties?.[1] ? volts : 0,idle ? .008 : .36);
+      set(blades,Math.max(105,hz*7.9),.16);
+      racks.forEach((rack,i)=>set(rack.gain,i<g.banks ? volts : 0,idle ? .008 : .22));
+    }
+
+    const contactors=gain(bus,db(2));
+    const sweep=[-.93,-.58,0,.58,.93].map(x=>pan(contactors,x));
+    const pressure=pan(bus);
+    function reset() {
+      machines.gain.cancelScheduledValues(ctx.currentTime);
+      set(machines.gain,1,.012);
+    }
+    function sync(staged) {
+      // Follow the 2.12-second bridge light. Give the crossing pressure
+      // wave room, then let the hall take over at the final contact.
+      const now=ctx.currentTime;
+      machines.gain.setValueAtTime(1,now);
+      machines.gain.linearRampToValueAtTime(.56,now+.061);
+      machines.gain.setValueAtTime(.56,now+2.08);
+      machines.gain.linearRampToValueAtTime(1,now+2.38);
+      pressure.pan.cancelScheduledValues(now);
+      pressure.pan.setValueAtTime(-.94,now);
+      pressure.pan.linearRampToValueAtTime(.94,now+2.12);
+      voice(pressure,314,-33,2.25,{q:.94,attack:.26,hold:1.7,to:790});
+      clack(panel,148,-19);
+      const delays=[.07,.46,.98,1.51,1.97];
+      sweep.forEach((out,i)=>energize(out,i,staged,delays[i],i===sweep.length-1));
+      voice(water,114,-34,1.16,{to:120,attack:.31,hold:.42});
+      voice(air,126,-34,1.16,{to:120,attack:.31,hold:.42});
+      clack(sweep[2],207,-21,2.12);
+      voice(sweep[2],133,-26,.61,{q:1.15,to:63,delay:2.13});
+    }
+
+    function action(g,id) {
+      if (g.phase==='tripped') {
+        breaker(false,0,panel);
+        voice(panel,694,-27,.18,{q:4,to:196,delay:.107});
+        clack(panel,266,-25,.17);
+      } else if (g.phase==='stable') {
+        if (id==='sync') sync(g.route==='staged');
+      } else if (id==='A'||id==='B'||id==='C') {
+        const i='ABC'.indexOf(id);
+        clack(sectors[i],g.isolated[i]?454:281,-25);
+        voice(panel,1430,-30,.093,{to:1180,delay:.035,hold:.014});
+        for (let n=0;n<i;n++) {
+          voice(sectors[i],1340,-31-3*n,.134,{to:1100,delay:.19+n*.155,hold:.021});
+        }
+      } else if (id==='start') {
+        clack(panel,183,-20);
+        for (const delay of [.074,.235,.36]) voice(panel,129,-23,.16,{q:1.4,to:66,delay});
+        voice(panel,305,-29,.72,{q:4,to:725,attack:.19,delay:.043});
+      } else if (id==='pump') {
+        clack(water,181,-20);
+        voice(water,211,-23,.58,{q:1.3,to:83,delay:.045});
+        voice(water,425,-29,1.04,{q:.68,attack:.21,to:814});
+      } else if (id==='fan') {
+        clack(air,284,-21);
+        voice(air,139,-31,1.2,{q:8,to:488,attack:.53});
+        voice(air,352,-32,1.38,{q:.73,to:1640,attack:.65});
+      } else if (id==='all') {
+        breaker(true,0,panel);
+      } else if (g.banks && id==='bank'+g.banks) {
+        const sector=sectors[g.banks-1];
+        clack(sector,281+36*g.banks,-22);
+        voice(sector,730,-29,.68,{q:2,to:1930,attack:.14,delay:.052});
+      } else if (id==='bypass'||id==='release') {
+        clack(panel,397,-22);
+        voice(panel,925,-31,.42,{q:9,to:g.bypass?1770:410,attack:.09});
+      } else if (id==='reset') {
+        clack(panel,382,-22);
+        clack(panel,187,-25,.074);
+      } else if (id==='wait') clack(panel,515,-30);
+    }
+    return {bus,drive,action,reset};
+  }
+
+  let island, onGrid=false, lastGridEvent=0;
+  function selectMode(state) {
+    const active=state.phase==='grid';
+    const restart=active && (state.grid?.event??0)<lastGridEvent;
+    if (active===onGrid && !restart) return;
+    island??=createIsland();
+    fade(hall.gain,!active);
+    fade(island.bus.gain,active && !restart);
+    if (onGrid) {
+      island.reset();
+      for (const source of playing) source.stop(ctx.currentTime+.027);
+    }
+    if (restart) island.bus.gain.linearRampToValueAtTime(1,ctx.currentTime+.061);
+    onGrid=active;
+    for (const channel of [spill,flame,stall,tyres]) set(channel.gain,0,.01);
+    lastGridEvent=nextMix=0;
+    previousFault=previousBeat=restoredAt=undefined;
+    pushing=false;
   }
 
   // Contact, load, release. Drive the material sounds from the same work
@@ -249,6 +444,15 @@ function createScene(ctx) {
 
   let stroke=0;
   function play(event,state={},job={}) {
+    if (state.phase) selectMode(state);
+    if (event.startsWith('grid:')) {
+      const g=state.grid;
+      if (!onGrid || !g || !g.event || g.event===lastGridEvent) return;
+      lastGridEvent=g.event;
+      island.action(g,event.slice(5));
+      nextMix=0;
+      return;
+    }
     const pip=(hz,delay=0,length=.14)=>voice(ui,hz,-24,length,{delay,attack:.007,hold:.02});
     switch (event) {
       case 'on': pip(554); pip(831,.086); break;
@@ -266,6 +470,11 @@ function createScene(ctx) {
       case 'scan':
         voice(ui,state.scan?510:1320,-27,.34,{to:state.scan?1320:510,attack:.05,hold:.05});
         voice(ui,2740,-30,.2,{q:2.8,to:740});
+        break;
+      case 'sample':
+        voice(ui,1670,-27,.09,{to:906,hold:.018});
+        voice(rack,3120,-30,.11,{q:3.7,to:1470,delay:.054});
+        voice(ui,698,-25,.17,{attack:.009,hold:.024,delay:.1+.01*Math.min(5,state.soundDistance??1)});
         break;
       case 'precision': pip(831); pip(1108,.072); break;
       case 'wrong': case 'miss': pip(311); pip(event==='miss'?207:247,.092); break;
@@ -303,14 +512,29 @@ function createScene(ctx) {
   }
 
   let nextDetail=0, nextBreath=.5, nextMix=0, previousTime=0;
-  let previousFault, previousCycle=0, previousTurn=0, pushing=false;
+  let previousFault, previousBeat, previousTurn=0, pushing=false;
   function update(state,job,time,dt) {
     const {phase,step,cycle=0,progress=0}=state;
-    const type=phase==='clear'||phase==='done' ? null : job.type;
+    selectMode(state);
+    if (onGrid) {
+      if (time>=nextMix || time<previousTime) {
+        island.drive(state.grid);
+        nextMix=time+1/30;
+      }
+      previousTime=time;
+      lastGridEvent=state.grid?.event??0;
+      return;
+    }
+    const fixed=phase==='clear' || phase==='done';
+    const type=fixed ? null : job.type;
     const walking=phase==='walk' && !state.reduced;
     const rolling=walking && state.route==='cart' && !state.collecting;
+    const wet=clamp(state.wet??0,0,1);
     const weight=state.ponytail ? 1.04 : .93;
     if (time<previousTime) nextDetail=nextBreath=nextMix=0;
+    const restoring=fixed && (job.type==='power' || job.type==='fire');
+    if (!restoring) restoredAt=null;
+    const coast=restoring ? recovery(state,job,time) : 0;
     previousTime=time;
     if (type!==previousFault) {
       if (type==='power' && !step) {
@@ -334,51 +558,58 @@ function createScene(ctx) {
       nextBreath=time+random(3.3,4.6)-(effort ? .78 : 0);
     }
 
-    // Boot plants are half a cycle apart. The 57 mm castors only roll
-    // through the distance travelled after collecting the cart.
-    const foot=Math.floor(cycle/Math.PI+.5);
-    if (walking && foot>Math.floor(previousCycle/Math.PI+.5)) stride(foot%2,weight);
+    // Match rig.walkFoot's .26 cycle offset. Compensate for the fraction
+    // of the frame since heel contact when placing toe and fabric sounds.
+    const beat=cycle/Math.PI+2*.26;
+    const advance=beat-(previousBeat??beat);
+    const pace=clamp(state.speed ?? advance*Math.PI/(7.5*dt || 1),0,1);
+    const foot=Math.floor(beat);
+    if (walking && dt>0 && advance>0 && advance<1 && foot>Math.floor(previousBeat)) {
+      stride(foot%2,weight,wet,pace,dt*(beat-foot)/advance);
+    }
+    previousBeat=walking ? beat : undefined;
+    // The 57 mm castors only turn after pickup.
     const axle=(state.distance ?? cycle*82/(2*Math.PI))/(60*.057);
     const turn=Math.floor(axle/(2*Math.PI));
     if (rolling!==pushing) {
       clack(cart,216,-23);
       nextMix=0;
     } else if (rolling && turn>previousTurn) {
+      tread(cart,wet*pace,false);
       voice(cart,216,-29,.08,{q:1.7});
       if (turn%2===0) clack(cart,317,-28,.02);
       if (random(0,1)<.35) voice(cart,random(780,1020),-31,.087,{q:5,to:633,delay:.053});
     }
-    const pace=state.speed ?? clamp((cycle-previousCycle)/(7.5*dt || 1),0,1.15);
-    previousCycle=walking?cycle:0;
     previousTurn=turn;
     pushing=rolling;
 
     if (time<nextMix) return;
     nextMix=time+1/30;
-    const set=(param,value,tau=.055)=>param.setTargetAtTime(value,ctx.currentTime,tau);
     const dx=(job.bay*48+24-state.player)/60, dz=state.lane/60;
     const distance=state.soundDistance ?? Math.hypot(dx,dz);
     const direction=clamp(state.soundPan ?? (dx+dz)/4,-1,1);
     const blocked=state.station!=null || (state.inspect!=null && state.inspect!==job.bay);
-    set(rackPan.pan,direction);
+    set(rackPan.pan,direction*(1-.25*direction*direction));
     set(occlusion.frequency,blocked?940:15000/(1+.18*distance));
-    set(rack.gain,(blocked ? .33 : 1)/Math.sqrt(1+(distance/4)**2));
+    set(rack.gain,(blocked ? .33 : 1)/Math.hypot(1,distance/3.7));
     set(crew.pan,-.24*direction);
     set(cart.pan,clamp((state.offset?.[0] ?? -42)/180,-.42,.42));
     set(tyres.gain,rolling?pace*(.92+.16*Math.cos(axle)):0,.026);
+    set(spray.gain,wet,.05);
 
     const work=phase==='work' ? clamp((progress-.3)*2.1,0,1) : 0;
     const isolated=step ? 1 : work, repaired=step ? work : 0;
     const strain=1+.24*(state.pressure??0)+.18*(state.shock??0);
-    const outage=type==='power' ? 1-isolated : 0;
-    const speed=1-.64*outage;
+    const standby=type==='power' ? 1-.48*isolated : type==='fire' ? .16+.36*isolated : .52*coast;
+    const speed=1-.64*standby;
     const focus=state.scan || (phase==='work' && state.precision);
-    set(air.gain,focus ? .52 : phase==='work' ? .73 : 1,.12);
-    set(banks.gain,1-.92*outage,.24);
-    set(plant.gain,(state.station===1?1.85:1)+.19*Math.sin(.51*time),.32);
+    set(air.gain,Math.max(.93*standby,focus ? .52 : phase==='work' ? .73 : 1),.12);
+    set(banks.gain,1-.9*standby,.24);
+    set(plantPan.pan,state.station===1 ? -.23 : 0,.25);
+    set(plant.gain,(1-.61*standby)*((state.station===1?1.85:1)+.19*Math.sin(.51*time)),.32);
     set(bladeL,speed*(433+11*Math.sin(.89*time)),.32);
     set(bladeR,speed*(510+14*Math.sin(.71*time)),.32);
-    set(fan.gain,type==='thermal' || type==='fire' ? repaired : 1-outage,.23);
+    set(fan.gain,type==='thermal' ? repaired : type==='fire' ? 0 : 1-standby,.23);
     set(spill.gain,type==='coolant' ? strain*(1-isolated) : 0);
     set(stall.gain,type==='thermal' ? strain*(1-.6*isolated)*(1-repaired) : 0);
     const flicker=1+.21*Math.sin(time*7.7)+.17*Math.sin(time*13.2);
@@ -389,13 +620,12 @@ function createScene(ctx) {
   function gate(open,discard) {
     clearTimeout(suspend);
     const now=ctx.currentTime;
-    const level=master.gain.value;
-    master.gain.cancelScheduledValues(now);
-    master.gain.setValueAtTime(level,now);
-    master.gain.linearRampToValueAtTime(open?1:0,now+.026);
+    fade(master.gain,open);
     if (discard) {
+      island?.reset();
       for (const source of playing) source.stop(now+.027);
       stroke=3;
+      previousBeat=undefined;
       pushing=false;
       tyres.gain.setTargetAtTime(0,now,.01);
       nextMix=0;

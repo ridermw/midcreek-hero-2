@@ -704,7 +704,8 @@ export function createService(scene) {
   let angle=0;
   return {update(state,job,time,dt) {
     const fixed=state.phase==='clear'||state.phase==='done';
-    const flow=!fixed && job.type==='coolant' ? (state.step?.68:.4-.21*state.pressure) : .87;
+    const flow=state.grid ? (state.grid.ties[0]?.91:.03)
+      : !fixed && job.type==='coolant' ? (state.step?.68:.4-.21*state.pressure) : .87;
     const alarm=!fixed && job.type==='fire';
     angle+=dt*13*flow;
     plant.level.scale.y=flow;

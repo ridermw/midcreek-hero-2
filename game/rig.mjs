@@ -2,6 +2,7 @@ import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dock, pose } from './motion.mjs';
+import { seeded } from './fabrication.mjs';
 
 // All lengths are metres. Bones point down -Y; the technician looks along +Z.
 const { sin, cos, PI, atan2, sqrt, hypot, min, max } = Math;
@@ -25,6 +26,57 @@ swatches.needsUpdate = true;
 const surface = new T.MeshStandardMaterial({
   vertexColors:true, metalness:1, roughness:1, roughnessMap:swatches, metalnessMap:swatches,
 });
+// The swatch UV is constant within each part. Anchor the weave and wear to the
+// local cut of the fabric so it travels with the arm, not the camera.
+surface.onBeforeCompile=shader=>{
+  shader.vertexShader='varying vec3 grainAt; varying float textile;\n'+shader.vertexShader
+    .replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      grainAt=position;
+      textile=floor(uv.x*6.);
+    `);
+  shader.fragmentShader=`
+    varying vec3 grainAt;
+    varying float textile;
+    float fiberHash(vec2 n){
+      vec3 f=fract(vec3(n.xyx)*vec3(.1031,.1467,.11369));
+      f+=dot(f,f.yzx+31.71);
+      return fract((f.x+f.y)*f.z);
+    }
+    float clothNoise(vec2 p){
+      vec2 i=floor(p), u=smoothstep(vec2(0.),vec2(1.),fract(p));
+      return mix(mix(fiberHash(i),fiberHash(i+vec2(1,0)),u.x),
+                 mix(fiberHash(i+vec2(0,1)),fiberHash(i+1.),u.x),u.y);
+    }
+    `+shader.fragmentShader.replace('#include <color_fragment>',`
+      #include <color_fragment>
+      vec2 pattern=vec2(grainAt.x+grainAt.z*.638,grainAt.y-grainAt.z*.34);
+      vec2 twill=pattern*337.;
+      float fleck=clothNoise(twill)-.5;
+      float rubbed=clothNoise(pattern*29.+31.2);
+      float dirt=clothNoise(pattern*12.-17.);
+      float cloth=1.-step(.5,textile);
+      float leather=1.-step(.5,abs(textile-1.));
+      float tape=step(4.5,textile);
+      float weave=sin((twill.x+twill.y*.5)*6.28)*sin((twill.y-twill.x*.32)*6.28);
+      weave*=1.-smoothstep(.18,.58,length(fwidth(twill)));
+      float seam=sin(pattern.y*157.+pattern.x*39.+4.5*dirt+.3*rubbed);
+      float valley=pow(max(0.,seam),4.)*smoothstep(.13,.8,dirt);
+      float crease=cloth*(.09*seam-.26*valley);
+      float drape=(rubbed-.54)*.17+fleck*.27+.09*weave+crease;
+      diffuseColor.rgb*=1.+drape*(.17+.8*cloth+.4*leather);
+      diffuseColor.rgb*=1.-(.07+cloth*.12+leather*.19)*pow(1.-dirt,2.);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.205,.163,.106),
+        smoothstep(.7,.86,dirt)*(.066*cloth+.175*leather));
+    `).replace('#include <roughnessmap_fragment>',`
+      #include <roughnessmap_fragment>
+      roughnessFactor=clamp(roughnessFactor+.115*fleck+.12*(rubbed-.46),.14,.98);
+    `).replace('#include <opaque_fragment>',`
+      float grazing=1.-max(0.,dot(normal, normalize(vViewPosition)));
+      outgoingLight+=pow(grazing,3.5)*(.083*cloth+.029*leather)*vec3(.69,.74,.77);
+      outgoingLight+=diffuseColor.rgb*tape*(.16+.21*rubbed);
+      #include <opaque_fragment>`);
+};
 const leather = c => [c,1], enamel = c => [c,2], steel = c => [c,3];
 const rubber = [0x202832,4], tape = [0xe7f1df,5], alloy = steel(0xb5bfcc);
 const navy = 0x294668, indigo = 0x294d70, denim = 0x35618b, seam = 0x587da0;
@@ -138,7 +190,7 @@ function part(parent,name,build,cast=true,material=surface) {
 }
 
 function vest(p) {
-  const lime = 0xcce927, edge = 0xfb7e17;
+  const lime = 0xc4d928, edge = 0xe5762a;
   const profile = [
     [.056,.173,.122], [.071,.175,.126], [.095,.171,.124], [.14,.163,.116],
     [.184,.159,.113], [.229,.161,.115], [.29,.17,.126,.006], [.368,.184,.138,.01],
@@ -183,6 +235,12 @@ function vest(p) {
   p.box(0xe0e7db,.076,.306,.132,.081,.052,.008,0,rot(.16,.29));
   p.box(navy,.076,.317,.138,.071,.012,.003,0,rot(.16,.29));
   p.box(0x7b8a8d,.069,.297,.141,.046,.006,.003,0,rot(.16,.29));
+  p.box(navy,0,.351,-.134,.163,.073,.012,.005,rot(-.1));
+  for(let i=0;i<3;i++) p.box(tape,-.048+.037*i,.352,-.142,.019,.047,.004,0,rot(-.1,0,-.38));
+  for(const side of sides){
+    p.wire(0x819132,.002,[[side*.116,.31,-.104],[side*.138,.359,-.087],[side*.143,.382,-.078]]);
+    p.wire(0x91ac21,.002,[[side*.14,.176,-.064],[side*.157,.252,-.056],[side*.161,.35,-.069]]);
+  }
 }
 
 function belt(p) {
@@ -230,6 +288,11 @@ function boot(p) {
   p.wire(hide,.004,[[-.059,.055,.122],[-.046,.084,.131],[0,.092,.136],[.046,.084,.131],[.059,.055,.122]]);
   for (const s of sides) {
     p.box(hide,s*.056,.092,-.017,.012,.079,.035,0,rot(.32));
+    for(let i=0;i<17;i++){
+      const z=-.044+.012*i;
+      const x=s*(.064-.32*Math.max(0,z-.128));
+      p.box(0xc89856,x,.045,z,.003,.002,.006);
+    }
     for (let i=0;i<4;i++) {
       const y = .1+i*.011, z = .111-i*.013;
       p.bar(0x30241c,.003,[s*.033,y,z],[-s*.033,y+.01,z-.011],5);
@@ -291,6 +354,13 @@ function helmet(p) {
     [.156,.039,.057,-.016],[.158,.013,.021,-.015]],24);
   p.shell(rim,[[.024,.123,.146,.009],[.032,.126,.15,.012]],24);
   p.shell(blue,[[.031,.126,.15,.012],[.036,.126,.15,.012],[.043,.119,.127,-.004]],24);
+  const random=seeded(215);
+  for(let i=0;i<35;i++){
+    const a=random()*tau, length=random()*.095+.023;
+    const y=.034+random()*.004;
+    p.bar(i%3?0x5691b8:0x2e5b9f,.00086,
+      [.124*cos(a),y,.148*sin(a)+.012],[.124*cos(a+length),y+.001,.148*sin(a+length)+.012],4);
+  }
   for (const s of sides) {
     p.wire(rib,.007,[[s*.034,.057,.112],[s*.034,.112,.093],[s*.03,.15,.046],
       [s*.029,.157,-.013],[s*.031,.145,-.079],[s*.035,.106,-.115],[s*.035,.055,-.126]],16);
@@ -400,6 +470,11 @@ function sleeve(parent,s) {
       [-.136,.069,.072],[-.063,.076,.079,0,0,.005],[.005,.074,.076],[.041,.062,.061],
       [.065,.039,.042],[.072,.013,.014]],14);
     p.shell(0x3a597b,[[-.243,.065,.065],[-.222,.067,.067]],14);
+    p.shell(0x203c53,[[-.237,.066,.066],[-.234,.067,.067]],16);
+    for(let i=0;i<12;i++){
+      const a=i*PI/6;
+      p.bar(seam,.0012,[.066*cos(a),-.229,.066*sin(a)],[.066*cos(a+.215),-.229,.066*sin(a+.215)],4);
+    }
     p.wire(0x436084,.002,[[s*.064,-.22,.012],[s*.071,-.116,.012],[s*.073,-.038,.008],[s*.06,.04,.01]]);
   });
   const elbow = part(upper,'Long cuff',p=>{

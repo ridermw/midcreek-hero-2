@@ -90,12 +90,12 @@ function bayNumbers() {
       c.fillStyle = '#16212a';
       c.fillRect(x + 9, 3, 238, 122);
       c.fillStyle = '#f6f6ed';
-      c.font = 'bold 85px ui-monospace, monospace';
-      c.fillText('B' + String(bay + 7).padStart(2, '0'), x + 27, 88, 164);
+      c.font = 'bold 91px ui-monospace, monospace';
+      c.fillText('B' + String(bay + 7).padStart(2, '0'), x + 69, 95, 75);
       c.fillStyle = '#9fb4bd';
-      c.fillRect(x + 27, 104, 161, 3);
+      c.fillRect(x + 69, 104, 75, 3);
       c.fillStyle = bay < 3 ? '#62d4c0' : '#fdba40';
-      c.fillRect(x + 211, 20, 14, 86);
+      c.fillRect(x + 208, 20, 8, 86);
     }
   });
   return new MeshStandardMaterial({map:plate, alphaTest:.5, roughness:.44, emissive:0x35434a, emissiveMap:plate});
@@ -159,6 +159,12 @@ function wireway(f, left, width) {
   for (let i = 0; i < 8; i++) {
     const z = -.96 + .046 * i;
     f.pipe([left,2.912,z],[left+width,2.912,z],.022,colors[i],f.matte);
+    const u=left+width;
+    const d=i*.042;
+    f.cable([[left,2.947,z],[center-1.81,2.961+.008*Math.sin(i),z-.005],
+      [center+.44,2.975+.018*Math.cos(i),z+.012],[u-.39,2.954,z],
+      [u-.21-d,2.888,z],[u-.17-d,2.71,z+.02],[u-.17-d,2.194,-.612+.021*i]],
+      .011,i%3===0?0x5896a5:0xffba30,24);
   }
   for (let u = left+.32; u < left+width; u += .8) {
     f.box(u,2.838,-.8,.05,.03,.428,boot);
@@ -178,7 +184,7 @@ function indicators(group, entries, rand) {
   const color = new Color();
   const lamps = entries.map(({x,y,bay,section}, i) => {
     const long = section === 'rail';
-    matrix.makeScale(long ? .015 : .026, long ? .47 : .009, .008);
+    matrix.makeScale(long ? .012 : .023, long ? .47 : .008, .008);
     matrix.setPosition(x,y,.034);
     pixels.setMatrixAt(i, matrix);
     pixels.setColorAt(i, color.setHex(0x62ffe1));
@@ -191,7 +197,7 @@ function indicators(group, entries, rand) {
   pixels.frustumCulled = false;
   group.add(pixels);
   let last = -1;
-  return (state, job, time, restored) => {
+  return (state, job, time, restored, circuit) => {
     if (time - last < .075 && time >= last && !state.reduced && state.phase !== 'clear') return;
     last = time;
     const fixed = state.phase === 'clear' || state.phase === 'done';
@@ -203,19 +209,36 @@ function indicators(group, entries, rand) {
       const branch = power && Math.abs(bay-job.bay) < 3;
       const booting = fixed && restored < .23 + Math.abs(bay-job.bay)*.085 + offset*.007;
       const rail = section === 'rail';
-      let level = rail ? .93 : (t + offset) % period < period*.17 ? .06 : 1;
+      let level = rail ? 1.54 : (t + offset) % period < period*.21 ? .09 : 1.7+offset*.094;
       color.copy(tint);
       if (branch && (booting || !fixed && !state.step)) level = .018;
-      if (id && !fixed) {
+      if (id && !fixed && !circuit) {
         if (!rail && (power || suppressed)) level = .01;
         if (rail) {
           color.setHex(state.step ? 0xffae32 : 0xff3221);
-          level = 1.1 + .36*Math.sin(5*t);
+          level = 2.4 + .48*Math.sin(5*t);
         }
       }
       if (id && fixed && !booting && restored < 1.4) {
         color.setHex(0x85ffe2);
         level = 1.8;
+      }
+      if(circuit) {
+        const index=bay<-1?0:bay<5?1:2;
+        const delay=(bay+6-index*5)*.084;
+        const ramp=state.reduced?1:Math.max(0,Math.min(1,(time-circuit.arrivals[index]-delay)*4-offset*.012));
+        const active=index<state.grid.banks;
+        const healthy=state.grid.phase==='stable';
+        if(rail){
+          color.setHex(active?0x68fce1:state.grid.phase==='tripped'?0xff4f26:0xffa947);
+          level=active ? (.4+1.42*ramp) : .29;
+        } else {
+          level*=active ? .015+.985*ramp : .005;
+          if (healthy && restored<3) {
+            color.lerp(new Color(0x9ddcff),.55);
+            level*=1+3*Math.exp(-Math.abs((bay+6)*.126-restored)*8.);
+          }
+        }
       }
       pixels.setColorAt(i, color.multiplyScalar(level));
     });

@@ -60,11 +60,11 @@ export function fabricate(parent) {
     if (!sets.has(geometry)) sets.set(geometry, new Map());
     const set = sets.get(geometry);
     if (!set.has(material)) set.set(material, []);
-    const matrix = new Matrix4().compose(point.set(x, y, z), scaleRotation(q), scale.set(w, h, d));
+    const matrix = new Matrix4().compose(point.set(x, y, z), orientation(q), scale.set(w, h, d));
     set.get(material).push({ matrix, color });
   }
 
-  function scaleRotation(q) {
+  function orientation(q) {
     if (typeof q === 'number') return rotation.setFromAxisAngle(up, q);
     return q ?? identity;
   }

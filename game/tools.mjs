@@ -8,6 +8,12 @@ const glyphs = {
   power:'M15 2h12l-9 12h8L8 31l5-13H6z',
   fan:'M13 14Q4 3 16 2q11 0 3 12 14-4 10 7-4 10-12-2-5 14-13 6-7-9 9-11Z',
   vent:'M3 3h26v26H3zM7 8v3h18V8zm0 7v3h18v-3zm0 7v3h18v-3z',
+  filter:'M2 4h28v24H2zm4 4v16h3V8zm6 0v16h3V8zm6 0v16h3V8zm6 0v16h2V8z',
+  clamp:'M3 5h26v5H3zm2 7h5v8H5zm17 0h5v8h-5zM3 22h26v5H3zm10-10h6v8h-6z',
+  zone:'M2 3h28v26H2zm4 4v18h20V7zm1 9 3-3 4 4 8-8 3 3-11 11z',
+  release:'M3 4h26v24H3zm5 4v16h16V8zm5 3h6v10h-6z',
+  bypass:'M3 5h23l-5-5h5l6 7-6 7h-5l5-5H3zm26 18H6l5-5H6l-6 7 6 7h5l-5-5h23z',
+  grid:'M3 3h10v10H3zm16 0h10v10H19zM3 19h10v10H3zm16 0h10v10H19zm-5-5h4v4h-4z',
   suppress:'M14 2h4v5h6v5H8V7h6zM8 14l4 1-7 12-3-2zm6 2h4v14h-4zm6-1 4-1 6 11-3 2z',
   pump:'M3 11h6a9 9 0 0 1 15 0h5v9h-5a9 9 0 0 1-15 0H3zm10 0v10l8-5z',
   next:'M3 13h15V6l11 10-11 10v-7H3z',
@@ -17,7 +23,7 @@ const glyphs = {
 
 export function toolIcon(choice) {
   const tool=Object.hasOwn(glyphs,choice)?choice:
-    ['valve','seal','fan','vent','pump','suppress'].find(key=>choice.toLowerCase().includes(key)) ?? 'power';
+    ['valve','seal','fan','vent','pump','suppress','clamp','zone','release','filter','bypass'].find(key=>choice.toLowerCase().includes(key)) ?? 'power';
   const color=({cart:'#ff7961',power:'#ffcf36',foot:'#72ead1',fan:'#75caff',valve:'#66e0c8'})[tool]??'#dfebee';
   return `<svg viewBox="0 0 32 32" aria-hidden="true"><path fill-rule="evenodd" fill="${color}" stroke="#101f2d" stroke-width="1.4" d="${glyphs[tool]}"/></svg>`;
 }

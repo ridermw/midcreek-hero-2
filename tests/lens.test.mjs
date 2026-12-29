@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { bays } from '../game/hall.mjs';
+import { createLens } from '../game/lens.mjs';
+import { arrive, createShift, incident } from '../game/shift.mjs';
+
+const zooms = [.8, 1, 1.6];
+const rackX = bay => (bay + .5) * .8;
+const serviceWall = -5.35;
+
+function atConsole(bay, zoom) {
+  const state = { ...createShift(), jobs: [['fire', bay]], phase: 'walk', zoom };
+  arrive(state);
+  return state;
+}
+
+// service.mjs: centre X, half-width, height and depth from the wall, in metres.
+// Include the cart and clock, tank headers and bollard, and suppression pipe.
+const equipment = [
+  [-5, 2.27, 2.91, 1.83],
+  [ 0, 2.26, 3.48, 1.93],
+  [ 5, 2.28, 3.55, 1.52],
+];
+
+for (const [width, height] of [[1280, 720], [1024, 768], [390, 844], [320, 568], [844, 390]]) {
+  const canvas = { clientWidth: width, clientHeight: height };
+  const view = `${width}×${height}`;
+
+  function visible(lens, point, label) {
+    const [u, v, depth] = lens.project(...point);
+    assert.ok(u >= 0 && u < width && v >= 0 && v < height && Math.abs(depth) <= 1,
+      `${label}: [${point}] projects to (${u.toFixed(2)}, ${v.toFixed(2)}), depth ${depth}`);
+    return [u, v];
+  }
+
+  test(`all rack faces pick their own bay during inspection at ${view}`, () => {
+    const lens = createLens(canvas);
+    const state = { ...createShift(), reduced: true };
+    const job = incident(state);
+    for (const zoom of zooms) for (const bay of bays) {
+      Object.assign(state, { inspect: bay, zoom });
+      lens.follow(state, job, 0, 1 / 60);
+      const label = `bay ${bay}, ${zoom}×`;
+      // Inside the 627 mm wide, 42U insert in rack-row.mjs, not the pick plane.
+      for (const [dx, y] of [[-.29, .56], [0, 1.11], [.29, 1.66]]) {
+        const tap = visible(lens, [rackX(bay) + dx, y, .008], label);
+        assert.equal(lens.onRack(...tap), bay, label);
+      }
+      if (zoom <= 1) {
+        const neighbor = bays.includes(bay + 1) ? bay + 1 : bay - 1;
+        const tap = visible(lens, [rackX(neighbor), 1.11, .008], label);
+        assert.equal(lens.onRack(...tap), neighbor, label);
+      }
+    }
+  });
+
+  for (const bay of [-2, 1]) {
+    test(`fire controls stay visible from the aisle at ${view}, bay ${bay}`, () => {
+      const lens = createLens(canvas);
+      for (const zoom of zooms) {
+        const state = atConsole(bay, zoom);
+        state.reduced = true;
+        for (const [step, drag] of [[0, 0], [0, .15], [1, 0]]) {
+          state.step = step;
+          const job = incident(state);
+          lens.home();
+          lens.orbit(width * drag, 0);
+          lens.follow(state, job, 0, 1 / 60);
+          const label = `${job.rack} ${job.action}, ${zoom}×, drag ${drag}`;
+          // The exit wall's cabinet grilles reach x = -7 m (architecture.mjs).
+          assert.ok(lens.camera.position.x > -7, `${label}: camera behind exit cabinets`);
+          // Plunger and both guards on the remote stand in incidents.mjs.
+          const x = job.target / 60 - .23;
+          visible(lens, [x, 1.113, .522], label);
+          for (const side of [-1, 1]) visible(lens, [x + side * .203, 1.11, .544], label);
+        }
+      }
+    });
+  }
+
+  test(`the release pans from the console to both nozzles and the burning vent at ${view}`, () => {
+    for (const zoom of zooms) {
+      const lens = createLens(canvas);
+      const state = atConsole(1, zoom);
+      state.step = 1;
+      const job = incident(state);
+      const x = rackX(job.bay);
+      lens.follow(state, job, 0, 1 / 60);
+      state.phase = 'work';
+      // Follow the actual 2.16 s release through the active jets, not a fresh camera cut.
+      for (let frame = 1; frame <= 90; frame++) {
+        const t = frame / 60;
+        state.progress = t / 2.16;
+        lens.follow(state, job, t, 1 / 60);
+        if (t < 1) continue;
+        const label = `${zoom}× at ${t}s`;
+        visible(lens, [x, .703, .168], label);
+        for (const side of [-1, 1]) visible(lens, [x + side * .19, 1.996, .25], label);
+      }
+    }
+  });
+
+  test(`tour fits the equipment at normal or wider zoom and permits close-ups at ${view}`, () => {
+    const lens = createLens(canvas);
+    const state = { ...createShift(), reduced: true };
+    for (const [station, [x, halfWidth, top, depth]] of equipment.entries()) {
+      let lastSpan = 0;
+      for (const zoom of zooms) {
+        Object.assign(state, { station, zoom });
+        lens.follow(state, incident(state), 0, 1 / 60);
+        const label = `station ${station}, ${zoom}×`;
+        visible(lens, [x, top / 2, serviceWall + depth / 2], label);
+        const span = lens.project(x + halfWidth, 0, serviceWall)[0] - lens.project(x - halfWidth, 0, serviceWall)[0];
+        assert.ok(span > lastSpan, label);
+        lastSpan = span;
+        if (zoom > 1) continue;
+        for (const u of [x - halfWidth, x + halfWidth]) for (const y of [0, top]) {
+          for (const z of [serviceWall, serviceWall + depth]) visible(lens, [u, y, z], label);
+        }
+      }
+    }
+  });
+
+  test(`inspection eases to the same view at 30 and 120 Hz at ${view}`, () => {
+    function transition(fps) {
+      const lens = createLens(canvas);
+      const state = createShift();
+      const job = incident(state);
+      const face = () => lens.project(rackX(job.bay), 1.11, .008);
+      lens.follow(state, job, 0, 1 / fps);
+      const [start] = face();
+      state.inspect = job.bay;
+      let midway, moving;
+      for (let frame = 1; frame <= fps * 1.5; frame++) {
+        moving = lens.follow(state, job, frame / fps, 1 / fps);
+        if (frame === fps / 10) {
+          assert.ok(moving);
+          midway = face();
+        }
+      }
+      assert.equal(moving, false);
+      const [end] = face();
+      assert.ok(start > midway[0] && midway[0] > end, 'approach the rack without snapping');
+      return midway;
+    }
+    const [x, y] = transition(30);
+    const [u, v] = transition(120);
+    assert.ok(Math.hypot(x - u, y - v) < 1, 'same screen position within one pixel at 100 ms');
+  });
+}

@@ -1,10 +1,12 @@
 import { createWorld } from './world.mjs';
-import { createShift, incident, respond, arrive, routes, readings, advancePlant, calibrate, trace } from './shift.mjs';
+import { createShift, incident, respond, arrive, routes, readings, advancePlant, calibrate, calibration, trace } from './shift.mjs';
 import { bays } from './hall.mjs';
 import { stations } from './facility.mjs';
 import { toolIcon } from './tools.mjs';
 import { journey, stride } from './motion.mjs';
 import { toggleSound, cue, pauseSound, updateSound } from './audio.mjs';
+import { createGrid, advanceGrid, gridAction } from './grid.mjs';
+import { switchboard } from './switchboard.mjs';
 
 const el = id => document.getElementById(id);
 let canvas = el('hall');
@@ -12,12 +14,23 @@ let world;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 let state = createShift();
 const menu=el('settings');
+const gridPanel=switchboard(el,act);
 let sound=false;
 let best=-1;
+let marks=-1;
+let setting=false;
+function untimed() { return reduced.matches || el('untimed').checked; }
+function motionPreference() {
+  el('untimed').disabled=reduced.matches;
+  state.reduced=reduced.matches;
+  if(world)controls();
+}
 function refreshBest() {
   try {
     const saved=localStorage.getItem('midcreek.energy');
     if (saved!==null && /^\d+$/.test(saved) && +saved<=32) best=Math.max(best,+saved);
+    const savedMarks=localStorage.getItem('midcreek.marks.v1');
+    if(savedMarks!==null&&/^\d+$/.test(savedMarks)&&+savedMarks<=12)marks=Math.max(marks,+savedMarks);
   } catch { /* Storage is optional in private browsing. */ }
 }
 const gauges = [
@@ -37,6 +50,7 @@ const actionDuration={
 };
 
 function gaugesFor(job) {
+  if(state.grid)return;
   const meters=readings(state,state.inspect??job.bay);
   const key=meters.join();
   if (key===lastMeters) return;
@@ -47,9 +61,12 @@ function gaugesFor(job) {
   }).join('');
 }
 
-function feedback(event) { cue(event,state,incident(state)); }
+function feedback(event) {
+  const job=incident(state);
+  cue(event,state,{...job,solution:job.action});
+}
 function progressMeter() {
-  el('meter').firstElementChild.nextElementSibling.style.left=`${state.progress*100}%`;
+  el('meter').lastElementChild.style.left=`${state.progress*100}%`;
   const button=el('actions').firstElementChild;
   if(!state.attempted)button.classList.toggle('window',state.progress>=.46 && state.progress<=.76);
 }
@@ -60,13 +77,16 @@ function frame(time) {
   previous=time;
   state.reduced=reduced.matches;
   clock+=dt;
-  advancePlant(state,dt);
+  if (state.grid) {
+    advanceGrid(state.grid,dt);
+    gridPanel(state.grid,clock);
+  } else advancePlant(state,dt);
   if (animation) {
     animation.elapsed+=dt*1000;
     const t = state.reduced ? 1 : Math.min(1,animation.elapsed/animation.duration);
     state.progress=t;
     if (animation.path) Object.assign(state,stride(animation.path,t));
-    else progressMeter();
+    else if(!untimed())progressMeter();
     if (t===1) {
       state.progress=0;
       arrive(state);
@@ -76,6 +96,10 @@ function frame(time) {
       if (state.phase==='done' && state.challenge && state.energy>best) {
         best=state.energy;
         try { localStorage.setItem('midcreek.energy',String(best)); } catch { /* Keep the session record. */ }
+      }
+      if(state.phase==='done' && state.challenge && state.marks>marks) {
+        marks=state.marks;
+        try { localStorage.setItem('midcreek.marks.v1',String(marks)); } catch { /* Session only. */ }
       }
       animation=null;
       controls();
@@ -90,12 +114,28 @@ function frame(time) {
     gaugesFor(job);
     lastPaint=time;
   }
-  if(sound)updateSound(state,job,clock,dt);
-  if (!state.reduced||animation||sound||state.shock>0) scheduled=requestAnimationFrame(frame);
+  if(sound)updateSound(state,job.action===job.solution?job:{...job,solution:job.action},clock,dt);
+  if (!state.reduced||animation||sound||state.shock>0||(state.grid?.spin!=null&&state.grid.phase!=='stable')) scheduled=requestAnimationFrame(frame);
 }
 
 function act(choice) {
+  if(choice==='grid'||state.grid&&choice==='again') {
+    startMode('grid');
+    return;
+  }
+  if(state.grid) {
+    if(choice==='return')return startMode('practice');
+    const result=gridAction(state.grid,choice);
+    if(!result)return;
+    if(result==='stable')state.restoredAt=clock;
+    if(result==='trip')state.shock=1;
+    feedback('grid:'+choice);
+    gridPanel(state.grid,clock,true);
+    invalidate();
+    return;
+  }
   if (choice==='lock' && animation) {
+    if(untimed())return;
     const result=calibrate(state);
     if(result==null)return;
     feedback(result?'precision':'miss');
@@ -106,6 +146,21 @@ function act(choice) {
     return;
   }
   if (animation) return;
+  if(choice==='setpoint') {
+    setting=true;
+    controls();
+    return;
+  }
+  if(setting) {
+    setting=false;
+    if(choice!=='cancel') {
+      const value=Number(choice);
+      state.prepared=value;
+      feedback(value===calibration(state).value?'precision':'miss');
+    }
+    controls();
+    return;
+  }
   world.home?.();
   if (state.station!=null) {
     if (choice==='previous' || choice==='next') {
@@ -121,7 +176,7 @@ function act(choice) {
       if (choice==='tour') state.station=0;
       state.inspect=null;
     }
-    if(state.inspect!=null && state.scan && trace(state,state.inspect))feedback('precision');
+    if(state.inspect!=null && state.scan && trace(state,state.inspect))feedback('sample');
     controls();
     return;
   }
@@ -139,7 +194,7 @@ function act(choice) {
       const path=journey(state.player,target,state.route==='cart',state.parked,routes(state).foot>2,bypass);
       animation={elapsed:0, path, duration:path.duration};
     } else if (state.phase==='work') {
-      animation={elapsed:0, duration:actionDuration[choice]};
+      animation={elapsed:0, duration:actionDuration[incident(state).action]};
     }
     if (state.phase==='walk'||state.phase==='work') state.scan=false;
   }
@@ -155,6 +210,20 @@ function invalidate() {
 }
 
 function controls() {
+  const grid=Boolean(state.grid);
+  canvas.parentNode.classList.toggle('island',grid);
+  el('scan').hidden=el('inspect').hidden=grid;
+  if(grid) {
+    el('sector').textContent='ISLAND';
+    el('meter').hidden=true;
+    gridPanel(state.grid,clock,true);
+    invalidate();
+    return;
+  }
+  if(el('gauges').classList.contains('switches')){
+    lastMeters='';
+    el('gauges').className='';
+  }
   const job=incident(state);
   const current=`${job.rack} · ${job.name}`;
   const tasks=state.jobs.length;
@@ -163,31 +232,39 @@ function controls() {
   const inspecting=state.inspect!=null;
   const station=stations[state.station];
   const active=state.inspect===job.bay && !['clear','done'].includes(state.phase);
-  el('inspect').disabled=Boolean(animation);
-  el('scan').disabled=Boolean(animation || station);
+  el('inspect').disabled=Boolean(animation||setting);
+  el('scan').disabled=Boolean(animation||setting||station);
   el('scan').setAttribute('aria-pressed',String(state.scan));
   el('sector').textContent=station?'TOUR':state.scan?'TRACE':'ROW B';
-  el('meter').hidden=state.phase!=='work'||reduced.matches;
+  el('meter').hidden=state.phase!=='work'||untimed();
   const call=state.challenge?`Challenge · ${state.energy} energy · ${state.index+1}/${tasks}`:`Practice · Call 0${state.index+1} / 0${tasks}`;
-  el('call').textContent=station?'Facility tour':inspecting?state.scan?'Trace · Rack telemetry':'Rack inspection':call;
+  el('call').textContent=station?'Facility tour':inspecting?state.scan?'Trace · Rack telemetry':'Rack inspection':setting?'Untimed precision':call;
   el('inspect').setAttribute('aria-pressed',String(inspecting || Boolean(station)));
-  const [title,description,buttons]=station?[
+  const dial=calibration(state);
+  const workTools=job.choices.map(label=>[label,label]);
+  if(untimed())workTools.push(['setpoint',state.prepared===false?'Setpoint':state.prepared+' '+dial.unit]);
+  const diagnosis=state.traced?job.telemetry:state.challenge?job.symptom:job.clue;
+  const [title,description,buttons]=setting?[
+    `Match ${dial.value} ${dial.unit}`, 'Set the tool before the next repair.',
+    [...dial.choices.map(n=>[String(n),n+' '+dial.unit]),['cancel','Back']],
+  ]:station?[
     station.name,station.detail,[['previous','Previous'],['next','Next'],['return','Return']],
   ]:inspecting?[
     `B${String(state.inspect+7).padStart(2,'0')} · ${active?job.name:'Online'}`,
-    active?state.traced?'Trace captured. '+job.clue:'Active call. Use Trace to sample the fault.':'No active faults on this rack.',
+    active?state.traced?'Trace: '+job.telemetry:'Active call. Use Trace to sample the fault.':'No active faults on this rack.',
     [['previous','Previous'],['next','Next'],['tour','Tour'],['return','Return']],
   ]:{
     ready:[current,state.scan?'Tap the warm rack to trace the fault.':job.type==='fire'?'Use the remote panel at the exit.':'Tap the alarm to dispatch.',
       [['dispatch',job.type==='fire'?'Go to console':'Go to rack'],['crew',state.ponytail?'Crew: Jo':'Crew: Max']]],
-    route:[`${job.rack} · ${path.load}`,state.challenge?`${state.cartCharges} cart charges left. Choose a route.`:'Walk directly or take the cart ramp.',
-      [['foot','On foot'+cost('foot')],['cart','Cart ramp'+cost('cart')]]],
-    walk:[current,state.route==='cart'?'Taking the cart ramp.':'Taking the service aisle.',[['busy','Walking…']]],
-    repair:[current,state.hint||(state.challenge&&!state.traced?'Check the gauges or trace the active rack.':job.clue),job.choices.map(label=>[label,label])],
-    work:[job.solution,'Lock in the mint band for precision.',[['lock','Lock']]],
-    clear:[`${job.rack} restored`,`${state.locked}/2 precision locks · ${state.jobErrors?'Recovered':'Clean repair'}`,[['next','Next job']]],
+    route:[`${job.rack} · ${path.load}`,path.blocked?'Cart inside the cordon. Take the outer aisle.':state.challenge?`${state.cartCharges} cart charges left. Choose a route.`:job.type==='fire'?'Use the outer aisle to reach the exit.':'Walk directly or take the cart ramp.',
+      [['foot','On foot'+cost('foot')],['cart',path.blocked?'Cordon':'Cart ramp'+cost('cart')]]],
+    walk:[current,job.type==='fire'?'Heading to the exit panel.':state.route==='cart'?'Taking the cart ramp.':'Taking the service aisle.',[['busy','Walking…']]],
+    repair:[current,state.hint||diagnosis,workTools],
+    work:untimed()?[job.solution,state.precision?'Setpoint matched.':'Automatic calibration.',[['busy','Working…']]]
+      :[job.solution,'Lock in the mint band for precision.',[['lock','Lock']]],
+    clear:[`${job.rack} restored`,`${state.locked}/2 locks · ${state.history.at(-1)?.marks.score??0}/2 marks`,[['next','Next job']]],
     lost:['Reserve depleted',`${state.index} of ${tasks} restored. Save the cart for heavy kits.`,[['again','Try again']]],
-    done:['Hall stable',`${state.errors===0?'Perfect shift':`${state.errors} mistake${state.errors===1?'':'s'}`} · ${state.precise} locks · ${state.traces} traces`,[['again','Play again']]],
+    done:['Hall stable',`${state.marks}/${tasks*2} marks · ${state.errors===0?'No mistakes':`${state.errors} mistake${state.errors===1?'':'s'}`}`,[['again','Play again'],['grid','Black start']]],
   }[state.phase];
   el('message').classList.toggle('bad',Boolean(state.hint&&!station&&!inspecting));
   el('message').innerHTML=`<strong>${title}</strong><small>${description}</small>`;
@@ -196,10 +273,11 @@ function controls() {
   const controls=buttons.map(([choice,label],index)=>{
     const button=document.createElement('button');
     if ((inspecting || station) ? choice==='return' : !index && !['repair','work','walk'].includes(state.phase)) button.className='primary';
-    if (!inspecting && !station && choice!=='lock') button.innerHTML=toolIcon(choice);
+    if (!setting && !inspecting && !station && choice!=='lock' && choice!=='setpoint') button.innerHTML=toolIcon(choice);
+    if (choice==='setpoint')button.className='setpoint';
     button.append(label);
     button.value=choice;
-    button.disabled=choice==='cart' && state.challenge && !state.cartCharges;
+    button.disabled=choice==='cart' && (path.blocked||state.challenge && !state.cartCharges);
     button.setAttribute('aria-disabled',String(button.disabled || choice==='busy'));
     button.onclick=()=>act(choice);
     return button;
@@ -214,10 +292,11 @@ el('inspect').onclick=()=>{
   world.home?.();
   state.inspect=state.inspect==null && state.station==null?incident(state).bay:null;
   state.station=null;
-  if(state.inspect!=null&&state.scan&&trace(state,state.inspect))feedback('precision');
+  if(state.inspect!=null&&state.scan&&trace(state,state.inspect))feedback('sample');
   controls();
 };
 el('scan').onclick=()=>{
+  if(state.grid)return;
   state.scan=!state.scan;
   if(state.scan && state.inspect!=null)trace(state,state.inspect);
   feedback('scan');
@@ -243,12 +322,12 @@ function bindScene() {
     if(!e.isPrimary)return;
     const tap=dragging&&!dragging.used;
     dragging=null;
-    if(!tap||state.station!=null||animation)return;
+    if(!tap||state.station!=null||animation||setting)return;
     const bay=world.pickRack(e.offsetX,e.offsetY);
     if(state.inspect!=null||state.scan) {
       if(bay==null)return;
       state.inspect=bay;
-      if(trace(state,bay))feedback('precision');
+      if(trace(state,bay))feedback('sample');
       world.home?.();
       controls();
     } else if(state.phase==='ready' && world.hitsRack(e.offsetX,e.offsetY)) act('dispatch');
@@ -278,7 +357,7 @@ async function start() {
     if(!globalThis.WebGL2RenderingContext || new URLSearchParams(location.search).has('classic'))fallback();
     else {
       const {createStage}=await import('./stage.mjs');
-      world=createStage(canvas,el('map'),el('beacon'));
+      world=await createStage(canvas,el('map'),el('beacon'));
       canvas.dataset.renderer='webgl2';
       bindScene();
       canvas.addEventListener('webglcontextlost',e=>{
@@ -291,9 +370,19 @@ async function start() {
     console.warn('Using the illustrated hall.',error);
     fallback();
   }
+  state.reduced=reduced.matches;
+  // Finish all first-frame work behind the curtain, including driver programs
+  // not covered by compileAsync (shadow, reflection and resolve passes).
+  try {
+    world.draw(state,0,1/60);
+  } catch(error) {
+    if(canvas.dataset.renderer!=='webgl2')throw error;
+    console.warn('Could not draw the 3D hall.',error);
+    fallback();
+    world.draw(state,0,1/60);
+  }
   el('loading').hidden=true;
   canvas.parentNode.setAttribute('aria-busy','false');
-  state.reduced=reduced.matches;
   controls();
 }
 function zoom(value) {
@@ -308,7 +397,7 @@ function openMenu() {
   if (menu.open || !world) return;
   refreshBest();
   pauseSound(true);
-  el('record').textContent=best<0?'No challenge cleared yet.':`Best finish: ${best} energy left.`;
+  el('record').textContent=best<0?'No challenge cleared yet.':`Best finish: ${best} energy left.`+(marks<0?'':` Best marks: ${marks}/12.`);
   menu.showModal();
 }
 el('menu').onclick=openMenu;
@@ -318,14 +407,25 @@ menu.onclose=()=>{
   pauseSound(document.hidden);
   invalidate();
 };
-for (const mode of ['practice','challenge']) el(mode).onclick=()=>{
+function startMode(mode) {
   animation=null;
+  setting=false;
   state=createShift(state.ponytail,mode==='challenge');
+  state.reduced=reduced.matches;
+  if(mode==='grid') {
+    state.grid=createGrid();
+    state.phase='grid';
+    state.player=-342;
+    state.parked=-312;
+    state.lane=36;
+    feedback('grid:entry');
+  }
   menu.close();
   resetCamera();
   controls();
   el('actions').firstElementChild.focus({preventScroll:true});
-};
+}
+for (const mode of ['practice','challenge','grid']) el(mode).onclick=()=>startMode(mode);
 el('sound').onclick=()=>{
   sound=toggleSound();
   el('sound').setAttribute('aria-pressed',String(sound));
@@ -334,12 +434,17 @@ el('sound').onclick=()=>{
 el('sound').hidden=!window.AudioContext&&!window.webkitAudioContext;
 document.addEventListener('keydown',event=>{
   if(!world||event.repeat||event.altKey||event.ctrlKey||event.metaKey)return;
-  if(!menu.open && state.phase==='work' && event.code==='Space'){
+  if (!menu.open && setting && event.key==='Escape') {
+    event.preventDefault();
+    act('cancel');
+    return;
+  }
+  if(!menu.open && state.phase==='work' && event.code==='Space'&&!untimed()){
     event.preventDefault();
     act('lock');
     return;
   }
-  if(!menu.open && event.key.toLowerCase()==='t'){
+  if(!menu.open && event.key.toLowerCase()==='t'&&!state.grid){
     el('scan').click();
     return;
   }
@@ -366,5 +471,7 @@ document.addEventListener('visibilitychange',()=>{
   pauseSound(document.hidden||menu.open);
   invalidate();
 });
-reduced.addEventListener('change',invalidate);
+el('untimed').onchange=motionPreference;
+reduced.addEventListener('change',motionPreference);
+motionPreference();
 start();

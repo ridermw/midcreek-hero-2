@@ -4,7 +4,7 @@ import { cart, stool, drawCrew, consoleStand } from './crew.mjs';
 import { stations } from './facility.mjs';
 import { dock, pose } from './motion.mjs';
 import { fault, lighting } from './effects.mjs';
-import { incident, readings } from './shift.mjs';
+import { incident, readings, routes } from './shift.mjs';
 
 function leak(c, time, step) {
   const { oval, line, shape, rect } = pen(c);
@@ -49,14 +49,16 @@ function marker(c, working, zoom, height) {
   },Math.max(.85,.77/zoom));
 }
 
-export function overview(map, player, target, fixed, selected) {
+export function overview(map, player, target, fixed, selected, grid) {
   const c=map.getContext('2d');
   const { rect, oval }=pen(c);
   rect(0,0,320,150,'#0c1c26');
   for(const i of bays) {
     const x=18+(i+6)*18;
     for (const y of [12,58,105]) {
-      rect(x,y,13,31,y===58? '#64c6bc':'#304756','#132731',1.6);
+      const bank=i<-1?0:i<5?1:2;
+      const active=grid ? ['#efb644','#68dfca','#7fc9f9'][bank] : '#64c6bc';
+      rect(x,y,13,31,y===58&&(!grid||bank<grid.banks)?active:'#304756','#132731',1.6);
       for (let j=1;j<5;j++) rect(x+1,y+j*6,11,1,'#0c2430');
     }
   }
@@ -101,7 +103,7 @@ export function createWorld(canvas, map) {
     const character=pose(state,job);
     const [x,y] = project(player,state.lane);
     const [tx,ty] = project(bay*48+24,0);
-    const fixed = phase==='done' || phase==='clear';
+    const fixed = phase==='done' || phase==='clear'||Boolean(state.grid);
     const working=phase==='work';
     const station=stations[state.station];
     if(station) {
@@ -137,6 +139,14 @@ export function createWorld(canvas, map) {
     const margin=Math.max(0,...panels.filter(p=>p.left<pinX+padding && p.right>pinX-padding).map(p=>p.bottom));
     const pinY=clamp(alarmY-213*scale,margin+padding,height-105);
     drawHall(scale,left,top);
+    if (state.grid) {
+      const g=state.grid;
+      pen(c).rect(-extent,-800,extent*2,1600,`rgba(5,22,38,${.66*(1-g.power)})`);
+      for(let i=0;i<3;i++){
+        const hue=g.isolated[i]?'#486073':['#efb644','#68dfca','#7fc9f9'][i];
+        pen(c).line([...project(-345,85+i*26),...project(370,85+i*26)],hue,5);
+      }
+    }
     if (!fixed) {
       lighting(c,type,time);
       at(c,tx,ty,()=> type==='coolant' ? leak(c,time,step) : fault(c,type,time,step));
@@ -161,13 +171,17 @@ export function createWorld(canvas, map) {
       }
       if (!inspecting && (phase==='route' || phase==='walk')) {
         const {line}=pen(c);
-        for(const lane of [64,130]) {
-          if(state.route && lane!==(state.route==='cart'?130:64)) continue;
-          const collect=lane===130 && (phase==='route'||state.collecting);
+        const bypass=type==='fire';
+        for(const isCart of [false,true]) {
+          if(state.route && isCart!==(state.route==='cart'))continue;
+          if(isCart && (routes(state).blocked||state.challenge&&!state.cartCharges&&phase==='route'))continue;
+          const lane=bypass?159:isCart?130:64;
+          const collect=isCart && (phase==='route'||state.collecting);
           const pickup=collect?state.parked??player:player;
-          const path=[x,y,...(collect?project(pickup,64):[]),...project(pickup,lane),...project(target,lane),...project(target,64)];
+          const path=[x,y,...(collect&&bypass?[...project(player,lane),...project(pickup,lane)]:[]),
+            ...(collect?project(pickup,64):[]),...project(pickup,lane),...project(target,lane),...project(target,64)];
           line(path,ink,6);
-          line(path,lane===64?mint:gold,3.5);
+          line(path,isCart?gold:mint,3.5);
         }
       }
       if (!inspecting) {
@@ -202,7 +216,7 @@ export function createWorld(canvas, map) {
         for(let j=0;j<10;j++) rect(bx+10+j*7,py-28+i*15,5,10,j<n/10?[gold,mint,'#ff955a','#6fcaff'][i]:'#405468');
       });
     }
-    overview(map,player,bay,fixed,state.inspect);
+    overview(map,player,bay,fixed,state.inspect,state.grid);
   }
 
   return { draw, resize, pickRack(x,y) {

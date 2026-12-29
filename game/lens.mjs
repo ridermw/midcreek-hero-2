@@ -41,13 +41,28 @@ export function createLens(canvas) {
     const easing = reduced||yaw===undefined||(touring!==lastStation) ? 1 : 1-Math.exp(-dt*(moving?9.5:6.7));
     const t = reduced ? 0 : seconds;
     let azimuth = compact ? .45 : .57;
-    let elevation = .493;
-    let frame = 5.25;
+    let elevation = compact?.61:.627;
+    let frame = 6.24;
     let fov = 36;
     target.set(mix(player,tx,.49),1.16,foot*.43);
-    if (touring) {
+    if (state.grid) {
+      const grid=state.grid;
+      const blackout=grid.spin==null;
+      const final=grid.phase==='stable';
+      const rising=reduced?1:MathUtils.smoothstep(seconds-(state.restoredAt??seconds),0,3.6);
+      const power=final?rising:grid.power;
+      azimuth=compact?.61:mix(.28,.76,power);
+      elevation=blackout?.89:mix(.63,.47,power);
+      frame=compact?10.9:blackout?7.22:8.04;
+      fov=33;
+      target.set(blackout?-.68:mix(-1.8,.26,power),blackout?.36:mix(.59,1.22,power),1.35);
+      if(final) {
+        frame+=(compact?3.7:2.95)*rising;
+        elevation+=rising*.284;
+      }
+    } else if (touring) {
       azimuth=.24;
-      elevation=.229;
+      elevation=.307;
       frame=Math.max(height<540?7.49:6.15,5.85/camera.aspect);
       target.set(stationTargets[station],1.84,-4.37);
     } else if (inspecting) {
@@ -77,7 +92,7 @@ export function createLens(canvas) {
         if(release) {
           const swing=phase==='work'?smoothRelease(state.progress):0;
           const travel=tx-action;
-          const weight=mix(compact?.11:.26,.995,swing);
+          const weight=mix(compact ? Math.min(.078,.26/(travel*state.zoom)) : .26,.995,swing);
           target.x=mix(action,tx,weight);
           target.y=mix(1.09,1.31,swing);
           target.z=mix(.57,.17,swing);
@@ -112,7 +127,8 @@ export function createLens(canvas) {
     const hand = (working&&!reduced?.00165:.00052);
     const shock = reduced?0:state.shock*state.shock;
     azimuth+=orbitX+hand*(sin(t*.87)+sin(t*2.39)*.25);
-    elevation=limit(elevation+orbitY+.0011*sin(1.43*t)+shock*.007*sin(t*26),.074,1.29);
+    const low=touring?.125:!working&&!inspecting&&!moving?.315:.125;
+    elevation=limit(elevation+orbitY+.0011*sin(1.43*t)+shock*.007*sin(t*26),low,1.29);
     azimuth=limit(azimuth, -1.23, 1.23);
     target.y+=limit(frame*shift,-.25,.16);
     yaw=mix(yaw??azimuth,azimuth,easing);

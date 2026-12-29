@@ -98,6 +98,9 @@ function gallery(f) {
       }
     }
   }
+}
+
+function farRow(f) {
   for(const z of [6.45,9.71,13.13]){
     for(let j=-10;j<13;j++){
       const x = j*.8+.4;
@@ -207,6 +210,10 @@ export function createArchitecture(scene, worn) {
   near.enamel.roughnessMap = worn;
   exchanger(near);
   near.finish();
-  scene.add(foreground);
-  return foreground;
+  const otherAisles=new Group();
+  const far=fabricate(otherAisles);
+  farRow(far);
+  far.finish();
+  scene.add(foreground,otherAisles);
+  return {foreground,otherAisles};
 }

@@ -22,6 +22,39 @@ export const faults = {
 };
 
 const training = [['coolant',0],['thermal',-3],['power',1],['fire',-2]];
+const signatures = {
+  coolant: [
+    ['Return 2.8 bar · Joint split', 'Supply isolated · Split O-ring'],
+    ['Loop 4.6 bar · Collar loose', 'Flow stopped · Clamp backed off'],
+  ],
+  thermal: [
+    ['Airflow 12% · Inlet obstructed', 'Clear inlet · Rotor 0 RPM'],
+    ['Filter saturated · Inlet clear', 'Clear filter · Rotor 0 RPM'],
+  ],
+  power: [
+    ['Feed A tripped · B at 480 V', 'Bus 480 V · Link down'],
+    ['Feed A stable · B locked out', 'Bus 480 V · Link down'],
+  ],
+  fire: [
+    ['Alarm confirmed · Bus live', 'Bus isolated · Zone clear'],
+    ['Alarm confirmed · Bus live', 'Bus isolated · Zone clear'],
+  ],
+};
+
+// Each alternate diagnosis still uses the same physical fixture and number of
+// service actions. Only the symptom and the correct operation change.
+const variants={
+  coolant:{step:1,label:'Tighten clamp',other:['Fit seal','Start pump'],clue:'Seal intact. The collar is loose.'},
+  thermal:{step:0,label:'Change filter',other:['Clear vent','Spin up fan'],clue:'Inlet clear. The filter is clogged.'},
+  power:{step:0,label:'Reset feed',other:['Use backup','Boot switch'],clue:'Primary feed ready. Backup locked out.'},
+};
+const signs={
+  coolant:['Split at the joint.','Seal sound. Collar shifted.'],
+  thermal:['Airflow low. Intake blocked.','Airflow low. Intake clear.'],
+  power:['Primary line tripped.','Primary stable. Backup locked.'],
+  fire:['Panel lit. Zone evacuated.'],
+};
+
 export function createShift(ponytail = true, challenge = false, random = Math.random) {
   const jobs=challenge ? [...training, ['thermal',0], ['coolant',1]] : training;
   if (challenge) {
@@ -35,29 +68,42 @@ export function createShift(ponytail = true, challenge = false, random = Math.ra
   return {
     jobs, index:0, step:0, errors:0, phase:'ready', player:-128,
     order:jobs.map(()=>[random(),random()].map(value=>Math.floor(value*6))),
+    alternate:jobs.map(([type])=>Boolean(challenge&&variants[type]&&random()>=.5)),
     facing:1, cycle:0, progress:0, ponytail, zoom:1, hint:'', challenge,
     energy:challenge ? 32 : null, cartCharges:2, route:null, lane:64,
     history:[], scan:false, pressure:0, elapsed:0, jobErrors:0,
     precise:0, locked:0, precision:false, attempted:false, shock:0,
-    traced:false, traces:0, restoredAt:null,
+    traced:false, traces:0, restoredAt:null, marks:0, prepared:false,
   };
 }
 
 export function incident(state) {
   const [type,bay]=state.jobs[state.index];
   const fault=faults[type];
-  const [clue,solution,...other]=fault.steps[state.step];
+  const [defaultClue,action,...distractors]=fault.steps[state.step];
+  const alternate=state.alternate[state.index];
+  const variant=alternate&&variants[type];
+  const solveVariant=variant&&variant.step===state.step;
+  const clue=solveVariant?variant.clue:defaultClue;
+  const solution=solveVariant?variant.label:action;
+  const other=solveVariant?variant.other:distractors;
+  const telemetry=signatures[type][Number(alternate)][state.step];
+  const symptom=state.step && type!=='coolant'?telemetry:signs[type][Number(alternate)];
   const order=state.order[state.index][state.step];
   const choices=order>=3 ? [...other].reverse() : [...other];
   choices.splice(order%3,0,solution);
   const target=type==='fire' ? -342 : bay*48+50;
-  return { ...fault,type,bay,target,rack:`B${String(bay+7).padStart(2,'0')}`,clue,choices,solution };
+  return { ...fault,type,bay,target,rack:`B${String(bay+7).padStart(2,'0')}`,clue,choices,solution,action,alternate,telemetry,symptom };
 }
 
 export function routes(state) {
-  const {type}=incident(state);
+  const {type,bay}=incident(state);
   const heavy=type==='power'||type==='thermal';
-  return { foot:heavy?6:2, cart:3, load:heavy?'Heavy kit':'Light kit' };
+  // An outlying cart can be collected via the bypass, but never walk back
+  // into the affected bay. A blocked light-kit cart isn't needed to win.
+  const blocked=type==='fire' && state.parked!=null &&
+    state.parked!==state.player && Math.abs(state.parked-(bay*48+24))<46;
+  return { foot:heavy?6:2, cart:3, load:heavy?'Heavy kit':'Light kit', blocked };
 }
 
 export function readings(state,bay) {
@@ -68,7 +114,12 @@ export function readings(state,bay) {
     const drift=Math.round(strain*Math.max(0,1-Math.abs(bay-job.bay)/3));
     return [100,100,90-drift,100];
   }
-  const base=state.step ? {
+  const alternate=job.alternate ? {
+    coolant:[[95,45,59,90],[98,68,78,91]],
+    thermal:[[85,65,24,62],[90,90,52,81]],
+    power:[[56,84,69,31],[90,90,90,30]],
+  }[job.type] : null;
+  const base=alternate ? alternate[state.step] : state.step ? {
     coolant:[100,60,70,90], thermal:[90,90,50,80],
     power:[90,90,90,30], fire:[10,80,30,10],
   }[job.type] : job.readings;
@@ -92,17 +143,37 @@ export function advancePlant(state, seconds) {
   state.pressure=target+(state.pressure-target)*Math.exp(-seconds*rate);
 }
 
-export function calibrate(state) {
+export function calibrate(state, setpoint) {
   if (state.phase!=='work' || state.attempted) return;
   state.attempted=true;
-  const hit=state.progress>=.46 && state.progress<=.76;
+  const hit=setpoint==null ? state.progress>=.46 && state.progress<=.76 : setpoint===calibration(state).value;
   if (hit) {
     state.precision=true;
     state.precise++;
     state.locked++;
     state.pressure*=.33;
+  } else {
+    state.pressure=Math.min(1,state.pressure+.09);
   }
   return hit;
+}
+
+export function calibration(state) {
+  const {type,alternate}=incident(state);
+  const [value,unit]={
+    coolant:alternate?[4.6,'bar']:[2.8,'bar'], thermal:alternate?[24,'°C']:[20,'°C'],
+    power:[480,'V'], fire:[0,'V'],
+  }[type];
+  const offset=value>=100?20:value<10?1:2;
+  const choices=[value+offset,value+(value? -offset:2*offset)];
+  choices.splice(state.order[state.index][1-state.step]%3,0,value);
+  return {value,unit,choices};
+}
+
+export function callMarks(state) {
+  const direct=!state.traced && !state.jobErrors;
+  const clean=state.locked===2;
+  return { direct,clean,score:Number(direct)+Number(clean) };
 }
 
 export function trace(state, bay) {
@@ -130,7 +201,7 @@ export function respond(state,choice) {
   if (state.phase==='ready' && choice==='dispatch') {
     state.phase='route';
   } else if (state.phase==='route' && (choice==='foot' || choice==='cart')) {
-    if (state.challenge && choice==='cart' && !state.cartCharges) return;
+    if (choice==='cart' && (routes(state).blocked||state.challenge && !state.cartCharges)) return;
     if (!spend(state,routes(state)[choice])) return;
     if (state.challenge && choice==='cart') state.cartCharges--;
     state.route=choice;
@@ -151,6 +222,8 @@ export function respond(state,choice) {
     state.hint='';
     state.precision=state.attempted=false;
     state.phase='work';
+    if(state.prepared!==false)calibrate(state,state.prepared);
+    state.prepared=false;
   } else if (state.phase==='clear' && choice==='next') {
     state.index++;
     state.step=0;
@@ -158,6 +231,7 @@ export function respond(state,choice) {
     state.pressure=state.locked=state.jobErrors=state.shock=0;
     state.attempted=state.precision=false;
     state.traced=false;
+    state.prepared=false;
     state.restoredAt=null;
     state.phase='ready';
   }
@@ -176,7 +250,9 @@ export function arrive(state) {
       state.phase='repair';
     } else {
       const {type,bay,target}=incident(state);
-      state.history.push({type,bay,target,errors:state.jobErrors,locked:state.locked,pressure:state.pressure});
+      const marks=callMarks(state);
+      state.marks+=marks.score;
+      state.history.push({type,bay,target,errors:state.jobErrors,locked:state.locked,pressure:state.pressure,marks});
       state.phase=state.index+1===state.jobs.length?'done':'clear';
     }
   }

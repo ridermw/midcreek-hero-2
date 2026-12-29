@@ -6,22 +6,25 @@ import {
 } from 'three';
 import { bays } from './hall.mjs';
 import { overview } from './world.mjs';
-import { incident } from './shift.mjs';
+import { incident, createShift, routes } from './shift.mjs';
 import { createLens } from './lens.mjs';
 import { createRig } from './rig.mjs';
+import { createTracks } from './tracks.mjs';
 import { createService } from './service.mjs';
 import { createIncidents } from './incidents.mjs';
 import { createArchitecture } from './architecture.mjs';
-import { lightProbe, raisedFloor, wear } from './surfaces.mjs';
+import { finishPlant, lightProbe, raisedFloor, wear } from './surfaces.mjs';
 import { rackRow } from './rack-row.mjs';
 import { createTracer } from './tracer.mjs';
+import { bouncePass } from './bounce.mjs';
+import { createSubstation } from './substation.mjs';
 
 const { clamp, smoothstep } = MathUtils;
 
-function luminaires(scene, compact) {
-  const ambient=new HemisphereLight(0xc4e2f6,0x889095,1.12);
-  const key=new DirectionalLight(0xfff2da,2.14);
-  const returnLight=new DirectionalLight(0xb5deff,1.13);
+function luminaires(scene, compact, illumination) {
+  const ambient=new HemisphereLight(0xc4e2f6,0x889095,.75);
+  const key=new DirectionalLight(0xfff6e6,2.19);
+  const returnLight=new DirectionalLight(0xa0d4ff,1.41);
   const fault=new PointLight(0xff5f1e,0,4.5,2);
   const bridge=new PointLight(0xa1eaff,0,4.2,2);
   key.position.set(-3.8,8.4,4.4);
@@ -44,39 +47,55 @@ function luminaires(scene, compact) {
   scene.add(ticks);
   const colors={coolant:0x65e2ff,power:0xffad42,thermal:0xff5623,fire:0xff7a22};
   const height={coolant:.51,power:1.16,thermal:1.47,fire:.99};
-  return (state,job,time,dt,restored,scan)=>{
+  return (state,job,time,dt,restored,scan,circuit)=>{
     const {phase,step,shock}=state;
     const boot=phase==='clear'||phase==='done';
-    const on=boot ? Math.max(0,1-restored*1.2) : 1;
+    const on=circuit?0:boot ? Math.max(0,1-restored*1.2) : 1;
     const power=job.type==='power' && !step ? on : 0;
     const fire=job.type==='fire'?on:0;
-    const intensity=1-.19*power-.12*fire-.58*scan;
+    const intensity=circuit ? .21+.79*circuit.energy : 1-.19*power-.23*fire-.58*scan;
     const easing=state.reduced?1:1-Math.exp(-dt*8);
     const x=job.bay*.8+.4;
-    ambient.intensity+=(1.12*intensity-ambient.intensity)*easing;
-    key.intensity+=(2.14*intensity-key.intensity)*easing;
-    scene.environmentIntensity+=(.85*intensity-scene.environmentIntensity)*easing;
-    returnLight.intensity+=(1.13*(1-.67*scan)-returnLight.intensity)*easing;
+    illumination.value.x=intensity;
+    ambient.intensity+=(.68*intensity-ambient.intensity)*easing;
+    key.intensity+=(2.19*intensity-key.intensity)*easing;
+    scene.environmentIntensity+=(.88*intensity-scene.environmentIntensity)*easing;
+    returnLight.intensity+=(1.41*(circuit ? .27+.73*circuit.energy : 1-.67*scan-.27*fire)-returnLight.intensity)*easing;
     fault.position.set(x,height[job.type],.53);
+    fault.distance=fire?5.1:4.5;
     fault.color.setHex(colors[job.type]);
     if(state.precision)fault.color.setHex(0x7effc7);
     const suppressing=job.type==='fire'&&step&&phase==='work';
     const live=step?.53:1;
-    const strength=fire ? (1.64+.21*Math.sin(time*15)+.19*Math.sin(time*23))*
+    const strength=fire ? (3.14+.32*Math.sin(time*15)+.21*Math.sin(time*23))*
       (suppressing?1-smoothstep(state.progress,.22,.72):1) :
-      (job.type==='coolant'?.22:job.type==='power'?.29:.46)*(.9+.12*Math.sin(time*4));
+      (job.type==='coolant'?.38:job.type==='power'?.47:.82)*(.9+.12*Math.sin(time*4));
     fault.intensity=on*live*strength*(1+state.pressure*.66)+shock*.45;
     bridge.position.set(x,1.41,.8);
+    bridge.color.setHex(0xa1eaff);
     bridge.intensity=scan*.91;
     if(boot && restored<2.7) {
       const center=clamp(x+Math.sin(restored*2)*restored*3.18,-5.4,6.5);
       bridge.position.set(center,1.07,.73);
       bridge.intensity=1.39*Math.max(0,1-restored/2.7);
     }
+    if(circuit){
+      const {grid}=state;
+      const trip=grid.phase==='tripped';
+      const stable=grid.phase==='stable';
+      const restoredX=-4.7+Math.min(1,restored/2.12)*12.6;
+      bridge.position.set(stable?restoredX:Math.sin(time)*2.2,.87,1.38);
+      bridge.color.setHex(trip?0xff542b:stable?0xc4fffc:0x60b5ff);
+      bridge.intensity=stable ? 2.85*Math.max(0,1-restored/3) : trip ? 2.15 : .97;
+      fault.color.setHex(trip?0xff523b:grid.bypass?0xfbc481:0x64eddf);
+      fault.position.set(-4.32,1.1,.94);
+      fault.intensity=.5+(grid.bypass?.46:0)+grid.surge*.022;
+    }
     for(let n=0;n<36;n++){
       const distance=Math.abs((n%18)*.8-5.32-x);
       const pulse=boot && restored<2.8 ? Math.exp(-Math.abs(distance-restored*4.7)*1.8) : 0;
       color.setHex(fire?0xf17336:power?0x75ccfc:0x91dddb);
+      if(circuit)color.setHex(circuit.energy<.25?0xffa246:0x6cfde4);
       ticks.setColorAt(n,color.multiplyScalar(.25+.46*power+.41*fire+1.56*pulse));
     }
     ticks.instanceColor.needsUpdate=true;
@@ -110,7 +129,7 @@ function routeLines(scene) {
     const fire=job.type==='fire';
     const u=player/60, v=64/60, ramp=(fire?159:130)/60, w=job.target/60, p=(parked??player)/60;
     line(fire?[[u,v],[u,ramp],[w,ramp],[w,v]]:[[u,v],[w,v]],foot);
-    if(!state.challenge||state.cartCharges){
+    if(!routes(state).blocked&&(!state.challenge||state.cartCharges)){
       const collect=fire&&p!==u?[[u,v],[u,ramp],[p,ramp],[p,v]]:[[u,v],[p,v]];
       line([...collect,[p,ramp],[w,ramp],[w,v]],cart);
     }
@@ -144,7 +163,11 @@ function beacon(marker,lens,canvas) {
   };
 }
 
-export function createStage(canvas,map,marker) {
+function yieldFrame() {
+  return globalThis.scheduler?.yield?.() ?? new Promise(resolve=>setTimeout(resolve,0));
+}
+
+export async function createStage(canvas,map,marker) {
   const compact=canvas.clientWidth<750||canvas.clientHeight<500;
   const renderer=new WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'});
   renderer.shadowMap.enabled=true;
@@ -158,54 +181,128 @@ export function createStage(canvas,map,marker) {
   scene.environment.mapping=EquirectangularReflectionMapping;
   scene.environmentIntensity=.85;
   const lens=createLens(canvas);
+  lens.camera.layers.enable(1);
+  const bounce=bouncePass(renderer,lens.camera,compact);
   const mainRow=new Group();
   scene.add(mainRow);
   const hall=new Group();
   scene.add(hall);
   const worn=wear();
-  const lights=luminaires(scene,compact);
-  const near=createArchitecture(scene,worn);
+  const illumination={value:new Vector3(1,1,1)};
+  const lights=luminaires(scene,compact,illumination);
+  const structure=new Group();
+  scene.add(structure);
+  const {foreground,otherAisles}=createArchitecture(structure,worn);
+  await yieldFrame();
   const floor=raisedFloor(scene,renderer,worn,compact);
+  await yieldFrame();
   const cabinets=rackRow(mainRow,worn);
-  const service=createService(scene);
+  await yieldFrame();
+  const service=createService(structure);
+  finishPlant(mainRow,worn,illumination);
+  finishPlant(structure,worn,illumination);
+  await yieldFrame();
   const crew=createRig(hall);
-  const calls=createIncidents(hall);
+  const tracks=createTracks(hall);
+  const damage=new Group();
+  hall.add(damage);
+  const calls=createIncidents(damage,floor.reflection);
   const scanner=createTracer(hall);
   const path=routeLines(hall);
   const alarm=beacon(marker,lens,canvas);
-  let lastMap, current;
+  let substation;
+  let lastMap, current, upper, lower, ratio, frames=0, late=0, cool=0;
 
   function resize() {
     const w=canvas.clientWidth,h=canvas.clientHeight;
-    renderer.setPixelRatio(Math.min(devicePixelRatio,2,Math.sqrt(2400000/(w*h))));
+    const pixels=w*h;
+    upper=Math.min(devicePixelRatio,2,Math.sqrt((compact?1980000:4620000)/pixels));
+    lower=Math.min(upper,Math.max(.62,Math.sqrt(740000/pixels)));
+    ratio=Math.min(upper,Math.sqrt((compact?1130000:2880000)/pixels));
+    frames=late=cool=0;
+    renderer.setPixelRatio(ratio);
     renderer.setSize(w,h,false);
     lens.resize();
   }
   resize();
 
+  // Use a rolling window of animation frames only; a deliberately idle 30 Hz
+  // hall should never be mistaken for a struggling GPU. Resize infrequently.
+  function adapt(dt) {
+    if (dt<=0 || dt>=.1 || lower>=upper) return;
+    frames++;
+    if (dt>.023)late++;
+    if (frames<96)return;
+    const before=ratio;
+    if(late>13) {
+      ratio=Math.max(lower,ratio*.855);
+      cool=0;
+    } else if(late<3){
+      if(++cool>=2) {
+        ratio=Math.min(upper,ratio*1.085);
+        cool=0;
+      }
+    } else cool=0;
+    if(Math.abs(before-ratio)>.012)renderer.setPixelRatio(ratio);
+    frames=late=0;
+  }
+
+  const warm=createShift(true,false,()=>.31);
+  warm.reduced=true;
+  for(let n=warm.jobs.length-1;n>=0;n--) {
+    warm.index=n;
+    calls.update(warm,incident(warm),0,0);
+  }
+  await yieldFrame();
+  if(bounce)await bounce.prepare(scene);
+  else await renderer.compileAsync(scene,lens.camera);
+  await yieldFrame();
+  const textures=new Set();
+  scene.traverse(({material})=>{
+    if(!material)return;
+    for(const item of [material.map,material.roughnessMap,material.bumpMap,material.metalnessMap]){
+      if(item&&!item.isRenderTargetTexture)textures.add(item);
+    }
+  });
+  for(const texture of textures) {
+    renderer.initTexture(texture);
+    if(texture.image?.width>=512)await yieldFrame();
+  }
+
   function draw(state,ms,dt) {
     const job=incident(state);
     const {phase,inspect,station,player,reduced}=state;
-    const fixed=phase==='clear'||phase==='done';
+    const fixed=phase==='clear'||phase==='done'||state.grid?.phase==='stable';
     const time=reduced?0:ms/1000;
     const restored=fixed?reduced?10:Math.max(0,time-(state.restoredAt??time)):Infinity;
     const moving=lens.follow(state,job,time,dt);
+    if(!reduced && (phase==='walk'||phase==='work'))adapt(dt);
     mainRow.visible=hall.visible=station==null;
-    near.visible=station==null && lens.camera.position.y>2.18;
+    damage.visible=!state.grid;
+    foreground.visible=station==null && lens.camera.position.y>2.26 && !(job.type==='fire'&&
+      (phase==='repair'||phase==='work'));
+    otherAisles.visible=station==null && lens.camera.position.y>3.84 &&
+      !(inspect!=null||phase==='repair'||phase==='work'||phase==='walk');
     const scan=scanner(state,job,time,dt);
-    lights(state,job,time,dt,restored,scan);
-    floor(state,job,time,moving||phase==='walk'||phase==='work');
-    cabinets(state,job,time,restored);
+    if(state.grid)substation??=createSubstation(scene);
+    const circuit=substation?.(state.grid,time,dt,reduced);
+    lights(state,job,time,dt,restored,scan,circuit);
+    floor.update(state,job,time,moving||phase==='walk'||phase==='work');
+    cabinets(state,job,time,restored,circuit);
     service.update(state,job,time,dt);
     crew.update(state,job,time,dt);
-    calls.update(state,job,time,dt);
+    if(!state.grid) {
+      tracks.update(state,job,time,dt);
+      calls.update(state,job,time,dt);
+    }
     path(state,job);
     alarm.position(state,job);
     current=job.bay;
-    renderer.render(scene,lens.camera);
-    const key=[Math.round(player),job.bay,fixed,inspect].join('/');
+    if(bounce)bounce.draw(scene);
+    else renderer.render(scene,lens.camera);
+    const key=[Math.round(player),job.bay,fixed,inspect,state.grid?.event].join('/');
     if (lastMap!==key) {
-      overview(map,player,job.bay,fixed,inspect);
+      overview(map,player,job.bay,fixed||state.grid,inspect,state.grid);
       lastMap=key;
     }
     return moving;
