@@ -178,14 +178,16 @@ function positionGrip(job) {
   const {drive,band}=animation;
   const hand=el('grip');
   const center=world.contact?.(state,job);
-  hand.hidden=drive.finish||!center;
+  const closing=state.hero&&drive.finish&&job.action==='Close valve';
+  hand.hidden=!center||drive.finish&&!closing;
+  if(state.hero)el('meter').hidden=Boolean(center||drive.finish);
   if(hand.hidden)return;
   hand.style.left=center[0]+'px';
   hand.style.top=center[1]+'px';
   if(hand.classList.contains('seat'))hand.style.setProperty('--travel',drive.travel*100+'%');
   else hand.style.setProperty('--turn',drive.travel*360+'deg');
   hand.style.setProperty('--give',1-.067*drive.load);
-  hand.classList.toggle('window',drive.travel>=band.start&&drive.travel<=band.end);
+  hand.classList.toggle('window',!drive.finish&&drive.travel>=band.start&&drive.travel<=band.end);
   hand.classList.toggle('active',Boolean(dragging?.tool||drive.held));
   if(state.hero&&job.type==='coolant'&&drive.travel>.16) {
     const label=job.action==='Close valve'?`${(job.sample.target*(1-valveClosure(drive.travel))).toFixed(1)} bar`:
@@ -202,16 +204,17 @@ function releaseTool(auto=false) {
   drive.finish=true;
   state.handsOn=false;
   const button=el('actions').firstElementChild;
+  const closing=state.hero&&incident(state).action==='Close valve';
   if(!auto) {
     const hit=calibrate(state,null,drive.travel);
-    feedback(hit?'precision':'miss');
-    button.textContent=hit?'Locked':'Settling';
-    button.classList.toggle('window',Boolean(hit));
+    if(!closing)feedback(hit?'precision':'miss');
+    button.textContent=closing?'Closing…':hit?'Locked':'Settling';
+    button.classList.toggle('window',Boolean(hit&&!closing));
   } else button.textContent='Finishing';
   button.setAttribute('aria-disabled','true');
   button.nextElementSibling.disabled=true;
-  el('message').lastElementChild.textContent=animation.discharge?'Releasing suppression.':state.precision?'Precision locked.':'Finishing the repair.';
-  el('grip').hidden=true;
+  el('message').lastElementChild.textContent=closing?'Closing valve. Watch the pressure.':animation.discharge?'Releasing suppression.':state.precision?'Precision locked.':'Finishing the repair.';
+  if(!closing)el('grip').hidden=true;
 }
 
 function holdTool() {
@@ -294,11 +297,12 @@ function frame(time) {
     if (animation.path) Object.assign(state,stride(animation.path,t));
     else if(!untimed())progressMeter();
     if (t===1) {
+      const closed=state.hero&&state.phase==='work'&&!untimed()&&incident(state).action==='Close valve';
       state.progress=0;
       state.handsOn=false;
       arrive(state);
       if (state.phase==='clear'||state.phase==='done') state.restoredAt=clock;
-      feedback(state.phase);
+      feedback(closed&&state.attempted?(state.precision?'precision':'miss'):state.phase);
       if (state.phase==='done' && state.challenge) refreshBest();
       if (state.phase==='done' && state.challenge && state.energy>best) {
         best=state.energy;
@@ -447,14 +451,21 @@ function act(choice,bay) {
     if(untimed())return;
     const result=calibrate(state);
     if(result==null)return;
-    feedback(result?'precision':'miss');
+    const closing=state.hero&&incident(state).action==='Close valve';
+    if(!closing)feedback(result?'precision':'miss');
     const button=el('actions').firstElementChild;
-    button.classList.toggle('window',result);
-    button.textContent=result?'Locked':'Automatic';
+    button.classList.toggle('window',result&&!closing);
+    button.textContent=closing?'Closing…':result?'Locked':'Automatic';
+    if(closing)el('message').lastElementChild.textContent='Closing valve. Watch the pressure.';
     button.setAttribute('aria-disabled','true');
     return;
   }
   if (animation) return;
+  if(choice==='manual'){
+    el('manual').checked=!el('manual').checked;
+    controls();
+    return;
+  }
   if(choice==='listen'){
     state.listening=!state.listening;
     controls();
@@ -627,8 +638,11 @@ function controls() {
   el('inspect').setAttribute('aria-pressed',String(inspecting || Boolean(station)));
   const dial=calibration(state);
   const workTools=job.choices.map(label=>[label,label]);
+  if(state.hero&&!untimed())workTools.push(['manual',el('manual').checked?'Quick tools':'Manual tools']);
   if(untimed())workTools.push(['setpoint',state.prepared===false?'Setpoint':state.prepared+' '+dial.unit]);
   const diagnosis=state.traced?job.telemetry:state.challenge||state.hunt?job.symptom:job.clue;
+  const isolated=state.hero&&state.step&&job.type==='coolant';
+  const instruction=isolated?`Valve closed${state.precision&&!untimed()?' · Locked':''}. ${diagnosis}`:diagnosis;
   const score=state.history.at(-1)?.marks;
   const result=state.hero&&score&&score.score<2?
     `${score.score}/2 marks · ${score.direct?'':state.traced?'Trace used. ':'Wrong tool. '}${score.clean?'':state.usedSetpoint?'Match both setpoints.':'Lock both steps.'}`:
@@ -651,9 +665,9 @@ function controls() {
       [['foot','On foot'+cost('foot')],['cart',path.blocked?'Cordon':(state.hero?'Cart kit':'Cart ramp')+cost('cart')]]],
     walk:state.hero?[objective(state,job).name+' · '+job.name,state.collecting?'Face the cart to take the powered kit.':job.type==='fire'?'Use the outer aisle. Face the exit panel.':sampleNote||'WASD · Face the cabinet up close · R to engage',[['engage','Approach']]]:
       [current,job.type==='fire'?'Heading to the exit panel.':state.route==='cart'?'Taking the cart ramp.':'Taking the service aisle.',[['busy','Walking…']]],
-    repair:[current,state.hint||diagnosis+(state.hero&&!state.challenge&&!untimed()?' · 1 mark for correct tools without Trace. 1 for both locks.':''),workTools],
+    repair:[current,state.hint||instruction+(state.hero&&!state.challenge&&!state.step&&!untimed()?' · 1 mark for correct tools without Trace. 1 for both locks.':''),workTools],
     work:untimed()?[job.solution,state.precision?'Setpoint matched.':'Automatic calibration.',[['busy','Working…']]]
-      :drive?[job.solution,(world.contact?grips[drive.kind][1]+' or hold':'Hold')+' '+drive.label+'. Release on mint.',[['drive',drive.label],['auto','Auto']]]
+      :drive?[job.solution,state.hero?grips[drive.kind][1]+' or hold Space. Release on mint.':(world.contact?grips[drive.kind][1]+' or hold':'Hold')+' '+drive.label+'. Release on mint.',[['drive',drive.label],['auto','Auto']]]
       :[job.solution,'Lock in the mint band for precision.',[['lock','Lock']]],
     clear:[`${job.rack} restored`,result,[['next','Next job']]],
     lost:['Reserve depleted',`${state.index} of ${tasks} restored. Save the cart for heavy kits.`,[['again','Try again']]],
@@ -666,8 +680,8 @@ function controls() {
   const controls=buttons.map(([choice,label],index)=>{
     const button=document.createElement('button');
     if ((inspecting || station) ? choice==='return' : !index && !['repair','work','walk'].includes(state.phase)) button.className='primary';
-    if (!setting && !inspecting && !station && !['lock','setpoint','drive','auto','listen','engage'].includes(choice)) button.innerHTML=toolIcon(choice);
-    if (choice==='setpoint')button.className='setpoint';
+    if (!setting && !inspecting && !station && !['lock','setpoint','drive','auto','listen','engage','manual'].includes(choice)) button.innerHTML=toolIcon(choice);
+    if (choice==='setpoint'||choice==='manual')button.className='setpoint';
     button.append(label);
     button.value=choice;
     button.disabled=choice==='cart' && (path.blocked||state.challenge && !state.cartCharges);

@@ -343,8 +343,9 @@ export function createScene(ctx,output=ctx.destination) {
   const blade=voice(fan,685,-42,0,{q:2.5});
   const exhaust=voice(fan,1690,-42,0,{q:.55});
   voice(fan,3680,-48,0,{q:.81});
-  voice(spill,370,-37,0,{q:1});
-  voice(spill,3940,-41,0,{q:.8});
+  const pipe=gain(spill), hiss=gain(spill);
+  voice(pipe,370,-37,0,{q:1});
+  voice(hiss,3940,-41,0,{q:.8});
   voice(flame,146,-27,0,{q:.75});
   voice(flame,2130,-35,0,{q:.65});
   voice(stall,815,-37,0,{q:5});
@@ -1204,6 +1205,12 @@ export function createScene(ctx,output=ctx.destination) {
     set(blade,130+555*spin,.065);
     set(exhaust,412+1278*spin,.079);
     set(fan.gain,hunt || type==='fire' ? 0 : spin*(1-standby),type==='thermal' ? .079 : .23);
+    // Behind the helmet rim the pipe resonance carries farther than the jet.
+    // Both layers still pass through the same rack occlusion and valve shutoff.
+    const leak=type==='coolant'&&state.hero&&!state.patrol;
+    const facing=leak?(1-shadow)*listener.front:0;
+    set(pipe.gain,db(7*ramp(.05,.95,-facing)));
+    set(hiss.gain,db(11*ramp(0,.9,facing)-10*ramp(0,.9,-facing)));
     set(spill.gain,type==='coolant' ? strain*(1-isolated) : 0);
     // The shut joint drips until the O-ring seats. Match the fall from
     // the 450 mm outlet instead of continuing the pressurised spray.

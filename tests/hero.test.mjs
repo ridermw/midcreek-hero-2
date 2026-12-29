@@ -77,6 +77,25 @@ test('approach guidance distinguishes an obstructed rear approach from a lateral
   assert.equal(objective(s,job).direction,'Step closer');
 });
 
+test('the leak bearing follows each cabinet, head turn and aisle change',()=>{
+  const s=run('',0);
+  for(const bay of [-3,0,1]){
+    s.jobs=[['coolant',bay]];
+    const job=incident(s);
+    Object.assign(s.hero,{x:bay*.8+.4,z:1.9,yaw:0});
+    stepHero(s,job,0);
+    assert.equal(s.hero.front,1);
+    s.hero.yaw=Math.PI;
+    stepHero(s,job,0);
+    assert.equal(s.hero.front,-1);
+    assert.equal(s.hero.occluded,false);
+    s.hero.z=-1.9;
+    stepHero(s,job,0);
+    assert.equal(s.hero.occluded,true);
+    assert.equal(s.hero.front,1);
+  }
+});
+
 test('direct seal grip responds to compression, not rotation',()=>{
   const drive=driveFor({solution:'Fit seal'},true);
   for(let i=0;i<5;i++)driveStep(drive,.1);

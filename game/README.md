@@ -16,7 +16,9 @@ Walk with WASD or the pad before or after dispatch. Drag or use Left/Right to tu
 
 Try **Listen** with sound on. Follow the pulse along the front of the row. Walk past the fault to sample both sides and widen the lock band. Turn back, select **Dispatch**, then **On foot**. A **Cart kit** requires a stop at the parked cart. Face it and press R to collect the powered kit. Follow the bearing to the cabinet or the remote fire console. Turn toward the work point and step close. Press R or **Engage**. Walk away between steps to disengage. Re-engage without paying for the route again.
 
-For manual B07, enable **Manual tools**. Turn the valve grip and watch the pressure fall. Press the seal down between the two guides. The percentage shows how far the seal has moved into the coupling. Alternatively, hold Space for each tool. Release on mint. Earn one mark for correct tools without Trace and one for both locks.
+At B07, select **Manual tools** beside the tool choices or in the menu. Turn the valve grip and watch the pressure fall. Wait for **Valve closed**. Press the seal down between the two guides. The percentage shows how far the seal has moved into the coupling. Alternatively, hold Space for each tool. Release on mint. Select **Quick tools** at the fitting to return to timed locks. Earn one mark for correct tools without Trace and one for both locks.
+
+With the leak ahead, listen for the high spray hiss. Turn your back to hear more of the low pipe sound. The cabinet muffles the leak from the rear aisle. Closing the valve stops both sounds. Use the **Listen** direction display without sound.
 
 ## Controls
 
