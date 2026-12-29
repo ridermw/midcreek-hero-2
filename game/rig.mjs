@@ -7,6 +7,7 @@ import { operatorPosition, riseTime } from './hero.mjs';
 import { valveStroke } from './drive.mjs';
 import { seeded } from './fabrication.mjs';
 import { readChronograph } from './chronograph.mjs';
+import { beadCount, glassFilm, lensAt, lensEdge } from './eyewear.mjs';
 
 // All lengths are metres. Bones point down -Y; the technician looks along +Z.
 const { sin, cos, PI, atan2, sqrt, hypot, min, max } = Math;
@@ -196,15 +197,29 @@ surface.onBeforeCompile=function(shader) {
             vec3(.115,.052,.032)*vein-.29*hair-vec3(.12,.18,.23)*creases;
           relief+=.062*(poresAt-.5)+.033*vein-.049*creases;
           finish=-.088+.19*warmth+.13*creases+.14*(poresAt-.5);
-        } else if(grainAt.w>.07) {
-          // Use the filtered pores for both stubble (V) and cheek freckles (U).
-          float beard=grainAt.w-.1;
-          float freckle=2.5*(fract(swatch)-.5)*smoothstep(.21,.44,fleck);
-          float roots=detail*smoothstep(.26,.48,-grain);
-          diffuseColor.rgb*=1.+vec3(.11,.22,.27)*(rubbed-.5+.32*fleck)-
-            roots*(beard*.26+vec3(.35,.49,.58)*freckle);
-          finish=-.24+.12*smoothstep(.018,.055,abs(grainAt.x))+.17*grain*detail+.15*beard;
         }
+        #ifdef FACE_SKIN
+          else if(grainAt.w>.07) {
+            // The face's U carries the cheek mask and V the beard. Pigment
+            // follows the jaw instead of the screen, down to the pore cutoff.
+            float beard=grainAt.w-.1, cheek=2.5*(fract(swatch)-.5);
+            float blood=clothNoise(skin*68.+fleck*.09)-.5;
+            vec2 cell=skin*163.;
+            float seed=fiberHash(floor(cell));
+            vec2 spot=fract(cell)-.5+.55*(fract(seed*vec2(27.,51.))-.5);
+            float radius=.064+.144*fract(seed*43.);
+            float blur=length(fwidth(cell));
+            float speck=(1.-smoothstep(.026,radius+.28*blur,length(spot)));
+            speck*=smoothstep(.52,.93,seed)*cheek*(1.-smoothstep(.17,.55,blur));
+            float roots=detail*smoothstep(.21,.47,-grain)*beard;
+            float pigment=.66*blood+.57*(rubbed-.5)+.14*fleck;
+            diffuseColor.rgb*=vec3(.99,.98,.98)+vec3(.11,.21,.27)*pigment-
+              speck*vec3(.44,.61,.7)-roots*vec3(.33,.31,.3);
+            float oil=1.-smoothstep(.012,.04,abs(grainAt.x));
+            finish=-.091-.106*oil+.07*beard+.1*pigment+.22*detail*grain;
+            relief+=.076*grain*detail-.062*roots+.033*fleck;
+          }
+        #endif
       } else if(textile<7.5) {
         float strand=grainAt.w*1960.+sin(grainAt.y*67.);
         float detail=1.-smoothstep(.55,3.,fwidth(strand));
@@ -242,7 +257,16 @@ surface.onBeforeCompile=function(shader) {
       float facing=1.-grazing;
       outgoingLight+=diffuseColor.rgb*tape*(.04+.47*facing*facing*facing*(.67+.53*rubbed));
       if(abs(textile-6.)<.5) {
+        #ifdef FACE_SKIN
+        // A thin warm lobe in the cheek and ear. Borrow incident diffuse
+        // energy; there is no emissive rim when the hall goes dark.
+        float thin=smoothstep(.053,.085,abs(grainAt.x));
+        float edge=grazing*grazing;
+        vec3 wrap=vec3(.26,.156,.112)+vec3(.55,.222,.105)*edge*(1.+.69*thin);
+        outgoingLight-=totalSpecular*(.35-.12*edge);
+        #else
         vec3 wrap=vec3(.24,.145,.104)+vec3(.4,.17,.08)*grazing*grazing;
+        #endif
         outgoingLight+=reflectedLight.indirectDiffuse*wrap;
       }
       outgoingLight+=nap*pow(grazing,3.)*vec3(.033,.024,.016);
@@ -1014,13 +1038,77 @@ function eyeDepth(x,y) {
   return lerp(relief(x,a,true)[2],relief(x,b,true)[2],(y-a[0])/(b[0]-a[0]));
 }
 
+// Fill long spans below the glasses with a Hermite section. Keep the control
+// rings at the orbit intact so the lids, eyes and temples retain their seats.
+const faceRows=skull.flatMap((a,i)=>{
+  const b=skull[i+1];
+  if(!b||a[0]<-109||a[0]>=-14||b[0]-a[0]<4)return [a];
+  const before=skull[i-1], after=skull[i+2];
+  const mid=[.5*(a[0]+b[0])];
+  for(const k of [1,2,3]) {
+    const u=((b[k]??0)-(before[k]??0))/(b[0]-before[0]);
+    const v=((after[k]??0)-(a[k]??0))/(after[0]-a[0]);
+    mid.push(.5*((a[k]??0)+(b[k]??0))+.125*(b[0]-a[0])*(u-v));
+  }
+  return [a,mid];
+});
+
+function planes(x,row,jo) {
+  const point=relief(x,row,jo), [y]=row;
+  if(y>=-14)return point;
+  const a=Math.abs(x), side=Math.sign(x), zone=ease(14,25,-y);
+  const pad=(u,h,w,d)=>falloff(a-u,w)*falloff(y-h,d)*zone;
+  const angle=pad(56,-67,19,19);
+  const cheek=pad(48,-25+.33*(a-48),20,10);
+  const hollow=pad(45,-48+.49*(a-45),15,11);
+  const crease=pad(18-.51*(y+47),-56,3.5,13);
+  const fold=pad(23-.47*(y+47),-55,6,15);
+  const dimple=pad((jo?27:30)+side,-70,4.3,5.7);
+  const lower=pad(9,-80,13,4.2);
+  const cleft=pad(0,-94,4,6.4);
+  const chin=pad(14,-95,11,10);
+  const ala=pad(14,-43,5,4), nose=pad(0,-40,5,5);
+  const contour=(jo?1.6:3)*angle-.86*hollow+.84*cheek;
+  const model=1.6*cheek-(jo?1.08:1.48)*hollow-.66*crease+1.11*fold-
+    (1.4-.46*side)*dimple-.88*lower+(jo?.45:1.16)*chin-(jo?.5:1.42)*cleft+.98*ala+.88*nose;
+  const front=ease(.012,.05,point[2]);
+  point[0]+=.001*(side*contour+.46*nose-.4*chin+.38*cheek);
+  point[2]+=.001*(model*front-3.6*angle*(1-front));
+  const shade=1-.13*crease-.067*hollow-.12*dimple-.08*lower-.12*cleft-
+    .25*ease(63,79,a)*zone-.12*ease(73,93,-y)*ease(24,48,a);
+  const warm=.038*cheek+.095*ala+.037*fold+.065*nose;
+  const rgb=point[3];
+  rgb[0]*=shade*(1+.046*cheek-.03*angle);
+  rgb[1]*=shade*(1-warm);
+  rgb[2]*=shade*(1-.82*warm);
+  return point;
+}
+
+// Only the forward helix, hollow and lobe escape the ear cup. Run the
+// tapered outer ring back under the cheek; the upper rim tucks under hair.
+function ear(p,jo,s) {
+  const rings=[[.05,1,.32],[.36,2,.42],[.53,4,.71],[.67,3,.36],
+    [.76,5,.76],[.9,5,.92],[.99,2,.72],[1.11,-4,.64]];
+  p.panel(jo?skinJo:skinMax,rings.map(([r,out,shade])=>samples(16,i=>{
+    const a=s*i*tau/16, u=r*cos(a), v=r*sin(a);
+    const y=-33+18*v, z=8+11*u+2.1*v;
+    const base=76+.4*(y+28)+(jo?0:2)*ease(29,55,-y);
+    const tragus=falloff(u-.6,.24)*falloff(v+.14,.26);
+    const lobe=falloff(u-.12,.56)*falloff(v+.78,.37);
+    const x=base+out+2.6*tragus+1.4*lobe;
+    const tint=shade*(.75+.22*u+.26*lobe);
+    return [s*x*.001,y*.001,z*.001,[tint,tint*.81,tint*.77],.1];
+  })),true,true);
+}
+
 function face(p,jo) {
-  const half=[.037,.073,.105,.135,.16,.19,.224,.265,.31,.35,.39,.43,.49,.56,.64,.73,.82,.9,.96,.989,1];
+  const half=[.037,.073,.105,.135,.16,.19,.224,.265,.31,.35,.39,.43,.49,.56,.64,.71,
+    .77,.83,.89,.94,.97,.989,1];
   const front=[...half.map(t=>-t).reverse(),0,...half];
-  p.panel(jo?skinJo:skinMax,skull.map(row=>{
+  p.panel(jo?skinJo:skinMax,faceRows.map(row=>{
     const [y,w]=row;
     const width=jawWidth(y,w,jo);
-    const face=front.map(t=>relief(t*width,row,jo));
+    const face=front.map(t=>planes(t*width,row,jo));
     const back=samples(5,i=>{
       const a=(i+1)*PI/6;
       return [.001*width*cos(a),.001*y,.001*(jawDepth(y)-width*1.08*sin(a)),.76,.1];
@@ -1028,6 +1116,7 @@ function face(p,jo) {
     return face.concat(back);
   }),true);
   for(const s of sides) {
+    ear(p,jo,s);
     const arch=[[12,12,1.7],[17,13,4.7],[27,15,5],[37,16,4.4],[45,16,3.7],[54,13,2.3],[60,10,.5]];
     if(s<0)arch.reverse();
     p.panel(umber,[-.5,.5].map(edge=>arch.map(([x,h,w])=>{
@@ -1076,16 +1165,12 @@ function eyePanel(p) {
   }
 }
 
-const lensEdge = [
-  [.005,.006,.005],[.007,.009,-.006],[.012,.01,-.017],[.019,.011,-.022],
-  [.032,.011,-.024],[.049,.01,-.022],[.062,.009,-.017],[.071,.008,-.007],[.075,.007,.006],
-];
-const lensAt = (s,x,y) => [s*x,y,.11-5.2*x*x+.12*y];
-
 function safetyGlass() {
   const glass=new T.MeshStandardMaterial({vertexColors:true,transparent:true,
     opacity:.083,roughness:.085,depthWrite:false});
+  const film=glass.userData.film=glassFilm();
   glass.onBeforeCompile=shader=>{
+    shader.uniforms.beads={value:film};
     const optics='varying vec4 lensPoint; varying vec3 lensRay;\n';
     shader.vertexShader=optics+shader.vertexShader.replace('#include <project_vertex>',`
       #include <project_vertex>
@@ -1093,7 +1178,7 @@ function safetyGlass() {
       vec3 ray=reflect(normalize(mvPosition.xyz),normalize(transformedNormal));
       lensRay=inverse(mat3(modelViewMatrix))*ray;
     `);
-    shader.fragmentShader=optics+shader.fragmentShader.replace('#include <roughnessmap_fragment>',`
+    shader.fragmentShader=optics+`uniform vec4 beads[${beadCount}];\n`+shader.fragmentShader.replace('#include <roughnessmap_fragment>',`
       #include <roughnessmap_fragment>
       // A partial wipe near the lower outside corner, filtered before it shimmers.
       float x=abs(lensPoint.x)-.052;
@@ -1111,6 +1196,14 @@ function safetyGlass() {
       // Keep the hall reflections independent of the clear lens tint.
       vec3 gleam=1.55*totalSpecular;
       gleam/=1.+gleam*mix(13.,5.,edge);
+      for(int i=0;i<${beadCount};i++) {
+        vec4 bead=beads[i];
+        if(bead.w<=0.)break;
+        vec2 d=(lensPoint.xy-bead.xy)*vec2(1.,.82)/bead.z;
+        float alpha=bead.w*(1.-smoothstep(.54,1.31,dot(d,d)));
+        diffuseColor.a+=.3*alpha;
+        gleam+=vec3(.64,.82,1.)*alpha*(.098+smoothstep(.31,.79,d.y-.33*d.x));
+      }
       outgoingLight=totalDiffuse*(.45+.3*film+.34*edge)+
         mix(gleam,totalDiffuse*vec3(.017,.039,.072),brim)/diffuseColor.a;
       #include <opaque_fragment>
@@ -1121,31 +1214,53 @@ function safetyGlass() {
 
 function helmet(p) {
   const blue = enamel(0x1767b8), rim = enamel(0x0d3d71), rib = enamel(0x237ad0);
-  p.shell(blue,[[.034,.117,.128,-.006],[.057,.114,.125,-.007],
-    [.091,.108,.12,-.009],[.122,.093,.106,-.011],[.145,.066,.082,-.013],
-    [.156,.039,.057,-.016],[.158,.013,.021,-.015]],24);
-  p.shell(rim,[[.024,.123,.146,.009],[.032,.126,.15,.012]],24);
-  p.shell(blue,[[.031,.126,.15,.012],[.036,.126,.15,.012],[.043,.119,.127,-.004]],24);
+  const shell=[[.034,.117,.128,-.006],[.041,.117,.128,-.006],[.048,.115,.127,-.006],
+    [.061,.113,.125,-.007],[.078,.111,.122,-.008],[.094,.107,.118,-.01],
+    [.11,.099,.11,-.011],[.123,.089,.1,-.012],[.133,.077,.089,-.014],
+    [.141,.062,.074,-.015],[.147,.045,.055,-.015],[.15,.031,.04,-.016],
+    [.151,.013,.018,-.016]];
+  const segments=40;
+  const {uv}=p.shell(blue,shell,segments).attributes;
+  for(let i=0;i<uv.count;i++)uv.setY(i,1); // Fine-grained enamel on the crown.
+  p.shell(rim,[[.024,.123,.146,.009],[.025,.125,.148,.01],
+    [.028,.126,.149,.012],[.031,.126,.15,.012]],segments);
+  p.shell(blue,[[.03,.126,.15,.012],[.035,.126,.15,.012],[.036,.125,.149,.012],
+    [.04,.12,.13,-.001],[.044,.116,.128,-.006]],segments);
   const random=seeded(215);
   for(let i=0;i<35;i++){
-    const a=Math.floor(random()*24)*tau/24, b=a+tau/24;
+    const a=Math.floor(random()*segments)*tau/segments, b=a+tau/segments;
     const start=random()*.52, end=start+.09+random()*.36, y=.0315+random()*.003;
     p.strip(i%3?0x5691b8:0x2e5b9f,[0,.001].flatMap(dy=>[start,end].map(t=>
       [.1263*lerp(sin(a),sin(b),t),y+dy,.012+.1503*lerp(cos(a),cos(b),t)])));
   }
   for (const s of sides) {
-    p.wire(rib,.007,[[s*.034,.057,.112],[s*.034,.112,.093],[s*.03,.15,.046],
-      [s*.029,.157,-.013],[s*.031,.145,-.079],[s*.035,.106,-.115],[s*.035,.055,-.126]],16);
-    for (let j=0;j<3;j++) p.box(rim,s*(.108-j*.001),.081,.001+j*.013,.005,.019,.006,
-      0,rot(-.42,s*j*.12,-s*.25));
+    // Low moulded ribs hug the changing section instead of crossing it.
+    const run=shell.slice(3,11);
+    const arc=run.map(row=>[row,1]).concat([[shell[11],0]],run.reverse().map(row=>[row,-1]));
+    p.panel(rib,arc.map(([[y,w,d,z],sign],j)=>[-1,-.8,-.58,.58,.8,1].map(u=>{
+      const high=ease(.075,.15,y), x=s*(.035-.011*high)+.007*u;
+      const flare=.0068*(1-ease(.57,1,Math.abs(u)));
+      const h=flare*ease(0,2,min(j,arc.length-1-j))-.00165;
+      return [x,y+h*high,z+sign*(d*sqrt(max(0,1-(x/w)**2))+h*(1-high)),.7+.32*(1-u*u)];
+    })));
+    for (let j=0;j<3;j++) {
+      const z=.002+j*.013, x=.11-.0018*j-.00077*j*j;
+      const tilt=rot(-.39,-s*(.075+j*.11),s*.18);
+      p.box(rim,s*x,.079,z,.004,.019,.006,0,tilt);
+      p.box(rubber,s*(x+.002),.079,z,.001,.016,.0035,0,tilt);
+    }
     // Pivoting ear defenders, suspension clip and temple of safety glasses.
     p.box(rim,s*.117,.051,-.019,.027,.035,.051,.005);
     p.bar(rubber,.008,[s*.119,.07,-.019],[s*.128,.001,-.023]);
     p.bar(alloy,.008,[s*.128,.053,-.018],[s*.137,.053,-.018]);
-    p.oval(rubber,s*.101,-.015,-.021,.028,.054,.043);
-    p.oval(enamel(0x384957),s*.124,-.014,-.021,.018,.046,.036);
-    p.bar(rubber,.026,[s*.13,-.013,-.021],[s*.144,-.013,-.021],12);
-    p.bar(steel(0x657985),.019,[s*.143,-.013,-.021],[s*.146,-.013,-.021],12);
+    const axis=rot(0,0,-s*PI/2);
+    p.shell(rubber,[[.072,.044,.034],[.079,.052,.04],[.092,.054,.042],
+      [.102,.054,.042],[.109,.051,.04],[.111,.048,.038]],18,1,0,-.015,-.021,axis);
+    p.shell(enamel(0x384957),[[.108,.046,.036],[.111,.05,.039],[.116,.05,.039],
+      [.117,.048,.037],[.124,.047,.036],[.132,.041,.032],[.137,.033,.027]],18,1,0,-.014,-.021,axis);
+    p.shell(rubber,[[.136,.03,.025],[.14,.029,.024],[.143,.026,.023],
+      [.144,.023,.022]],16,1,0,-.013,-.021,axis);
+    p.bar(steel(0x657985),.019,[s*.143,-.013,-.021],[s*.146,-.013,-.021],20);
     p.box(amber,s*.147,-.013,-.021,.003,.003,.025);
     p.wire(steel(0x76909d),.0012,lensEdge.map(([x,,y])=>lensAt(s,x,y)),11);
   }
@@ -1368,6 +1483,7 @@ function head(parent) {
   const frame=group(pivot,'Skull');
   frame.position.copy(visorSeat).negate();
   const skin=surface.clone(), expression={value:0};
+  skin.defines.FACE_SKIN=1;
   skin.onBeforeCompile=function(shader) {
     shadeFace.call(this,shader);
     shader.uniforms.expression=expression;

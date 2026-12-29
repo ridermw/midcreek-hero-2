@@ -75,6 +75,25 @@ test('a transferred feed still runs on the inverter through a squall; only cross
   assert.equal(thunder(sound(cutAt)),0,'seeking into a cut is not another strike');
 });
 
+test('a drop on the operator glasses taps once in the helmet, never on a frozen seek or after mute',()=>{
+  const {render,scene}=studio(),s=createShift();
+  s.visor=true;
+  const wet=time=>{
+    s.wash={bay:0,event:0,glass:[{time,x:.025,y:.003,lead:false}]};
+    return render(s,.05).filter(n=>n.out.frequency?.target===2510);
+  };
+  render(s,.05);
+  assert.equal(wet(.09).length,1);
+  assert.equal(wet(.09).length,0);
+  s.frozen=true;
+  assert.equal(wet(.2).length,0);
+  s.frozen=false;
+  assert.equal(wet(.2).length,0);
+  scene.gate(false,true);
+  scene.gate(true);
+  assert.equal(wet(.3).length,0);
+});
+
 test('recorded heels follow the moving lead, not the selected power cabinet or a stationary pivot',()=>{
   const {state,frame}=studio();
   const walk=(beat,pace=1)=>frame({footing:[beat,pace,-2,1,0,.02,0,-1.8,1,0,0,0]});

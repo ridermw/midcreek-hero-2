@@ -1269,7 +1269,7 @@ export function createScene(ctx,output=ctx.destination) {
   }
 
   const serviceRooms=[[.09,1750],[.92,5900],[.56,3750]];
-  let nextDetail=0, nextMix=0, previousTime=0, lastSoak, nextSoak=0;
+  let nextDetail=0, nextMix=0, previousTime=0, lastSoak, nextSoak=0, lastGlass;
   let previousFault, previousBeat, previousTurn=0, previousProgress, pushing=false, lastDrip, previousWalker;
   function update(state,job,time,dt) {
     const {phase,step,cycle=0,progress=0}=state;
@@ -1311,6 +1311,14 @@ export function createScene(ctx,output=ctx.destination) {
       nextSoak=time+.12;
     }
     lastSoak=state.wash?.event??0;
+    const beadHit=state.wash?.glass?.at(-1);
+    if(running&&beadHit&&beadHit.time>lastGlass&&!state.reduced&&time-beadHit.time<.1) {
+      const helmet=state.replayAngle===6?beadHit.lead:!beadHit.lead&&state.visor;
+      const out=beadHit.lead&&!helmet?plantMix.feet:boots[beadHit.x>0?0:1];
+      voice(out,1560,helmet?-32:-42,.039,{attack:.001,q:2.3,to:2510});
+      voice(out,4900,helmet?-30:-41,.018,{attack:.001,q:.82});
+    }
+    lastGlass=beadHit?.time??-1;
     const walker=state.patrol ? 'floor' : hero ? 'hero' : null;
     const wet=hero?.pushing && hero.cartX!=null ? pickup(state,job,hero.cartX,hero.cartZ,fixed) :
       state.patrol ? 0 : clamp(state.wet??0,0,1);
@@ -1543,7 +1551,7 @@ export function createScene(ctx,output=ctx.destination) {
       set(spill.gain,0,.009);
       set(runoff.gain,0,.009);
       frontTime=undefined;
-      lastSoak=lastDrip=previousProgress=undefined;
+      lastGlass=lastSoak=lastDrip=previousProgress=undefined;
       nextSoak=0;
       leaveLead();
       // The menu can resume into Hunt. Keep the previous rack quiet until
@@ -1580,7 +1588,7 @@ export function createScene(ctx,output=ctx.destination) {
     }
     local.gain.cancelScheduledValues(ctx.currentTime);
     local.gain.setValueAtTime(coupled?0:1,ctx.currentTime);
-    lastSoak=lastDrip=previousBeat=previousProgress=previousFault=undefined;
+    lastGlass=lastSoak=lastDrip=previousBeat=previousProgress=previousFault=undefined;
     nextSoak=nextMix=effort=breathEnd=nextBreath=0;
     sole.fill(0);
   }

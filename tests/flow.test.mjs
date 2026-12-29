@@ -210,3 +210,31 @@ test('fine spray from a live union leaves pinpricks on the actual moving grip an
     assert.equal(damp(key),0);
   }
 });
+
+test('only spray reaching lowered safety glasses can wet them; replay preserves a hit after the lens drains',()=>{
+  for(const jo of [true,false]) {
+    const {state,draw,job}=service(), reel=flightRecorder();
+    state.ponytail=jo;
+    state.player=job.target;
+    state.lane=64;
+    for(let n=0;n<=60;n++)draw(state,n/60);
+    assert.ok(!state.wash?.glass?.length,'standing above the spray');
+    state.hero.free=false;
+    state.phase='repair';
+    for(let n=61;n<=254;n++)draw(state,n/60);
+    const glass=state.wash.glass;
+    assert.ok(glass?.length,'no droplets reached the glasses');
+    assert.ok(glass.every(d=>!d.lead&&Math.abs(d.x)<.075&&Math.abs(d.y)<.025));
+    reel.remember(state,254/60);
+    state.step=1;
+    for(let n=255;n<=585;n++)draw(state,n/60);
+    assert.equal(state.wash.glass.length,0);
+    reel.remember(state,585/60);
+    reel.open(false);
+    reel.seek(0);
+    const shot=reel.sample();
+    draw(shot.state,shot.time,0);
+    assert.deepEqual(shot.state.wash.glass,glass);
+    assert.equal(state.wash.glass.length,0);
+  }
+});

@@ -3,6 +3,7 @@ import {
   SRGBColorSpace, UnsignedByteType, Vector2, Vector4, WebGLRenderTarget,
 } from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { wetVisor } from './eyewear.mjs';
 
 // Reconstruct positions from the scene depth instead of drawing a second
 // normals pass. Each visible sample contributes both occlusion and diffuse
@@ -147,8 +148,11 @@ export function bouncePass(renderer,camera,compact) {
       uniforms.solid.value=null;
     }
   }
+  let shield;
   return {
     async prepare(scene) {
+      shield=wetVisor(scene,renderer,camera);
+      await shield.prepare();
       renderer.setRenderTarget(target);
       try { await renderer.compileAsync(scene,camera); }
       finally { renderer.setRenderTarget(null); }
@@ -174,8 +178,10 @@ export function bouncePass(renderer,camera,compact) {
       renderer.setRenderTarget(null);
       full.render(renderer);
       calls?.jet?.composite(renderer,camera,target.texture,depth);
+      shield.draw(state,target.texture);
     },
     dispose() {
+      shield?.dispose();
       material.dispose();
       full.dispose();
       target.dispose();

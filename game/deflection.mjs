@@ -1,4 +1,5 @@
 import { Matrix4, Vector3, Vector4 } from 'three';
+import { beadCount, drainTime, shield } from './eyewear.mjs';
 
 // Capsule centres measured in the individual rig parts, in metres.
 const shapes={
@@ -13,9 +14,11 @@ const shapes={
 const gravity=9.81, rate=36, fineRate=82;
 
 export function jetContacts(scene) {
-  const cloth=[],colliders=[];
+  const cloth=[],colliders=[],lenses=[];
+  const from=new Vector3();
   const pose=new Matrix4(),inverse=new Matrix4(),point=new Vector3(),normal=new Vector3();
   for(const name of ['Technician','Relay lead'])scene.parent?.getObjectByName(name)?.traverse(node=>{
+    if(node.name==='Safety glasses')lenses.push(shield(node,name==='Relay lead'));
     const parts=shapes[node.name];
     if(!parts||!node.isMesh)return;
     const id=cloth.length;
@@ -47,6 +50,7 @@ export function jetContacts(scene) {
       part.inv=1/Math.max(1e-9,axis.lengthSq());
       part.active=near=true;
     }
+    if(near)for(const lens of lenses)if(!lens.lead||state.partner)lens.update(scene.matrixWorld);
     return near;
   }
 
@@ -105,8 +109,10 @@ export function jetContacts(scene) {
     const near=(ground.speed>.02||jet.at(0)>.02||prior?.mist.length)&&prepare(state,x);
     const hit=near?intercept(t,x,jet,ground):null;
     jet.interrupt(hit?.age);
-    if(!hit&&!prior?.strike&&!prior?.drops.length&&!prior?.mist.length&&(!near||!dt||jet.at(0)<.25))return;
+    if(!hit&&!prior?.strike&&!prior?.drops.length&&!prior?.mist.length&&!prior?.glass?.length&&
+        (!near||!dt||jet.at(0)<.25))return;
     const marks={...prior?.marks};
+    const glass=prior?.glass?.filter(d=>t-d.time<drainTime)??[];
     let drops=prior?.drops??[];
     if(drops.length)drops=drops.filter(d=>t-d.born<d.flight+dt);
     const tick=Math.floor(t*rate);
@@ -125,8 +131,17 @@ export function jetContacts(scene) {
       const {born,u,v,w,flight}=drop;
       const end=Math.min(flight,t-born);
       if(near)for(let age=Math.max(0,t-born-dt);age<end;) {
+        const high=drop.high&&age<.35;
+        if(high)from.set(drop.x+u*age,drop.y+age*(v-.5*gravity*age),drop.z+w*age);
         age=Math.min(end,age+1/120);
         point.set(drop.x+u*age,drop.y+age*(v-.5*gravity*age),drop.z+w*age);
+        if(high&&point.y>.79)for(const lens of lenses) {
+          if(lens.lead&&!state.partner)continue;
+          const hit=lens.catchDrop(from,point,born+age);
+          if(!hit)continue;
+          if(glass.length<beadCount)glass.push(hit);
+          return;
+        }
         const id=touching(.0016);
         if(id<0)continue;
         const last=marks[id];
@@ -142,18 +157,23 @@ export function jetContacts(scene) {
       const born=i/fineRate,speed=jet.at(t-born);
       if(speed<.25)continue;
       const angle=2.39996*i;
-      const u=1.46*speed*Math.cos(angle),v=speed*(2.11+.34*Math.sin(angle*.74));
-      const w=speed*(1.75+.49*Math.sin(angle));
+      // A fine spray from the high lip clears the fitting. A low head or
+      // an intervening glove can stop it short of a kneeling technician.
+      const high=i%4===0;
+      const v=high?speed*(4.49+.49*Math.sin(angle*2.71)):speed*(2.11+.34*Math.sin(angle*.74));
+      const u=high?v*(.37+.13*Math.cos(angle)):1.46*speed*Math.cos(angle);
+      const w=high?v*(.348+.117*Math.sin(angle)):speed*(1.75+.49*Math.sin(angle));
       const flight=(v+Math.sqrt(v*v+2*gravity*.451))/gravity;
-      fly(Object.freeze({x,y:.46,z:.21,u,v,w,flight,born}));
+      fly(Object.freeze({x:high?x+.023:x,y:.46,z:high?.226:.21,u,v,w,flight,born,high}));
     }
     const event=(prior?.event??0)+Number(!!hit&&prior?.strike?.id!==hit.id);
     state.wash=Object.freeze({bay,strike:hit,marks:Object.freeze(marks),drops:Object.freeze(drops),
-      mist:Object.freeze(mist),time:t,tick,event});
+      mist:Object.freeze(mist),glass:Object.freeze(glass),time:t,tick,event});
   }
 
   function show(state,t,dt,drops,disturb) {
     const wash=state.wash;
+    for(const lens of lenses)lens.settle(!state.reduced&&wash?.glass,t);
     for(const [id,{damp}] of cloth.entries()) {
       const hit=wash?.marks[id];
       if(!hit||state.reduced)damp.w=0;
