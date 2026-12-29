@@ -216,7 +216,18 @@ function indicators(group, entries, rand) {
         color.setHex(0x85ffe2);
         level = 1.8;
       }
-      if(state.storm) {
+      if(state.plant) {
+        const p=state.plant;
+        const n=bay===state.jobs[0][1]?0:bay===state.jobs[1][1]?1:bay===state.jobs[2][1]?2:-1;
+        const site=p.sites[n];
+        color.copy(tint);
+        level=rail?1.05:((t+offset)%period<period*.21?.048:offset<6?.08:1.21+(offset-6)*.22);
+        level*=p.trip?.014:!p.sites[2].step&&bay>=1&&bay<=4?.09:p.load;
+        if(rail&&site&&!p.trip) {
+          color.setHex(site.done?0x61e4ae:site.step?0xffba52:0xff4628);
+          level=site.done?1.3:1.95+.56*Math.sin(3.4*t+bay);
+        }
+      } else if(state.storm) {
         const s=state.storm;
         const bank=bay<-1?0:bay<5?1:2;
         const live=s.live[bank];

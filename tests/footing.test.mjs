@@ -146,6 +146,36 @@ test('the kneeling leg clears the falling jet without losing either valve grip',
   }
 });
 
+test('standing up from a repair keeps a support foot and carries the head back into free movement',()=>{
+  for (const jo of [true,false]) {
+    const {rig,hero,state,job,root,boots,tick}=technician(jo);
+    state.player=job.target;
+    state.phase='repair';
+    hero.free=false;
+    hero.bodyYaw=-2.52;
+    for(let i=0;i<48;i++)tick();
+    const eye=rig.visor.clone(),center=root.position.clone();
+    let captured,pose;
+    hero.free=true;
+    state.phase='walk';
+    for(let i=0;i<42;i++) {
+      const time=tick();
+      assert.ok(root.position.distanceTo(center)<.044,'jump from service lane');
+      assert.ok(rig.visor.distanceTo(eye)<.064,'head jumped on standing');
+      assert.ok(Math.abs(Math.min(...lugs(boots).map(p=>p.y)))<.00001,'no support');
+      if(i===10) {
+        captured={...state,hero:{...hero},replaying:true,time};
+        pose=lugs(boots);
+      }
+      center.copy(root.position);
+      eye.copy(rig.visor);
+    }
+    assert.ok(Math.abs(root.position.z-state.lane/60)<1e-6);
+    rig.update(captured,job,captured.time,0);
+    assert.ok(lugs(boots).every((p,i)=>p.distanceTo(pose[i])<1e-6));
+  }
+});
+
 // Check the rendered pads, not just the wrist target. A fist can be centred
 // on a control but curl straight through its shaft.
 function padDepth(mesh,distance) {

@@ -22,7 +22,7 @@ export function createLens(canvas) {
   const stationTargets = [-5,0,5];
   let yaw, pitch, radius, width, height, focus, lastStation;
   let onFloor=false,cut;
-  let boom;
+  let boom, handoff, operator;
   let orbitX = 0, orbitY = 0;
   let watchLevel=false;
   const velocity=new Float64Array(7);
@@ -46,6 +46,7 @@ export function createLens(canvas) {
     camera.updateProjectionMatrix();
     yaw = undefined;
     cut=null;
+    handoff=operator=null;
   }
   resize();
 
@@ -62,15 +63,33 @@ export function createLens(canvas) {
     return true;
   }
 
+  function trackside(state) {
+    const x=state.player/60,z=state.lane/60;
+    const behind=z<0, narrow=camera.aspect<.85;
+    let u=x+(x< -4.36?2.14:-2.14), w=behind?-2.94:3.11;
+    if(z<.72&&z> -1.57) {
+      u=x;
+      w=z<0?2.93:-2.91;
+    }
+    if(!clearHall(u,w,-.17))w=behind?-2.41:2.66;
+    camera.position.set(u,1.31,w);
+    camera.lookAt(x,.94,z);
+    const distance=Math.hypot(u-x,w-z);
+    camera.fov=2*Math.atan((narrow?1.46:1.19)/Math.max(1.5,distance))*180/Math.PI;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    return false;
+  }
+
   function shoulder(state,job,dt) {
+    if(state.replayAngle===1)return trackside(state);
     const h=state.hero;
-    const sideShot=state.replayAngle===1;
-    const angle=h.yaw+(sideShot?1.22:0);
+    const angle=h.yaw;
     const x=state.player/60,z=state.lane/60;
     const narrow=camera.aspect<.85;
     const nearJob=state.phase==='walk'&&!h.pushing&&!state.collecting?
       1-MathUtils.smoothstep(Math.hypot(x-job.target/60,z-64/60),.44,1.5):0;
-    const side=sideShot?0:narrow?.34:.57+.19*nearJob;
+    const side=narrow?.34:.57+.19*nearJob;
     const tilt=limit(h.pitch*.7-.18,-.76,.28);
     const length=(narrow?2.05:2.32)*Math.cos(tilt)/state.zoom;
     const dx=side*Math.cos(angle)-length*sin(angle);
@@ -96,7 +115,54 @@ export function createLens(canvas) {
     return allowed-boom>.002;
   }
 
-  function follow(state, job, seconds, dt, head) {
+  // Free look and the close service shot have different pivots. Carry
+  // the last physical lens through that handoff, not through a mode cut.
+  function follow(state,job,seconds,dt,head) {
+    const pilot=state.hero&&!state.patrol&&state.station==null&&state.inspect==null;
+    const visorView=usesVisor(state);
+    const tending=state.phase==='repair'||state.phase==='work';
+    const recorded=state.lensPose;
+    if(state.replaying&&!state.replayAngle&&recorded&&recorded[8]===camera.aspect) {
+      camera.position.fromArray(recorded);
+      camera.quaternion.fromArray(recorded,3).normalize();
+      camera.fov=recorded[7];
+      if(recorded[9])camera.layers.enable(5);
+      else camera.layers.disable(5);
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      return false;
+    }
+    if(!state.replaying) {
+      if(!pilot||state.reduced||state.hero!==operator?.hero||operator.visor!==visorView)handoff=null;
+      else if(operator.tending!==tending && (state.hero.free||tending) && (!visorView||!tending)) {
+        handoff={eye:camera.position.clone(),rotation:camera.quaternion.clone(),fov:camera.fov,start:seconds-dt};
+      }
+      operator=pilot?{hero:state.hero,tending,visor:visorView}:null;
+    }
+    const moving=compose(state,job,seconds,dt,head);
+    if(!state.replaying&&handoff) {
+      const blend=MathUtils.smoothstep(seconds-handoff.start,0,visorView?.36:.52);
+      if(blend===1)handoff=null;
+      else {
+        if(!visorView) {
+          camera.position.lerp(handoff.eye,1-blend);
+          const gap=Math.hypot(camera.position.x-state.player/60,camera.position.z-state.lane/60);
+          const high=1-MathUtils.smoothstep(gap,.28,.78);
+          camera.position.y=Math.max(camera.position.y,2.04*high);
+        }
+        camera.quaternion.slerp(handoff.rotation,1-blend);
+        camera.fov=mix(handoff.fov,camera.fov,blend);
+        camera.updateProjectionMatrix();
+        camera.updateMatrixWorld();
+      }
+    }
+    if(!state.replaying)state.lensPose=pilot?Object.freeze([
+      ...camera.position,...camera.quaternion,camera.fov,camera.aspect,Number(camera.layers.isEnabled(5)),
+    ]):null;
+    return moving||(!state.replaying&&!!handoff);
+  }
+
+  function compose(state, job, seconds, dt, head) {
     const below=watchLevel;
     watchLevel=false;
     if(below&&(!state.storm||state.replayAngle||state.storm.phase==='won'||state.storm.phase==='lost')){
@@ -323,6 +389,17 @@ export function createLens(canvas) {
     const lateral=limit(sin(yaw)*rf,-6.67-aim.x,8.79-aim.x);
     camera.position.set(aim.x+lateral,aim.y+sin(pitch)*radius,
       aim.z+Math.sqrt(Math.max(.001,rf*rf-lateral*lateral)));
+    if(state.hero&&working&&!state.replayAngle&&!release) {
+      // A real operator cannot back through the chiller row. Move the
+      // lens forward on its sight line and widen to retain the framing.
+      const zLimit=camera.position.x> -5.1&&camera.position.x< -3.1?2.78:3.19;
+      if(camera.position.z>zLimit) {
+        const ratio=(zLimit-aim.z)/(camera.position.z-aim.z);
+        camera.position.lerp(aim,1-ratio);
+        camera.fov=2*Math.atan(Math.tan(focus*Math.PI/360)/ratio)*180/Math.PI;
+        camera.updateProjectionMatrix();
+      }
+    }
     camera.lookAt(aim);
     camera.updateMatrixWorld();
     lastStation=touring;

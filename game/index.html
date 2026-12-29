@@ -16,6 +16,12 @@
     <div id="move" role="group" aria-label="Move along the aisle" hidden><i></i></div>
     <div id="grip" hidden aria-hidden="true"><i></i><b></b></div>
     <div id="probe" hidden aria-hidden="true"></div>
+    <section id="plant" hidden aria-label="Cascade dispatch">
+      <button data-site="0" aria-keyshortcuts="Z" title="B07 loop reserve (Z)"><b>Loop</b><span></span></button>
+      <button data-site="1" aria-keyshortcuts="X" title="B03 hot aisle temperature (X)"><b>Fan</b><span></span></button>
+      <button data-site="2" aria-keyshortcuts="C" title="B09 reserve cell (C)"><b>Bus</b><span></span></button>
+      <button id="load" aria-keyshortcuts="V" title="Shed or restore load (V)"><b>Shed</b><span></span></button>
+    </section>
     <div id="loading" role="status">Powering up Hall 01</div>
     <aside id="review" class="panel" aria-label="Shift replay" hidden>
       <div class="strip"><span>SHIFT REPLAY</span><output id="timecode"></output></div>
@@ -40,6 +46,7 @@
     <aside class="panel" id="overview">
       <strong>HALL 01 <span id="sector">ROW B</span></strong>
       <canvas width="320" height="150" id="map" aria-label="Rack row map. Blue marks your position."></canvas>
+      <div id="plantStats" hidden></div>
       <div class="row">
         <button id="out" aria-label="Zoom out">−</button>
         <button id="zoom" aria-label="Reset zoom, currently 100%">100%</button>
@@ -145,6 +152,10 @@
             <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M2 15v2m5-7v12m5-18v24m5-20v16m5-12v8m5-5v2"/><circle cx="23" cy="7" r="4"/></svg>
             <b>Echo shift</b><span id="echo-rules">Walk the night aisle. Find three hidden faults by sound and intersecting waves.</span>
           </button>
+          <button id="cascade" aria-label="Start Cascade" aria-describedby="cascade-rules">
+            <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><circle cx="6" cy="8" r="4"/><circle cx="26" cy="8" r="4"/><circle cx="16" cy="24" r="4"/><path d="M10 8h12M8 12l6 8m4 0 6-8"/></svg>
+            <b>Cascade</b><span id="cascade-rules">Three alarms at once. Trade service for time. Finish in any order.</span>
+          </button>
         </div>
       </section>
       <section aria-labelledby="repair-tools">
@@ -168,6 +179,7 @@
           <div><dt>Dispatch</dt><dd>Tap the alarm and choose a kit. <kbd>1–4</kbd> select actions. <kbd>Esc</kbd> pauses or backs out.</dd></div>
           <div id="heroGuide"><dt>Walk</dt><dd><kbd>WASD</kbd> or the pad moves your technician. Drag to look, use left/right to turn and <kbd>Q/E</kbd> to tilt. <kbd>R</kbd> faces the goal. Approach and press <kbd>Space</kbd> to work. Walk away between steps without paying again. <kbd>L</kbd> toggles your lamp.</dd></div>
           <div id="echoGuide"><dt>Echo shift</dt><dd>In 3D only. Place A, move at least 1.6 m along the row and place B. Each ring shows how far the fault's sound travelled. Walk to their crossing, face the cabinet and Verify. A wrong guess costs the direct mark. <kbd>T</kbd> hides the waves. The meter works with sound off.</dd></div>
+          <div id="cascadeGuide"><dt>Cascade</dt><dd>Pick a rack or use <kbd>Z</kbd> Loop, <kbd>X</kbd> Fan or <kbd>C</kbd> Bus, then walk there. You can leave between tools. Closing the valve saves water; resealing cools the hall. The fan cools but draws charge. Restoring power recharges the cell and adds heat. <kbd>V</kbd> sheds load at a service cost. The estimate assumes no further action. Avoid 40°C and empty reserves. Missed locks cost 2% cell. Save water, charge, time and service for a better score. In Untimed, only travel and tool use advance the plant clock.</dd></div>
           <div id="cartGuide"><dt>Cart</dt><dd>Face the handle and take it. Steer with the same controls, brake near the job in the outer aisle, then approach the fixture on foot.</dd></div>
           <div id="hudGuide"><dt>Instruments</dt><dd><kbd>M</kbd> opens the full map, zoom controls and system gauges. Tap the map button again to stow them. The alarm arrow points toward the work site, not a fixed route.</dd></div>
           <div><dt>Inspect</dt><dd>Use the magnifier to inspect or tour. <kbd>T</kbd> traces faults. Tap the zoom % to recenter.</dd></div>

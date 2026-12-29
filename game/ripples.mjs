@@ -1,12 +1,12 @@
 import { DataTexture, LinearFilter, RGFormat, UnsignedByteType } from 'three';
+import { bank } from './spill.mjs';
+export { bank };
 
 // The 2.16 × 1.40 m film, sampled at cell centres. Shallow-water speed
 // sqrt(g * depth) gives a Courant number of .49, below the 2D limit 1/sqrt(2).
 const width = 108, height = 70, cell = .02, depth = .036, hz = 60;
 const cx = (width-1)/2, cz = (height-1)/2;
 const courant2 = 9.81 * depth / (cell*hz)**2;
-export const bank = (x, z) => Math.min(Math.hypot(.75*x, z),
-  Math.hypot(.66*(x+.45), z-.02)+.2, Math.hypot(.85*(x-.5), z-.08)+.21);
 const wet = (x, z) => bank(x, z) < .52;
 
 // Share the three-lobed shoreline across bays. Absorb waves before the

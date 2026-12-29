@@ -189,7 +189,7 @@ function advance(state,job,tick) {
 export function heroStep(state,job,dt) {
   const h=state.hero;
   if(!h||!h.free||state.patrol||state.inspect!=null||state.station!=null)return false;
-  const heavy=state.route==='foot'&&(job.type==='power'||job.type==='thermal');
+  const heavy=state.route==='foot'&&(state.plant||job.type==='power'||job.type==='thermal');
   const pace=h.pushing?1.32:heavy?1.33:1.62;
   let distance=0;
   for(let left=dt;left>1e-9;){

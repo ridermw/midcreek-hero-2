@@ -259,12 +259,12 @@ button.primary:hover:enabled { background-color: #ffdc80; }
 #settings #storm:hover, #settings #hunt:hover { background: #224958; }
 #storm svg, #hunt svg { color: var(--brass); }
 #settings #hunt svg { fill: none; }
-#settings #echo {
-  grid-column: 1/-1; align-content: center;
+#settings #echo, #settings #cascade {
+  align-content: center;
   background: #14373e; border-color: #54bbab8c; color: var(--mint);
 }
-#settings #echo:hover { background: #224958; }
-#settings #echo svg { fill: none; color: var(--brass); }
+#settings #echo:hover, #settings #cascade:hover { background: #224958; }
+#settings #echo svg, #settings #cascade svg { fill: none; color: var(--brass); }
 .pref, #settings summary {
   cursor: pointer; min-height: 44px; border-radius: 4px; font-size: .94rem;
   touch-action: manipulation; -webkit-tap-highlight-color: transparent;
@@ -327,7 +327,7 @@ button.primary:hover:enabled { background-color: #ffdc80; }
   #settings header { grid-template-columns: 2fr 3fr; }
   .shift-actions button { font-size: 1rem; }
   .shift-modes { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  #settings #storm, #settings #hunt { grid-column: span 2; }
+  #settings #storm, #settings #hunt, #settings #echo, #settings #cascade { grid-column: span 2; }
   .shift-modes button { padding: .86em .65em; font-size: .94rem; }
 }
 @container (31rem <= width < 38rem) {
@@ -604,6 +604,34 @@ button.primary:hover:enabled { background-color: #ffdc80; }
 
 /* Keep the site and the operator in view. M unfolds the full instruments. */
 #tools #hud { font-size: .85rem; }
+#plant {
+  position: absolute; right: var(--right); top: var(--top);
+  display: flex; gap: 3px; padding: 3px; background: #0a1b26ec;
+  border: 1px solid #b1d5e447; border-radius: 7px;
+}
+.replaying #plant { pointer-events: none; }
+#plant button {
+  padding: 4px 9px; background: #1a3443; min-height: 48px;
+  font: 650 .87rem/1.2 system-ui,sans-serif; text-align: left;
+}
+#plant button:hover:enabled { background: #2a5362; }
+#plant button[aria-pressed=true] { border-color: var(--mint); color: var(--mint); background: #154144; }
+#plant .restored { opacity: .82; color: #91e3cd; }
+#plant button.risk { border-color: #ff906c; color: #ffad8d; }
+#plant span, #plantStats { font: 700 .71rem/1.15 var(--mono); display: block; padding-top: 3px; }
+#plantStats { text-align: center; color: var(--mint); }
+#plant #load { color: var(--brass); }
+@media(max-width: 1000px) {
+  main.cascade #tools { left: var(--left); transform: none; }
+  #plant button { padding-inline: 5px; font-size: .74rem; }
+  #plant span { font-size: .61rem; }
+}
+@media(max-width: 640px) {
+  .cascade #plant { top: calc(var(--top) + 60px); left: 50%; right: auto; transform: translateX(-50%); }
+  #plant { width: min(350px,calc(100% - var(--left) - var(--right))); }
+  #plant button { padding: 4px 2px; flex: 1 0 auto; min-height: 44px; text-align: center; }
+  #plant span { letter-spacing: -.045em; }
+}
 #tools #hud[aria-expanded=true] { color: var(--ink); background: var(--mint); }
 .onboard #actions button { overflow-wrap: anywhere; }
 .onboard #actions [value=dispatch] { min-width: 80px; }
@@ -661,4 +689,18 @@ button.primary:hover:enabled { background-color: #ffdc80; }
   .onboard #tools button { padding-inline: 5px; min-width: 44px; }
   .onboard #tools #floor, .onboard #tools #scan { padding-inline: 5px; }
   .onboard:not(.instruments) #call { font-size: .61rem; letter-spacing: .018em; }
+}
+.onboard.cascade #systems, .cascade #overview strong, .cascade #overview .row { display: none; }
+.onboard.cascade #tools { top: var(--top); left: var(--left); transform: none; }
+.onboard.cascade.instruments #overview {
+  top: calc(var(--top) + 63px); width: 188px; height: auto; padding: 5px;
+}
+.onboard.cascade.instruments #map { display: block; margin: 0; height: auto; }
+@media (max-width: 640px) {
+  .onboard.cascade.instruments #overview { top: calc(var(--top) + 118px); width: 154px; }
+  .onboard.cascade #tools { left: 50%; transform: translateX(-50%); }
+}
+@media (max-height: 420px) {
+  .onboard.cascade.instruments #overview { width: 142px; }
+  #plantStats { font-size: .62rem; }
 }

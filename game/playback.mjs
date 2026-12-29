@@ -12,6 +12,7 @@ const patrolFields=['x','z','vx','vz','pitch','yaw','speed','cycle','distance','
 const heroFields=['vx','vz','pitch','yaw','bodyYaw','cartX','cartZ','cartYaw','front','kick'];
 const gridFields=['spin','power','frequency','voltage','temp','charge','surge','demand'];
 const stormFields=['time','remaining','flash','rain','charge','power','temp','flywheel','loss','service'];
+const plantFields=['time','charge','water','temp','peak','deficit'];
 const gaitFields=['time','beat','d','acceleration'];
 const cuts=['phase','index','step','route','collecting','station','inspect','scan','traced','surveyed',
   'ponytail','reduced','zoom','errors','attempted','precision','prepared','restoredAt','visor','handsOn','infrared'];
@@ -21,6 +22,7 @@ const cuts=['phase','index','step','route','collecting','station','inspect','sca
 function sameScene(a,b) {
   for(const key of cuts)if(a[key]!==b[key])return false;
   if(a.echo!==b.echo||a.hero?.hit!==b.hero?.hit)return false;
+  if(a.plant?.shed!==b.plant?.shed)return false;
   if(a.sweep&&(a.pulse>b.pulse||a.pulse<0&&b.pulse>=0))return false;
   const p=a.patrol,q=b.patrol,g=a.grid,h=b.grid;
   if(a.history.length!==b.history.length || !!p!==!!q || !!g!==!!h)return false;
@@ -64,6 +66,7 @@ function snapshot(source,target) {
   if(source.offset)frame.offset=source.offset.slice();
   if(source.gait)frame.gait={...source.gait};
   if(source.hero)frame.hero={...source.hero,keys:undefined,axis:undefined};
+  if(source.plant)frame.plant={...source.plant,sites:source.plant.sites.map(site=>({...site}))};
   frame.grid=g?copyInto(g,grid):null;
   if(g) {
     if(g.echoes)frame.grid.echoes=g.echoes.slice();
@@ -185,10 +188,22 @@ export function flightRecorder() {
       if(a.gait?.path===b.gait?.path && sameScene(a,b)){
         interpolate(frame,b,fields,k);
         if(a.hero&&b.hero)interpolate(frame.hero,b.hero,heroFields,k);
+        if(a.lensPose&&b.lensPose&&a.lensPose[8]===b.lensPose[8]) {
+          // q and -q describe the same rotation. Take the short arc across
+          // the sign seam; the lens normalizes the interpolated quaternion.
+          const q=a.lensPose,r=b.lensPose;
+          const sign=q[3]*r[3]+q[4]*r[4]+q[5]*r[5]+q[6]*r[6]<0?-1:1;
+          frame.lensPose=q.map((n,i)=>i>=8?n:n+((i>=3&&i<=6?sign:1)*r[i]-n)*k);
+        }
         if(a.footing&&b.footing)frame.footing=a.footing.map((n,i)=>n+(b.footing[i]-n)*k);
+        if(a.servicePose&&b.servicePose)frame.servicePose=a.servicePose.map((n,i)=>{
+          const delta=b.servicePose[i]-n;
+          return n+k*(i===2||i===9||i===14?Math.atan2(Math.sin(delta),Math.cos(delta)):delta);
+        });
         if(a.patrol)interpolate(frame.patrol,b.patrol,patrolFields,k);
         if(a.grid)interpolate(frame.grid,b.grid,gridFields,k);
         if(a.storm)interpolate(frame.storm,b.storm,stormFields,k);
+        if(a.plant)interpolate(frame.plant,b.plant,plantFields,k);
         if(a.offset&&b.offset)interpolate(frame.offset,b.offset,[0,1],k);
         if(a.gait&&b.gait)interpolate(frame.gait,b.gait,gaitFields,k);
       }

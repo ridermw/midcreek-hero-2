@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { seeded } from './fabrication.mjs';
+import { pickup } from './spill.mjs';
 
 const { abs, atan2, hypot, max, min, sin } = Math;
 const { smoothstep } = T.MathUtils;
@@ -91,22 +92,6 @@ function pool(parent, tyre) {
     colors.needsUpdate=true;
   }
   return { stamp, show };
-}
-
-// The three lobes of the coolant film in incidents.mjs. The fitted seal
-// stops the flow but leaves a smaller, still transferable patch.
-function spill(item, x, z, fixed) {
-  if (item.type !== 'coolant') return 0;
-  x -= item.bay*.8+.285;
-  z -= .715;
-  const bank = min(hypot(.75*x, z), hypot(.66*(x+.45), z-.02)+.2, hypot(.85*(x-.5), z-.08)+.21);
-  return fixed ? .84*(1-smoothstep(bank, .29, .47)) : 1-smoothstep(bank, .41, .57);
-}
-
-function pickup(state, job, x, z) {
-  let wet = spill(job, x, z, state.phase === 'clear' || state.phase === 'done');
-  for (const past of state.history ?? []) wet = max(wet, spill(past, x, z, true));
-  return wet;
 }
 
 export function createTracks(parent) {

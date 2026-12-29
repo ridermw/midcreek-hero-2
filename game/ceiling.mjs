@@ -376,6 +376,13 @@ function strips(group, f) {
         if (tube.backup) target.copy(trip ? alarm : battery);
         if (stable) target.lerp(tube.white, reduced ? 1 :
           MathUtils.smoothstep(time - syncedAt - tube.delay, 0, .2));
+      } else if(state.plant){
+        const {load,temp,sites,trip}=state.plant;
+        const offline=!sites[2].step&&tube.bank===1;
+        if(trip)target.copy(tube.backup?alarm:battery).multiplyScalar(tube.backup?1:.019);
+        else if(offline)target.copy(tube.backup?battery:alarm).multiplyScalar(tube.backup?.83:.012);
+        else if(temp>=36&&tube.backup)target.lerp(alarm,Math.min(1,(temp-36)/3.5));
+        else target.multiplyScalar(tube.primary?.26+.74*load:load*load);
       } else if (state.phase==='listen') {
         target.multiplyScalar(tube.primary?.075:.018);
         if(tube.backup)target.setRGB(.95,2.01,2.77);

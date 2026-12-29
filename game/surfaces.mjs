@@ -312,7 +312,8 @@ export function raisedFloor(scene, renderer, worn, compact) {
     footprint.set(state.player / 60, state.lane / 60);
     const trench = state.grid || state.storm;
     section.value = trench ? 1 : 0;
-    const leak = !trench && (job.type === 'coolant' ? job : state.history.find(item => item.type === 'coolant'));
+    const leak = !trench && (state.plant ? {bay:state.jobs[0][1]} :
+      job.type === 'coolant' ? job : state.history.find(item => item.type === 'coolant'));
     probe.set(leak ? leak.bay * .8 + .4 : 0, .51, leak ? 1 : 0);
     if (state.reduced || moving || seconds < last || seconds - last > (compact ? .13 : .066)) {
       dirty = true;

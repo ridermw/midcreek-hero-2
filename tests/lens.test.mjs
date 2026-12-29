@@ -63,6 +63,50 @@ test('backing into the rack does not tilt a level shoulder view down at the helm
   }
 });
 
+test('the shoulder camera eases into and out of repair without a jump or a trip through the rack',()=>{
+  for(const [width,height] of [[1440,900],[390,844]]) {
+    const lens=createLens({clientWidth:width,clientHeight:height});
+    const state=createShift(),job=incident(state);
+    state.player=job.target;
+    enableHero(state,job);
+    state.phase='walk';
+    const {camera}=lens;
+    const pos=new Vector3(), rot=camera.quaternion.clone();
+    for(let n=0;n<100;n++) {
+      state.hero.free=n<5||n>54;
+      state.phase=state.hero.free?'walk':'repair';
+      lens.follow(state,job,n/60,1/60);
+      if(n) {
+        assert.ok(camera.position.distanceTo(pos)<.25,'camera dolly jump');
+        assert.ok(camera.quaternion.angleTo(rot)<.125,'camera turn jump');
+      }
+      assert.ok(clearHall(camera.position.x,camera.position.z,-.23));
+      if(n===49) {
+        const [x,y]=lens.project(.4,.63,.265);
+        assert.ok(x>.1*width&&x<.9*width&&y<.8*height&&y>.15*height);
+      }
+      pos.copy(camera.position);
+      rot.copy(camera.quaternion);
+    }
+  }
+});
+
+test('trackside does not back into a cabinet and fill the shot with the helmet',()=>{
+  const lens=createLens({clientWidth:1440,clientHeight:900});
+  const state=createShift(),job=incident(state);
+  enableHero(state,job);
+  Object.assign(state,{replaying:true,replayAngle:1,phase:'walk'});
+  for(const yaw of [-Math.PI/2,0,Math.PI/2,Math.PI]) {
+    state.hero.yaw=yaw;
+    lens.follow(state,job,2,1/60);
+    const x=state.player/60,z=state.lane/60;
+    for(const y of [.08,1.83]){
+      const [u,v,d]=lens.project(x,y,z);
+      assert.ok(u>60&&u<1380&&v>10&&v<890&&Math.abs(d)<1);
+    }
+  }
+});
+
 test('entering a storm from above the roof cuts inside the lane, including a restart after a trip',()=>{
   const lens=createLens({clientWidth:1440,clientHeight:900});
   const state=createShift(),job=incident(state);

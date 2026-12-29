@@ -20,6 +20,8 @@ import { duration as testDuration, probeAction, runPulse } from './thermal.mjs';
 import { probePanel } from './probe-panel.mjs';
 import { startEcho, nextEcho, listen, faceEcho } from './echo.mjs';
 import { echoPanel } from './echo-panel.mjs';
+import { createCascade, startRun, selectSite, switchLoad, finishOperation, tickPlant, travelCost, runScore, serviceLevel } from './cascade.mjs';
+import { plantPanel } from './cascade-panel.mjs';
 
 const el = id => document.getElementById(id);
 let canvas = el('hall');
@@ -35,6 +37,7 @@ const gridPanel=switchboard(el,act);
 const watch=watchPanel(el,act);
 const probe=probePanel(el,act);
 const receivers=echoPanel(el,act);
+const plantDisplay=plantPanel(el,visit,changeLoad);
 const recorder=flightRecorder();
 const review=attachReview(el,recorder,invalidate,leaveReview);
 const capture=replayCapture(el,recorder,invalidate);
@@ -53,9 +56,14 @@ function motionPreference() {
   if(!untimed()){
     setting=false;
     state.prepared=false;
+    if(state.plant)for(const site of state.plant.sites)site.prepared=false;
   }
   if(untimed()&&animation?.drive)animation.drive.finish=true;
   state.reduced=reduced.matches;
+  if(state.plant) {
+    state.plant.untimed=untimed();
+    state.plant.assisted||=untimed();
+  }
   if(world)controls();
 }
 function refreshBest() {
@@ -89,7 +97,7 @@ const grips={
 };
 
 function gaugesFor(job) {
-  if(state.grid||state.storm||state.sweep||state.phase==='listen')return;
+  if(state.grid||state.storm||state.sweep||state.plant||state.phase==='listen')return;
   const meters=readings(state,state.patrol?.selected??state.inspect??job.bay);
   const key=meters.join();
   if (key===lastMeters) return;
@@ -112,6 +120,31 @@ function assignHero() {
 
 function inControl() {
   return state.hero&&!state.patrol&&state.inspect==null&&state.station==null&&!setting&&!animation;
+}
+
+function visit(index) {
+  if(!state.plant||menu.open||replaying||animation||setting||state.plant.sites[index]?.done)return;
+  if(state.phase==='repair'&&state.index!==index)stepAway(state);
+  if(!selectSite(state,index))return;
+  faceGoal(state,incident(state));
+  feedback('dispatch');
+  controls();
+}
+
+function changeLoad() {
+  if(!state.plant||menu.open||replaying||setting||!switchLoad(state))return;
+  feedback('relay');
+  controls();
+}
+
+function stopOnTrip() {
+  if(state.phase!=='lost')return false;
+  animation=null;
+  setting=false;
+  stopMoving();
+  feedback('lost');
+  controls();
+  return true;
 }
 
 function pilotControls(job,force=false) {
@@ -269,6 +302,7 @@ function frame(time) {
     const elapsed=recorder.cursor-cursor;
     sample.state.frozen=elapsed===0;
     const easing=world.draw(sample.state,sample.time*1000,elapsed,dt);
+    if(sample.state.plant)plantDisplay(sample.state);
     capture.draw(sample);
     review(sample.state.phase==='listen'?{rack:'ECHO'}:sample.state.sweep?{rack:'HUNT'}:sample.state.storm?{storm:true}:sample.state.grid?{grid:true}:sample.job);
     if(recorder.playing||easing)scheduled=requestAnimationFrame(frame);
@@ -291,6 +325,12 @@ function frame(time) {
     state.shock=Math.max(0,state.shock-dt);
     if(!state.grid.drill)advanceGrid(state.grid,dt);
     gridPanel(state.grid,clock);
+  } else if(state.plant) {
+    state.shock=Math.max(0,state.shock-dt);
+    if(state.phase!=='lost'){
+      tickPlant(state,dt);
+      if(stopOnTrip())return;
+    }
   } else advancePlant(state,dt);
   if (animation) {
     animation.elapsed+=dt*1000;
@@ -312,7 +352,12 @@ function frame(time) {
     if (t===1) {
       state.progress=0;
       state.handsOn=false;
-      arrive(state);
+      if(state.plant) {
+        const previousCount=state.history.length;
+        finishOperation(state);
+        if(stopOnTrip())return;
+        if(state.history.length!==previousCount&&state.phase!=='done')feedback('clear');
+      } else arrive(state);
       if (state.phase==='clear'||state.phase==='done') state.restoredAt=clock;
       feedback(state.phase);
       if (state.phase==='done' && state.challenge) refreshBest();
@@ -335,7 +380,15 @@ function frame(time) {
   const job=incident(state);
   const aligning=state.hero?.align||state.hero?.turnToUse;
   const hit=state.hero?.hit;
+  const start=state.distance;
   const walking=state.patrol?patrolStep(state,job,dt):heroStep(state,job,dt);
+  if(state.plant){
+    if(state.distance>start) {
+      travelCost(state,(state.distance-start)/60);
+      if(stopOnTrip())return;
+    }
+    plantDisplay(state,false,setting);
+  }
   if(hit!==state.hero?.hit)feedback('impact');
   if(aligning&&!state.hero.align&&!state.hero.turnToUse) {
     feedback(state.phase);
@@ -364,6 +417,12 @@ function frame(time) {
 }
 
 function act(choice,bay) {
+  if(state.plant&&choice==='begin'){
+    startRun(state,untimed());
+    feedback('dispatch');
+    controls();
+    return;
+  }
   if(state.phase==='listen'){
     if(choice==='listen'){
       const event=listen(state,clock);
@@ -536,6 +595,7 @@ function act(choice,bay) {
     return;
   }
   if (choice==='again') {
+    if(state.plant)return startMode('cascade');
     if(state.echo)return startMode('echo');
     state = createShift(state.ponytail,state.challenge,Math.random,state.hunt);
     state.reduced=reduced.matches;
@@ -585,6 +645,8 @@ function controls() {
   const grid=Boolean(state.grid||state.storm);
   const searching=Boolean(state.sweep);
   const listening=state.phase==='listen';
+  const cascade=!!state.plant;
+  canvas.parentNode.classList.toggle('cascade',cascade);
   if(!listening)el('gauges').removeAttribute('aria-label');
   el('call').classList.remove('deficit');
   el('retryShift').hidden=!(state.challenge&&state.phase!=='lost'&&!state.patrol&&
@@ -595,9 +657,10 @@ function controls() {
   canvas.parentNode.classList.toggle('onboard',onboard);
   canvas.parentNode.classList.toggle('instruments',showMeters);
   canvas.parentNode.classList.toggle('tending',onboard&&(state.phase==='repair'||state.phase==='work'));
-  el('hud').hidden=!onboard;
+  el('hud').hidden=!onboard||state.phase==='brief';
   el('hud').setAttribute('aria-expanded',String(showMeters));
   el('hud').title=showMeters?'Stow instruments (M)':'Full instruments (M)';
+  if(!cascade)plantDisplay(state);
   world.resetMarker?.();
   if(state.hero)state.hero.free=listening||['ready','route','walk','clear','done'].includes(state.phase);
   const direct=inControl()&&(state.hero.free||state.phase==='repair');
@@ -614,13 +677,13 @@ function controls() {
   el('move').hidden=!patrol&&!direct;
   el('crosshair').hidden=!patrol&&!(direct&&state.hero.free&&state.visor);
   if(!patrol)el('crosshair').classList.remove('found');
-  el('floor').hidden=grid||searching||listening||canvas.dataset.renderer!=='webgl2';
+  el('floor').hidden=grid||searching||listening||cascade||canvas.dataset.renderer!=='webgl2';
   el('floor').disabled=Boolean(animation||setting||state.station!=null||piloting);
   el('floor').setAttribute('aria-pressed',String(patrol));
   el('visor').hidden=canvas.dataset.renderer!=='webgl2'||patrol||state.station!=null||state.inspect!=null;
   el('visor').setAttribute('aria-pressed',String(Boolean(state.visor)));
   el('scan').hidden=grid;
-  el('inspect').hidden=grid||searching||listening;
+  el('inspect').hidden=grid||searching||listening||cascade;
   const scan=el('scan');
   if(listening) {
     scan.disabled=false;
@@ -682,10 +745,12 @@ function controls() {
   const short=plan&&plan.margin<0&&state.phase!=='lost';
   const choosing=state.phase==='route'&&!inspecting&&!station;
   const reserve=short?` · Short ${-plan.margin}`:choosing?` · Need ${plan.minimum} · Spare ${plan.margin}`:'';
-  const call=state.challenge?`Challenge · ${state.energy} energy · ${state.index+1}/${tasks}${reserve}`:
+  const call=cascade?`Cascade · ${state.history.length}/3 · ${state.plant.assisted||untimed()?'Setpoints':'Live'}`:
+    state.challenge?`Challenge · ${state.energy} energy · ${state.index+1}/${tasks}${reserve}`:
     `${state.echo?'Echo shift':state.hunt?'Heat hunt':'Practice'} · Call 0${state.index+1} / 0${tasks}`;
   el('call').classList.toggle('deficit',Boolean(short));
   el('call').textContent=station?'Facility tour':inspecting?state.scan?'Trace · Rack telemetry':'Rack inspection':setting?'Untimed precision':call;
+  if(cascade)plantDisplay(state,true,setting);
   el('inspect').setAttribute('aria-pressed',String(inspecting || Boolean(station)));
   const dial=calibration(state);
   const workTools=job.choices.map(label=>[label,label]);
@@ -701,6 +766,9 @@ function controls() {
     active?state.traced?'Trace: '+job.telemetry:job.symptom:'No active faults on this rack.',
     [['previous','Previous'],['next','Next'],['tour','Tour'],['return','Return']],
   ]:{
+    brief:['Three alarms at once',untimed()?'Travel and tools cost plant time. Shed load to slow heating.':
+      'Walk to any fault. Stay below 40°C. Shed load to buy time.',
+      [['begin','Start'],['crew',state.ponytail?'Crew: Jo':'Crew: Max']]],
     ready:[current,state.scan?'Tap the warm rack for help (costs a mark).':
       direct?touch.matches?'Use the pad to walk. Drag to look.':'WASD to walk. Drag to look. H for Visor.':
       job.type==='fire'?'Use the remote panel at the exit.':
@@ -717,17 +785,22 @@ function controls() {
       :drive?[job.solution,(world.contact?grips[drive.kind][1]+' or hold':'Hold')+' '+drive.label+'. Release on mint.',[['drive',drive.label],['auto','Auto']]]
       :[job.solution,'Lock in the mint band for precision.',[['lock','Lock']]],
     clear:[`${job.rack} restored`,`${state.locked}/2 ${state.usedSetpoint?'calibrations':'locks'} · ${state.history.at(-1)?.marks.score??0}/2 marks`,[['next','Next job']]],
-    lost:['Reserve depleted',`${state.index} of ${tasks} restored. Save the cart for heavy kits.`,[['again','Try again']]],
-    done:['Hall stable',`${state.usedSetpoint?'Setpoints':'Timed'} · ${state.marks}/${tasks*2} marks · ${state.errors===0?'No mistakes':`${state.errors} mistake${state.errors===1?'':'s'}`}`,[['again','Play again'],['grid','Black start'],['storm','Storm watch']]],
+    lost:cascade?[`${state.plant.trip} · ${state.plant.time.toFixed(1)} s`,
+      state.plant.trip==='Heat trip'?'Shed load until cooling is back.':state.plant.trip==='Loop dry'?
+        'Close the valve at B07 first.':'Bring up B09 before the cell drains.',[['again','Try again']]]:
+      ['Reserve depleted',`${state.index} of ${tasks} restored. Save the cart for heavy kits.`,[['again','Try again']]],
+    done:cascade?[`Hall stable · ${runScore(state)}/100`,
+      `${state.plant.time.toFixed(1)} s · ${serviceLevel(state.plant)}% served · Peak ${state.plant.peak.toFixed(1)}°C · ${state.precise}/6 locks`,[['again','Play again']]]:
+      ['Hall stable',`${state.usedSetpoint?'Setpoints':'Timed'} · ${state.marks}/${tasks*2} marks · ${state.errors===0?'No mistakes':`${state.errors} mistake${state.errors===1?'':'s'}`}`,[['again','Play again'],['grid','Black start'],['storm','Storm watch']]],
   }[state.phase];
-  el('message').classList.toggle('bad',Boolean(state.hint&&!station&&!inspecting));
+  el('message').classList.toggle('bad',Boolean(state.hint&&!station&&!inspecting||state.phase==='lost'));
   el('message').innerHTML=`<strong>${title}</strong><small>${description}</small>`;
   const group=el('actions');
   const focused=group.contains(document.activeElement)?document.activeElement.value:null;
   const controls=buttons.map(([choice,label],index)=>{
     const button=document.createElement('button');
     if ((inspecting || station) ? choice==='return' : !index && !['repair','work','walk'].includes(state.phase)) button.className='primary';
-    if (!setting && !inspecting && !station && !['lock','setpoint','drive','auto'].includes(choice)) button.innerHTML=toolIcon(choice);
+    if (!setting && !inspecting && !station && !['lock','setpoint','drive','auto'].includes(choice)) button.innerHTML=toolIcon(choice==='begin'?'dispatch':choice);
     if (choice==='setpoint')button.className='setpoint';
     button.append(label);
     button.value=choice;
@@ -910,8 +983,16 @@ function bindScene() {
       return;
     }
     const bay=world.pickRack(e.offsetX,e.offsetY);
+    if(state.plant&&bay!=null&&state.phase==='walk') {
+      const index=state.jobs.findIndex(([,b])=>b===bay);
+      if(index>=0&&!state.plant.sites[index].done) {
+        visit(index);
+        if(state.index===index&&objective(state,incident(state)).close)act('engage');
+      }
+      return;
+    }
     if(state.patrol)return sample(bay);
-    if(state.inspect!=null||state.scan&&state.phase!=='walk') {
+    if(state.inspect!=null||state.scan&&!state.plant&&state.phase!=='walk') {
       if(bay==null)return;
       stopHero(state);
       state.inspect=bay;
@@ -935,7 +1016,7 @@ function resetCamera() {
   zoom(1);
 }
 function fallback() {
-  if(replaying)capture.close();
+  if(replaying)leaveReview();
   const replacement=canvas.cloneNode(false);
   canvas.replaceWith(replacement);
   canvas=replacement;
@@ -943,6 +1024,14 @@ function fallback() {
   el('advanced').hidden=true;
   el('travelPref').hidden=el('heroGuide').hidden=el('cartGuide').hidden=true;
   el('echo').hidden=el('echoGuide').hidden=el('hud').hidden=el('hudGuide').hidden=true;
+  el('cascade').hidden=el('cascadeGuide').hidden=true;
+  if(state.plant) {
+    recorder.clear();
+    state=createShift(state.ponytail);
+    state.reduced=reduced.matches;
+    animation=null;
+    setting=false;
+  }
   if(state.hero) {
     if(state.phase==='listen')state.phase='ready';
     state.echo=null;
@@ -1077,7 +1166,8 @@ function startMode(mode) {
   expanded=false;
   animation=null;
   setting=false;
-  state=mode==='echo'?startEcho(state.ponytail):createShift(state.ponytail,mode==='challenge',Math.random,mode==='hunt');
+  state=mode==='echo'?startEcho(state.ponytail):mode==='cascade'?createCascade(state.ponytail):
+    createShift(state.ponytail,mode==='challenge',Math.random,mode==='hunt');
   state.reduced=reduced.matches;
   if(mode==='grid'||mode==='drill'||mode==='storm') {
     if(mode==='storm')state.storm=createStorm();
@@ -1088,13 +1178,13 @@ function startMode(mode) {
     state.lane=64;
     feedback(state.phase+':entry');
   }
-  if(!state.echo)assignHero();
+  if(!state.echo&&!state.plant)assignHero();
   menu.close();
   resetCamera();
   controls();
   el('actions').firstElementChild.focus({preventScroll:true});
 }
-for (const mode of ['practice','challenge','grid','drill','storm','hunt','echo']) el(mode).onclick=()=>startMode(mode);
+for (const mode of ['practice','challenge','grid','drill','storm','hunt','echo','cascade']) el(mode).onclick=()=>startMode(mode);
 el('sound').onclick=()=>{
   sound=toggleSound();
   el('sound').setAttribute('aria-pressed',String(sound));
@@ -1119,6 +1209,11 @@ document.addEventListener('keydown',event=>{
   if(!menu.open&&event.code==='KeyM'&&!el('hud').hidden){
     el('hud').click();
     return;
+  }
+  if(!menu.open&&state.plant){
+    const site=['KeyZ','KeyX','KeyC'].indexOf(event.code);
+    if(site>=0)return visit(site);
+    if(event.code==='KeyV')return changeLoad();
   }
   if(!menu.open&&state.patrol) {
     if(steer(state.patrol,event.code,true)) {

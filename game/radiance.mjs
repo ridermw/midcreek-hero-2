@@ -276,7 +276,7 @@ export function indirectLight(scene,ceiling,cabinets) {
     const storm=state.storm;
     const sun=storm?.rain??(state.grid?.85:.37);
     const flash=state.reduced?0:storm?.flash??0;
-    const evening=storm||state.grid||state.echo?0:Math.max(0,1-state.index*.36);
+    const evening=storm||state.grid||state.echo?0:state.plant?.54:Math.max(0,1-state.index*.36);
     sunlight.set(9.25,6.34,3.92).multiplyScalar(evening);
     windowLight.set(1.36-1.1*sun+flash*3.6,1.54-1.34*sun+flash*4.2,1.87-1.5*sun+flash*5.1);
     if(state.echo)windowLight.multiplyScalar(.32);

@@ -18,6 +18,20 @@ export function aisleMap(map,state,job,fixed) {
     rect(x,top(-1.16),14,23,alarm?'#ff6545':'#5baba9','#122731',1.5);
     rect(x+2,top(-1),10,10,'#0a202dd1');
   }
+  if(state.plant) {
+    c.font='bold 17px monospace';
+    c.textAlign='center';
+    state.jobs.forEach(([,bay],i)=>{
+      const site=state.plant.sites[i];
+      const color=site.done?'#7df7c8':site.step?'#ffc359':'#ff8a65';
+      const x=left(bay*.8)+7, label=x+(i===2?18:i===0?-5:0);
+      const target=i===state.index&&!site.done;
+      rect(x-7,top(-1.16),14,23,color,target?'#ffffff':'#122731',target?3:1);
+      shape([x,top(-1.16),label,37],null,color,2);
+      c.fillStyle=color;
+      c.fillText('B'+String(bay+7).padStart(2,'0'),label,33);
+    });
+  }
   const fire=!fixed&&job.type==='fire';
   if(fire)oval(left(job.bay*.8+.4),top(.11),40,40,'#fb643532','#ff714f',2);
   if(state.phase==='listen') {

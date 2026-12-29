@@ -70,11 +70,12 @@ function luminaires(scene, compact, illumination) {
     const listening=phase==='listen';
     const boot=phase==='clear'||phase==='done'||phase==='hunt'||listening;
     const on=circuit?0:boot ? Math.max(0,1-restored*1.2) : 1;
-    const power=job.type==='power' && !step ? on : 0;
+    const power=state.plant?Number(!state.plant.sites[2].step):job.type==='power' && !step ? on : 0;
     const fire=job.type==='fire'?on:0;
     const sag=state.grid?.spin===0 ? 1-.19*smoothstep(state.grid.surge,15,57) : 1;
     const flash=(!storm||state.reduced)?0:storm.flash;
-    const base=listening?.49:storm ? .42+.62*storm.power-.137*storm.rain :
+    const base=state.plant?state.plant.trip?.25:.35+.65*state.plant.load-.18*power:
+      listening?.49:storm ? .42+.62*storm.power-.137*storm.rain :
       circuit ? (.295+.705*circuit.energy)*sag : 1-.18*power-.17*fire;
     const intensity=base*(1-.57*scan)*(state.patrol ? .75 : 1);
     const easing=state.reduced||state.replaying?1:1-Math.exp(-dt*8);
@@ -109,6 +110,16 @@ function luminaires(scene, compact, illumination) {
       bridge.position.set(pin.x,.19,pin.z);
       bridge.color.setHex(state.echo.pins.length===1?0x69ffec:0xffb547);
       bridge.intensity=.12+.26*(state.reduced?0:Math.max(0,1-(time-pin.time)*1.9));
+    }
+    if(state.plant) {
+      const p=state.plant;
+      const [loop,fan]=p.sites;
+      fault.position.set(state.jobs[0][1]*.8+.4,.57,.59);
+      fault.color.setHex(0x64dcff);
+      fault.intensity=loop.done?0:loop.step?.12:.38;
+      bridge.position.set(state.jobs[1][1]*.8+.4,1.48,.59);
+      bridge.color.setHex(0xff7843);
+      bridge.intensity=fan.done?0:.23+Math.max(0,p.temp-27)*.057;
     }
     if(fire && !scan && !boot) {
       bridge.position.set(x+.14,1.72,.41);
@@ -194,7 +205,7 @@ function beacon(marker,lens,canvas) {
   let position;
   let label='';
   let safe;
-  const panels=['systems','tools','overview','dispatch','move'].map(id=>document.getElementById(id));
+  const panels=['systems','tools','overview','plant','dispatch','move'].map(id=>document.getElementById(id));
   return {
     reset() {safe=null},
     position(state,job) {
@@ -215,9 +226,9 @@ function beacon(marker,lens,canvas) {
       if(safe?.stamp!==stamp){
         safe={stamp,boxes:panels.map(p=>p.getBoundingClientRect())};
       }
-      const topAt=x=>Math.max(8,...safe.boxes.slice(0,3).filter(b=>x>b.left-edge&&x<b.right+edge).map(b=>b.bottom));
-      const pad=safe.boxes[4];
-      const low=Math.min(h-42,safe.boxes[3].top-9);
+      const topAt=x=>Math.max(8,...safe.boxes.slice(0,4).filter(b=>x>b.left-edge&&x<b.right+edge).map(b=>b.bottom));
+      const pad=safe.boxes[5];
+      const low=Math.min(h-42,safe.boxes[4].top-9);
       const ideal=behind?h*.48:v-15;
       let py=clamp(ideal,topAt(px)+41,low);
       if(pad.width&&px<pad.right+edge&&py>pad.top-8&&py<pad.bottom+40){
@@ -447,6 +458,7 @@ export async function createStage(canvas,map,marker,context) {
     const pilot=state.hero&&!state.patrol&&station==null&&inspect==null;
     const key=[Math.round(markerPosition),job.bay,fixed,selected,!!search,state.grid?.event,state.storm?.live.join(''),
       phase==='listen'&&state.echo.pins.length,phase==='listen'&&state.echo.field,
+      state.plant&&state.plant.sites.map(site=>site.done?2:site.step).join(''),
       pilot&&Math.round(state.lane),pilot&&Math.round(state.hero.yaw*32),pilot&&state.collecting,
       pilot&&state.hero.pushing,pilot&&Math.round(state.hero.cartYaw*20)].join('/');
     if (lastMap!==key) {

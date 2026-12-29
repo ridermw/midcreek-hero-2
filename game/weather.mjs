@@ -499,8 +499,8 @@ export function createWeather(scene) {
       uniforms.seconds.value=state.reduced ? 0 : seconds;
       uniforms.rain.value=Math.sqrt(state.storm?.rain??0);
       uniforms.flash.value=state.reduced ? 0 : state.storm?.flash??0;
-      uniforms.evening.value=state.grid ? .82 : Math.min(1,(state.index??0)*.23);
-      uniforms.power.value=state.storm?.power??state.grid?.power??1;
+      uniforms.evening.value=state.echo?1:state.plant?.47:state.grid ? .82 : Math.min(1,(state.index??0)*.23);
+      uniforms.power.value=state.storm?.power??state.grid?.power??state.plant?.load??1;
     },
   };
 }

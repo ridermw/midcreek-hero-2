@@ -1644,6 +1644,27 @@ function restFoot(f,root,stance) {
   f.pitch=lerp(startPitch,pitch,t);
 }
 
+// The work stance is closer to the cabinet than the free walking lane.
+// Unload the rear knee first, then step back with the supporting boot.
+// The walking solver keeps running so a held direction is never discarded.
+function leaveFixture(legs,from,age) {
+  for(const [i,leg] of legs.entries()) {
+    const k=7+i*5;
+    const t=ease(.25*i,.25*(i+1),age);
+    leg.plant.x=lerp(from[k],leg.plant.x,t);
+    leg.plant.z=lerp(from[k+1],leg.plant.z,t);
+    leg.angle=from[k+2]+turn(leg.angle-from[k+2])*t;
+    leg.lift=lerp(from[k+3],leg.lift,t)+.062*sin(PI*t);
+    leg.pitch=lerp(from[k+4],leg.pitch,t);
+  }
+}
+
+function saveStance(root,legs,kneel,load,check,weight) {
+  const frame=[root.position.x,root.position.z,root.rotation.y,kneel,load,check,weight];
+  for(const f of legs)frame.push(f.plant.x,f.plant.z,f.angle,f.lift,f.pitch);
+  return Object.freeze(frame);
+}
+
 function footContact(f,root,contact) {
   const angle = f.angle-root.rotation.y;
   const pivot = f.pitch<0 ? -.063 : .189+.006*ease(1.1,1.4,f.pitch);
@@ -1906,14 +1927,14 @@ export function createRig(scene) {
   const footing = createFooting();
   let previousTime, approach = 0, lowering = 0, speed = 0, load = 0, check = 0;
   let yaw = 0, grip = 0, sway = 0, pendulum = 0;
-  let plan, stance;
+  let plan, stance, rising;
 
   function update(state,job,time,dt) {
     const p = pose(state,job);
     const jo = !!p.ponytail;
     const service = state.phase==='repair' || !!p.tool;
     const coolant = job.type==='coolant';
-    const heavy = state.route==='foot' && ['power','thermal'].includes(job.type);
+    const heavy = state.route==='foot' && (!!state.plant || ['power','thermal'].includes(job.type));
     const x = state.player/60, z = state.lane/60;
     const target = station(job);
     const reduced = state.reduced;
@@ -1955,7 +1976,7 @@ export function createRig(scene) {
     if (stance) stance.elapsed=max(stance.elapsed+dt,state.grid ? 0 : arriving*settle);
     approach = free ? 0 : max(arriving,move(approach,+service,state.grid ? 2.27 : 1/settle));
     lowering = free ? 0 : max(coolant?arriving:0,move(lowering,+(service&&coolant),state.grid ? 1.72 : 1/(settle+.1)));
-    const kneel = ease(.1,1,lowering);
+    let kneel = ease(.1,1,lowering);
     const oldYaw=yaw;
     if (free) yaw=facing;
     else if (walk || reset) yaw+=delta;
@@ -1983,11 +2004,46 @@ export function createRig(scene) {
     const shift = .012*sin(time*1.46)*(1-kneel)*(1-velocity);
     if (walk) root.position.copy(walk.center);
     else root.position.set(x,0,lerp(z,workZ,ease(0,1,approach)));
+    if (stance) for(const f of legs)restFoot(f,root,stance);
+    let weight=service?1:0;
+    if (!state.replaying) {
+      if(!free||reset||!state.servicePose)rising=null;
+      else {
+        rising??={from:state.servicePose,start:time-dt};
+        const age=time-rising.start;
+        if(age>=.5)rising=null;
+        else {
+          const {from}=rising;
+          const t=ease(0,.5,age);
+          weight=1-t;
+          root.position.x=lerp(from[0],x,t);
+          root.position.z=lerp(from[1],z,t);
+          yaw=from[2]+turn(yaw-from[2])*t;
+          kneel=from[3]*(1-ease(.035,.45,age));
+          load=lerp(from[4],load,t);
+          check=lerp(from[5],check,t);
+          leaveFixture(legs,from,age);
+        }
+      }
+    } else if(state.servicePose) {
+      const frame=state.servicePose;
+      root.position.set(frame[0],0,frame[1]);
+      [,,yaw,kneel,load,check,weight]=frame;
+      legs.forEach((f,i)=>{
+        const k=7+i*5;
+        f.plant.set(frame[k],0,frame[k+1]);
+        f.angle=frame[k+2];
+        f.lift=frame[k+3];
+        f.pitch=frame[k+4];
+      });
+    }
     root.rotation.y = yaw;
+    if(!state.replaying && state.hero) {
+      state.servicePose=(service||rising)&&!reduced?saveStance(root,legs,kneel,load,check,weight):null;
+    }
 
     for (const f of legs) {
       if (plan) walkFoot(f,root,plan,gait.beat,velocity);
-      else if (stance) restFoot(f,root,stance);
       footContact(f,root,contact);
     }
     const bob = free ? .01*velocity+.02*Math.abs(side)+(.041+.023*side*side)*
@@ -2028,7 +2084,7 @@ export function createRig(scene) {
     const draw=slide?reach*ease(.17,.8,state.progress):0;
     const far=tool==='Clear vent' && !slide ? reach*(.5-.5*cos(state.progress*tau*2)) : 0;
     const shoulderDrive=reach*(feed?.067+.048*force:consoleWork?.049+.05*force:0);
-    const view = free ? clamp(turn(PI-state.hero.yaw-yaw),-1,1) : 0;
+    const view = free ? (1-weight)*clamp(turn(PI-state.hero.yaw-yaw),-1,1) : 0;
     const drive = free ? (.055+.058*grip)*velocity*forward+.081*acceleration
       : (.055*velocity+.081*acceleration)*forward;
     const lean = .024+drive+.038*load+.18*kneel+.107*grip+shoulderDrive+.098*far+.175*draw+
@@ -2044,7 +2100,7 @@ export function createRig(scene) {
     const attention = service && !state.grid ? ease(0,.24,stance.elapsed) : 1;
     const gaze = free ? .78*view : service ? attention*clamp(atan2(focus.x,focus.z),-.61,.61)
       : p.walk ? .73*sin(heading-yaw)*velocity : .13*sin(time*1.4);
-    const dip = free ? clamp(-state.hero.pitch,-.43,.62) :
+    const dip = free ? lerp(clamp(-state.hero.pitch,-.43,.62),.34,weight) :
       service ? lerp(.053+grip*.103,clamp(atan2(-focus.y,hypot(focus.x,focus.z))*.63,-.32,.55),attention)
       : p.walk ? .053+grip*.103 : state.phase==='lost' ? .48 : .026;
     head.node.rotation.set(lerp(dip,.54,check)+.016*breathing-.06*shock,

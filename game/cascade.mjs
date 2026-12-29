@@ -1,0 +1,164 @@
+import { createShift, incident, arrive } from './shift.mjs';
+import { enableHero, stopHero } from './hero.mjs';
+
+const memory=['step','jobErrors','locked','traced','surveyed','precision','attempted','prepared','hint'];
+
+function remember(state) {
+  return Object.fromEntries(memory.map(k=>[k,state[k]]));
+}
+
+export function createCascade(ponytail,random=Math.random) {
+  const jobs=[['coolant',0],['thermal',-4],['power',2]];
+  const state=createShift(ponytail,false,random,false,jobs);
+  enableHero(state,incident(state));
+  state.route='foot';
+  state.phase='brief';
+  // A 12 L local reserve. Scale orifice flow with the measured head;
+  // the two readings on the technician's panel are sample-and-hold.
+  const sample=state.signals[0][0];
+  const flow=Math.round(14*Math.sqrt(sample.target/2.8));
+  sample.extra='Flow '+flow+' L/min';
+  sample.caption=[sample.channel+' '+sample.reading,sample.reference,sample.extra].join(' · ');
+  state.plant={sites:jobs.map(()=>remember(state)),time:0,charge:100,water:100,temp:27,
+    deficit:0,shed:false,trip:'',load:.76,peak:27,leakRate:100*flow/(12*60)};
+  return state;
+}
+
+export function startRun(state,untimed=false) {
+  if(state.phase!=='brief')return;
+  state.phase='walk';
+  state.plant.untimed=state.plant.assisted=untimed;
+  state.hero.free=true;
+}
+
+export function switchLoad(state) {
+  const p=state.plant;
+  if(!p||!['walk','repair'].includes(state.phase))return false;
+  p.shed=!p.shed;
+  updateLoad(p);
+  return true;
+}
+
+function updateLoad(p) {
+  const power=p.sites[2];
+  p.load=p.shed?.59:power.done?1:power.step?.87:.76;
+}
+
+export function tickPlant(state,dt) {
+  if(!state.plant.untimed)advanceCascade(state,dt);
+}
+
+export function travelCost(state,metres) {
+  if(state.plant.untimed)advanceCascade(state,metres/1.5);
+}
+
+export function runScore(state) {
+  const p=state.plant;
+  const penalty=.42*(100-p.water)+.23*(100-p.charge)+2.4*p.deficit+
+    .4*p.time+12*state.errors+3*(6-state.precise);
+  return p.trip?0:Math.max(1,Math.round(100-penalty));
+}
+
+export function serviceLevel(plant) {
+  return Math.round(100*(plant.time?1-plant.deficit/plant.time:plant.load));
+}
+
+export function loopFlow(plant) {
+  const loop=plant.sites[0];
+  if(plant.trip||!plant.water)return 0;
+  if(loop.done)return .87;
+  return loop.step?.16:.4*plant.leakRate/2;
+}
+
+function trip(state,reason) {
+  state.plant.trip=reason;
+  state.phase='lost';
+  stopHero(state);
+  state.hero.free=false;
+  state.hero.align=false;
+  state.handsOn=false;
+  state.progress=0;
+}
+
+// Forecast and integration use the same exact crossings, assuming no
+// further action. An interrupted task retains only completed detents.
+export function outlook(p) {
+  const [loop,fan,power]=p.sites;
+  const cooling=(loop.done?.37:0)+(fan.done?.28:fan.step?.091:0);
+  const spill=loop.step?0:p.leakRate;
+  const draw=power.step?-1.25:2.53*p.load+(fan.done?.43:0);
+  // A closed valve stops the loss immediately. The loop only circulates
+  // after reseating the collar. Re-energizing the bus brings back heat too.
+  const equilibrium=23+39*p.load-38*cooling;
+  const timeToHeat=equilibrium>40?Math.max(0,34*Math.log((equilibrium-p.temp)/(equilibrium-40))):Infinity;
+  const timeToDry=spill?p.water/spill:Infinity;
+  const timeToFlat=draw>0?p.charge/draw:Infinity;
+  const remaining=Math.min(timeToHeat,timeToDry,timeToFlat);
+  const risk=remaining===Infinity?'':remaining===timeToHeat?'Heat trip':remaining===timeToDry?'Loop dry':'Cell empty';
+  return {remaining,risk,draw,spill,equilibrium};
+}
+
+export function advanceCascade(state,seconds) {
+  if(!['walk','work','repair'].includes(state.phase)||!(seconds>0))return;
+  const p=state.plant;
+  const {remaining,risk,draw,spill,equilibrium}=outlook(p);
+  const span=Math.min(seconds,remaining);
+  p.time+=span;
+  p.water=Math.max(0,p.water-spill*span);
+  p.charge=Math.min(100,Math.max(0,p.charge-draw*span));
+  p.temp=equilibrium+(p.temp-equilibrium)*Math.exp(-span/34);
+  p.peak=Math.max(p.temp,p.peak);
+  p.deficit+=span*(1-p.load);
+  state.pressure=Math.max(0,Math.min(1,(p.temp-27)/13));
+  state.elapsed+=span;
+  if(span===remaining)trip(state,risk);
+}
+
+export function sites(state) {
+  return state.jobs.map(([type,bay],i)=>{
+    const saved=state.plant.sites[i];
+    const data=i===state.index?state:saved;
+    return {type,bay,index:i,step:data.step,done:!!saved.done,pressure:state.pressure,target:bay*48+50,
+      errors:data.jobErrors,sample:state.signals[i][data.step],alternate:state.alternate[i]};
+  });
+}
+
+export function selectSite(state,index) {
+  const {sites}=state.plant;
+  if(state.phase!=='walk'||!sites[index]||sites[index].done||state.hero.align||state.hero.turnToUse)return false;
+  if(state.index===index)return true;
+  stopHero(state);
+  if(!sites[state.index].done)sites[state.index]=remember(state);
+  state.index=index;
+  Object.assign(state,sites[index]);
+  return true;
+}
+
+export function finishOperation(state) {
+  if(state.phase!=='work')return;
+  if(state.plant.untimed)advanceCascade(state,2.5);
+  if(state.phase==='lost')return;
+  // A clean connection keeps the bus alive without a restart surge.
+  if(!state.precision)state.plant.charge=Math.max(0,state.plant.charge-2);
+  if(!state.plant.charge)return trip(state,'Cell empty');
+  arrive(state);
+  const {sites}=state.plant;
+  if(state.phase==='repair'){
+    sites[state.index]=remember(state);
+    if(state.index===0)state.plant.isolatedAt=state.plant.time;
+    updateLoad(state.plant);
+    return;
+  }
+  sites[state.index]={...remember(state),done:true};
+  updateLoad(state.plant);
+  const open=sites.findIndex(site=>!site.done);
+  if(open<0){
+    state.phase='done';
+    state.plant.shed=false;
+    updateLoad(state.plant);
+    return;
+  }
+  state.phase='walk';
+  state.hero.free=true;
+  selectSite(state,open);
+}

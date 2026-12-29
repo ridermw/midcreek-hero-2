@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { loopFlow } from './cascade.mjs';
 
 const ink='#142433', rubber='#202c35', steel='#8196a3', alloy='#c3d1d7', white='#e3e9e7';
 const gold='#ffb622', teal='#099c99', deep='#23526a', red='#ce382a', brass='#d09550';
@@ -703,12 +704,12 @@ export function createService(scene) {
   });
   return {update(state,job,time,dt) {
     const fixed=state.phase==='clear'||state.phase==='done';
-    const flow=state.storm ? (state.storm.power>.5||state.storm.plan?.id==='cool'?.94:.16) :
+    const flow=state.plant ? loopFlow(state.plant) : state.storm ? (state.storm.power>.5||state.storm.plan?.id==='cool'?.94:.16) :
       state.grid ? (state.grid.ties[0]?.91:.03)
       : !fixed && job.type==='coolant' ? (state.step?.68:.4-.21*state.pressure) : .87;
-    const alarm=!fixed && job.type==='fire';
+    const alarm=state.plant ? state.plant.trip || state.plant.temp>=37 : !fixed && job.type==='fire';
     if(!state.replaying)state.serviceFan=state.reduced?0:(state.serviceFan??0)+dt*13*flow;
-    plant.level.scale.y=flow;
+    plant.level.scale.y=state.plant?Math.max(.005,state.plant.water/100):flow;
     plant.needle.rotation.z=.7-1.58*flow+(state.reduced?0:.029*Math.sin(time*3.24));
     plant.fan.rotation.z=state.serviceFan??0;
     led.material.color.set(alarm?0xff5420:0x65f4c9);
