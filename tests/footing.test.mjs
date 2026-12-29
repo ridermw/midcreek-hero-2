@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Scene, Vector3 } from 'three';
+import { MathUtils, Scene, Vector3 } from 'three';
 import { createRig } from '../game/rig.mjs';
 import { createShift, incident } from '../game/shift.mjs';
 
@@ -143,5 +143,61 @@ test('the kneeling leg clears the falling jet without losing either valve grip',
       const palm=hand.localToWorld(new Vector3(0,-.076,.034));
       assert.ok(palm.distanceTo(key.localToWorld(new Vector3(k ? .111 : -.111,0,-.092)))<1e-7);
     });
+  }
+});
+
+// Check the rendered pads, not just the wrist target. A fist can be centred
+// on a control but curl straight through its shaft.
+function padDepth(mesh,distance) {
+  const points=mesh.geometry.attributes.position;
+  const p=new Vector3();
+  let depth=Infinity;
+  for(let i=0;i<points.count;i++) {
+    p.fromBufferAttribute(points,i).applyMatrix4(mesh.matrixWorld);
+    depth=Math.min(depth,distance(p));
+  }
+  return depth;
+}
+
+test('the throwing elbow follows both ATS directions and the isolator while the other arm braces',()=>{
+  for(const jo of [true,false]) {
+    const {hero,state,job,tick,root,hands}=technician(jo);
+    hero.free=false;
+    const forearms=root.getObjectsByProperty('name','Forearm');
+    const shoulders=root.getObjectsByProperty('name','Sleeve');
+    const pads=[...hands[0].getObjectsByProperty('name','Fingertips'),hands[0].getObjectByName('Thumb')];
+    for(const [type,alternate] of [['power',false],['power',true],['fire',false]]) {
+      state.index=state.jobs.findIndex(([fault])=>fault===type);
+      state.alternate[state.index]=alternate;
+      Object.assign(job,incident(state));
+      state.player=job.target;
+      state.phase='repair';
+      tick();
+      state.phase='work';
+      const elbows=[];
+      for(const t of [.16,.23,.34,.45,.55,.68,.8]) {
+        state.progress=t;
+        tick();
+        root.updateMatrixWorld(true);
+        elbows.push(forearms[0].position.clone());
+        const a=(alternate?-1:1)*(-.85+1.76*MathUtils.smoothstep(t,.31,.62));
+        const center=new Vector3(job.bay*.8+.4,1.21,.181),axis=new Vector3(1,0,0);
+        for(const pad of pads) {
+          const depth=padDepth(pad,p=>{
+            if(type==='fire')return Math.max(
+              Math.hypot(p.x-job.target/60+.23,p.y-1.113)-.05,Math.abs(p.z-.522)-.017);
+            p.sub(center).applyAxisAngle(axis,-a);
+            return Math.max(Math.abs(p.x)-.1025,Math.abs(p.y)-.0265,Math.abs(p.z-.072)-.0235);
+          });
+          assert.ok(Math.abs(depth)<.01,job.solution+' '+pad.name+' depth '+depth);
+        }
+        for(const [i,elbow] of forearms.entries()) {
+          const upper=elbow.position.clone().sub(shoulders[i].position);
+          const lower=hands[i].position.clone().sub(elbow.position);
+          assert.ok(upper.angleTo(lower)>.4,'locked elbow');
+        }
+      }
+      assert.ok(elbows.some(p=>elbows.some(q=>p.distanceTo(q)>.065)),job.solution+' elbow travel');
+    }
   }
 });
