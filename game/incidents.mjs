@@ -677,10 +677,15 @@ function thermal(parent, kit) {
   cartridge.box(rubber,0,-.23,.042,.115,.021,.004,0,0,'grip');
   const drawer = cartridge.build(fan,kit.finish,0,0,.263);
   const residue = film(parent, kit, 1.05, .59, 0, .006, .451, specks, true);
-  return ({ a, b, t, dt, x, errors, reduced, archive, alternate, pressure, after }) => {
+  return ({ state, bay, a, b, t, dt, x, errors, reduced, archive, alternate, pressure, after }) => {
     const clear = ramp(.17, .8, a), spin = ramp(.23, .84, b);
-    const speed = (1 - clear) * (1.54 + 1.12*sin(6*t)) + spin * 11;
-    wheel.rotation.z -= dt * speed;
+    // The mesh is pooled by fault type; the unwrapped angle belongs to the bay.
+    if (!state.replaying) {
+      const fans = state.rackFans ??= {};
+      const speed = (1 - clear) * (1.54 + 1.12*sin(6*t)) + spin * 11;
+      fans[bay] = (fans[bay] ?? 0) - dt * speed;
+    }
+    wheel.rotation.z = state.rackFans?.[bay] ?? 0;
     drawer.visible = alternate && clear<1;
     drawer.position.y = -.39*clear;
     drawer.position.z = .263+.095*clear;
@@ -963,7 +968,7 @@ export function createIncidents(scene, reflection, compact) {
       if (!fixed) part.restored = null;
       else part.restored ??= active ? state.restoredAt ?? time : -Infinity;
       part.animate({
-        x, t, dt:delta, reduced, reset, target:item.target, alternate:item.alternate, archive:!active,
+        state, bay, x, t, dt:delta, reduced, reset, target:item.target, alternate:item.alternate, archive:!active,
         bar:item.sample?.target,
         a:fixed || state.step ? 1 : progress,
         b:fixed ? 1 : state.step ? progress : 0,

@@ -140,7 +140,7 @@ export function createLens(canvas) {
     const player = state.player/60;
     const foot = state.lane/60;
     const closing = moving ? MathUtils.smoothstep(state.progress,.74,.99) : Number(working);
-    const frequency = reduced||yaw===undefined||touring!==lastStation ? 0 : moving ? 15 : 10.5;
+    const frequency = reduced||state.frozen||yaw===undefined||touring!==lastStation ? 0 : moving ? 15 : 10.5;
     const t = reduced ? 0 : seconds;
     let azimuth = compact ? .45 : .57;
     let elevation = compact?.61:.627;

@@ -405,11 +405,13 @@ export function createHandover(parent) {
   spares(mount(2.77,.6235,-.53,-.063));
   bake();
 
-  let rate=0, last=0;
+  let rate=0, last;
   return {update(state,job,time,dt) {
     root.visible=state.station==null;
-    if(state.reduced||time<last) tag.rotation.z=rate=0;
-    last=time;
+    tag.rotation.z=state.tagAngle??0;
+    if(state.replaying)return;
+    if(state.reduced||state!==last) state.tagAngle=tag.rotation.z=rate=0;
+    last=state;
     if(!root.visible||state.reduced||state.frozen||!(dt>0)) return;
     const outage=job?.type==='power' && job.bay<=-4 && !state.step && state.phase!=='clear' && state.phase!=='done';
     const running=state.grid?state.grid.ties?.[1]:!outage;
@@ -433,6 +435,6 @@ export function createHandover(parent) {
       angle+=rate*h;
       left-=h;
     }
-    tag.rotation.z=angle;
+    state.tagAngle=tag.rotation.z=angle;
   }};
 }

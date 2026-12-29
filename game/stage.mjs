@@ -340,7 +340,7 @@ export async function createStage(canvas,map,marker,context) {
     if(texture.image?.width>=512)await yieldFrame();
   }
 
-  function draw(state,ms,dt) {
+  function draw(state,ms,dt,cameraDt=dt) {
     const job=incident(state);
     const {phase,inspect,station,player,reduced}=state;
     const search=state.sweep;
@@ -356,10 +356,10 @@ export async function createStage(canvas,map,marker,context) {
       crew.update({...state,grid:state.grid??state.storm,phase:pressing?'work':'repair',progress:circuit.pulse,step:0},
         {type:'fire',target:state.player,action:'Suppress',control:state.grid?.focus??state.focus??1},time,dt);
     } else crew.update(state,job,time,dt);
-    const moving=lens.follow(state,job,time,dt,crew.visor);
+    const moving=lens.follow(state,job,time,cameraDt,crew.visor);
     const eye=Boolean(state.patrol)&&!lens.transitioning();
     const interior=eye||usesVisor(state)||lens.watchLevel();
-    const ceilingVisible=interior||state.replayAngle===1;
+    const ceilingVisible=interior||state.replayAngle===1&&station==null;
     if(ceilingVisible)lens.camera.layers.enable(2);
     else lens.camera.layers.disable(2);
     if(eye)lens.camera.layers.enable(3);
@@ -376,7 +376,7 @@ export async function createStage(canvas,map,marker,context) {
       !(inspect!=null||phase==='repair'||phase==='work'||phase==='walk');
     const scan=scanner(state,job,time,dt);
     lights(state,job,time,dt,restored,scan,circuit,lens.camera);
-    floor.update(state,job,time,moving||phase==='walk'||phase==='work'||state.storm?.remaining>0);
+    floor.update(state,job,time,state.replaying||moving||phase==='walk'||phase==='work'||state.storm?.remaining>0);
     cabinets.update(state,job,time,restored,circuit);
     ceiling.update(state,job,time,dt);
     weather.update(state,job,time,dt);

@@ -107,7 +107,7 @@ function indicators(group, entries, rand) {
   group.add(pixels);
   let last = -1;
   function update(state, job, time, restored, circuit) {
-    if (time - last < .075 && time >= last && !state.reduced && state.phase !== 'clear') return;
+    if (time - last < .075 && time >= last && !state.reduced && !state.frozen && state.phase !== 'clear') return;
     last = time;
     const fixed = state.phase === 'clear' || state.phase === 'done' || state.phase === 'hunt';
     const power = job.type === 'power';

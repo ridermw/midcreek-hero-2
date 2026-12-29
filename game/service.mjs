@@ -701,17 +701,16 @@ export function createService(scene) {
     item.bake();
     return detail;
   });
-  let angle=0;
   return {update(state,job,time,dt) {
     const fixed=state.phase==='clear'||state.phase==='done';
     const flow=state.storm ? (state.storm.power>.5||state.storm.plan?.id==='cool'?.94:.16) :
       state.grid ? (state.grid.ties[0]?.91:.03)
       : !fixed && job.type==='coolant' ? (state.step?.68:.4-.21*state.pressure) : .87;
     const alarm=!fixed && job.type==='fire';
-    angle+=dt*13*flow;
+    if(!state.replaying)state.serviceFan=state.reduced?0:(state.serviceFan??0)+dt*13*flow;
     plant.level.scale.y=flow;
     plant.needle.rotation.z=.7-1.58*flow+(state.reduced?0:.029*Math.sin(time*3.24));
-    plant.fan.rotation.z=state.reduced?0:angle;
+    plant.fan.rotation.z=state.serviceFan??0;
     led.material.color.set(alarm?0xff5420:0x65f4c9);
     access.material.color.set(alarm?0xffbd5a:0x5effbb);
   }};

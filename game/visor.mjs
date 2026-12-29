@@ -59,7 +59,7 @@ export function createVisor(camera) {
     const consoleDesk=Boolean(state.grid||state.storm);
     const release=remote&&state.step&&phase==='work'&&!state.handsOn?smoothstep(state.progress,.12,.42):0;
     const fresh=previous!==state || seconds<time || Math.abs(seconds-time)>.24;
-    const snap=reduced||fresh;
+    const snap=reduced||state.frozen||fresh;
     previous=state;
     time=seconds;
     const eye=camera.position;

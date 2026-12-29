@@ -46,6 +46,33 @@ test('seeking over a wet footfall preserves print position, age and the live sho
   assert.equal(mesh.visible,false);
 });
 
+test('fan angles survive a bay becoming history, repeated sampling and a new shift',()=>{
+  const recorder=flightRecorder(), state=createShift();
+  state.index=1;
+  state.serviceFan=6;
+  state.rackFans={'-3':-6};
+  recorder.remember(state,0);
+  state.history.push({type:'thermal',bay:-3});
+  state.index++;
+  state.serviceFan=8;
+  state.rackFans[-3]=-8;
+  state.rackFans[1]=-1;
+  recorder.remember(state,.2);
+  recorder.open(false);
+  recorder.seek(.1);
+  const mid=recorder.sample().state;
+  assert.equal(mid.serviceFan,7);
+  assert.deepEqual(mid.rackFans,{'-3':-7});
+  mid.rackFans[-3]=100;
+  assert.equal(recorder.sample().state.rackFans[-3],-7);
+  recorder.seek(.2);
+  assert.deepEqual(recorder.sample().state.rackFans,{'-3':-8,1:-1});
+  recorder.seek(0);
+  assert.deepEqual(recorder.sample().state.rackFans,{'-3':-6});
+  recorder.remember(createShift(),.3);
+  assert.equal(recorder.sample().state.rackFans,undefined);
+});
+
 test('the ring retains at most 18 simulation seconds across slow frames, wraps and gaps',()=>{
   const recorder=flightRecorder(), state=createShift();
   let time=0;

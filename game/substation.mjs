@@ -186,8 +186,6 @@ export function createSubstation(scene) {
     indicator.setColorAt(i,color.setHex(0xa4cef7));
   }
   root.add(indicator);
-  let lastGrid,previous=0,energy=0;
-  const arrivals=[0,0,0];
   return (state,time,dt)=>{
     const {storm,reduced}=state;
     const grid=state.grid;
@@ -209,23 +207,25 @@ export function createSubstation(scene) {
       }
       indicator.instanceColor.needsUpdate=true;
       slab.material.opacity=.073+.047*level;
-      lastGrid=undefined;
       return {pulse,energy:level,storm};
     }
-    if(grid!==lastGrid) {
-      energy=previous=0;
-      arrivals.fill(-100);
-      lastGrid=grid;
+    if(!state.replaying) {
+      const previous=state.litBanks??0;
+      if (grid.banks>previous) {
+        const edges=state.bankArrivals?.slice()??[-100,-100,-100];
+        for(let i=previous;i<grid.banks;i++)edges[i]=time+.32*(i-previous);
+        state.bankArrivals=Object.freeze(edges);
+      }
+      state.litBanks=grid.banks;
+      const level=state.busLight??0;
+      state.busLight=level+(grid.power-level)*(reduced?1:1-Math.exp(-dt*5));
     }
-    if (grid.banks>previous) {
-      for(let i=previous;i<grid.banks;i++)arrivals[i]=time+.32*(i-previous);
-      previous=grid.banks;
-    }
+    const arrivals=state.bankArrivals??[-100,-100,-100];
+    const energy=state.busLight??grid.power;
     lines(grid,time);
     const pulse=reduced||grid.actionAt==null?0:Math.min(1,Math.max(0,(time-grid.actionAt)/.57));
     const pressing=Math.sin(pulse*Math.PI)**2;
     desk(grid,pressing);
-    energy+=(grid.power-energy)*(reduced?1:1-Math.exp(-dt*5));
     for(let i=0;i<36;i++) {
       const bay=i%18;
       const index=Math.floor(bay/6);

@@ -6,7 +6,8 @@ const seconds=18, fps=30;
 const slots=fps*seconds+1;
 const period=1/fps;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-const fields=['player','lane','cycle','progress','speed','distance','pressure','shock','wet','heading','elapsed','rotorTurns','pulse'];
+const fields=['player','lane','cycle','progress','speed','distance','pressure','shock','wet','heading','elapsed',
+  'rotorTurns','pulse','traceGain','busLight','tagAngle'];
 const patrolFields=['x','z','vx','vz','pitch','yaw','speed','cycle','distance'];
 const gridFields=['spin','power','frequency','voltage','temp','charge','surge','demand'];
 const stormFields=['time','remaining','flash','rain','charge','power','temp','flywheel','loss','service'];
@@ -48,6 +49,7 @@ function copyInto(source,target) {
 function snapshot(source,target) {
   const g=source.grid,p=source.patrol,grid=target?.grid;
   const frame=copyInto(source,target);
+  if(source.rackFans)frame.rackFans={...source.rackFans};
   frame.history=source.history.map(item=>item.marks?{...item,marks:{...item.marks}}:{...item});
   if(source.offset)frame.offset=source.offset.slice();
   if(source.gait)frame.gait={...source.gait};
@@ -150,14 +152,21 @@ export function flightRecorder() {
     frame=snapshot(a,frame);
     frame.t=t;
     frame.replayAngle=angle;
-    if(t>a.t && b.t>a.t && a.gait?.path===b.gait?.path && sameScene(a,b)){
+    if(t>a.t && b.t>a.t){
       const k=clamp((t-a.t)/(b.t-a.t),0,1);
-      interpolate(frame,b,fields,k);
-      if(a.patrol)interpolate(frame.patrol,b.patrol,patrolFields,k);
-      if(a.grid)interpolate(frame.grid,b.grid,gridFields,k);
-      if(a.storm)interpolate(frame.storm,b.storm,stormFields,k);
-      if(a.offset&&b.offset)interpolate(frame.offset,b.offset,[0,1],k);
-      if(a.gait&&b.gait)interpolate(frame.gait,b.gait,gaitFields,k);
+      // Fans keep turning through cuts, even when an active bay becomes history.
+      if(a.reduced===b.reduced) {
+        interpolate(frame,b,['serviceFan'],k);
+        if(a.rackFans&&b.rackFans)interpolate(frame.rackFans,b.rackFans,Object.keys(a.rackFans),k);
+      }
+      if(a.gait?.path===b.gait?.path && sameScene(a,b)){
+        interpolate(frame,b,fields,k);
+        if(a.patrol)interpolate(frame.patrol,b.patrol,patrolFields,k);
+        if(a.grid)interpolate(frame.grid,b.grid,gridFields,k);
+        if(a.storm)interpolate(frame.storm,b.storm,stormFields,k);
+        if(a.offset&&b.offset)interpolate(frame.offset,b.offset,[0,1],k);
+        if(a.gait&&b.gait)interpolate(frame.gait,b.gait,gaitFields,k);
+      }
     }
     const job=incident(frame);
     job.readings=job.readings.slice();

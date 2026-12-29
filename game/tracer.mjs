@@ -108,13 +108,18 @@ export function createTracer(scene) {
     new Vector3(Math.sin(i*Math.PI/72),0,Math.cos(i*Math.PI/72)))),
     new LineBasicMaterial({color:0x93e9f8,transparent:true,blending:AdditiveBlending,depthWrite:false}));
   root.add(ring);
-  let brightness=0;
-  let origin=0;
-  let on=false;
   return (state,job,time,dt) => {
     const scanning=state.scan&&state.station==null;
-    if (on!==scanning) { on=scanning; origin=time; }
-    brightness+=(Number(scanning)-brightness)*(state.reduced?1:1-Math.exp(-dt*10));
+    if(!state.replaying) {
+      if(state.traceOn!==scanning) {
+        state.traceOn=scanning;
+        state.traceOrigin=time;
+      }
+      const from=state.traceGain??0;
+      state.traceGain=from+(Number(scanning)-from)*(state.reduced?1:1-Math.exp(-dt*10));
+    }
+    const brightness=state.traceGain??Number(scanning);
+    const origin=state.traceOrigin??time;
     root.visible=brightness>.01;
     if(!root.visible)return 0;
     const elapsed=state.reduced?0:time;

@@ -217,10 +217,14 @@ function frame(time) {
   const dt=previous==null?1/60:Math.max(0,Math.min(.1,(time-previous)/1000));
   previous=time;
   if(replaying){
+    const cursor=recorder.cursor;
     recorder.tick(dt);
     const sample=recorder.sample();
     if(sample.state.replayAngle)sample.state.patrol=null;
-    const easing=world.draw(sample.state,sample.time*1000,recorder.playing?dt*recorder.speed:dt);
+    // Redraws for captures and camera changes must not advance the plant.
+    const elapsed=recorder.cursor-cursor;
+    sample.state.frozen=elapsed===0;
+    const easing=world.draw(sample.state,sample.time*1000,elapsed,dt);
     capture.draw(sample);
     review(sample.state.sweep?{rack:'HUNT'}:sample.state.storm?{storm:true}:sample.state.grid?{grid:true}:sample.job);
     if(recorder.playing||easing)scheduled=requestAnimationFrame(frame);
