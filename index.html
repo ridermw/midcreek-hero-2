@@ -3,21 +3,43 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#162837">
+  <meta name="theme-color" content="#0c1b23">
   <title>Cel Shift | Midcreek Hero</title>
-  <link rel="icon" href="data:,">
-  <script type="module" crossorigin src="/midcreek-hero-2/assets/index-DCA6Flq0.js"></script>
-  <link rel="stylesheet" crossorigin href="/midcreek-hero-2/assets/index-B2imLXlP.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c1b23'/%3E%3Cpath d='M12 6h7L11 26H4zm10 0h7l-8 20h-7z' fill='%23ffcc52'/%3E%3C/svg%3E">
+  <script type="module" crossorigin src="/midcreek-hero-2/assets/index-Cu18PAqv.js"></script>
+  <link rel="stylesheet" crossorigin href="/midcreek-hero-2/assets/index-BOzsj83e.css">
 </head>
 <body>
-  <main>
+  <main aria-busy="true">
     <canvas id="hall" aria-label="Midcreek data hall. Use the dispatch controls below to reach the marked rack."></canvas>
+    <div id="beacon" aria-hidden="true" hidden><b>!</b><span></span></div>
+    <div id="crosshair" aria-hidden="true" hidden></div>
+    <div id="move" role="group" aria-label="Move along the aisle" hidden><i></i></div>
+    <div id="grip" hidden aria-hidden="true"><i></i><b></b></div>
+    <div id="probe" hidden aria-hidden="true"></div>
+    <div id="loading" role="status">Powering up Hall 01</div>
+    <aside id="review" class="panel" aria-label="Shift replay" hidden>
+      <div class="strip"><span>SHIFT REPLAY</span><output id="timecode"></output></div>
+      <input id="scrub" type="range" min="0" max="18" step=".01" aria-label="Replay position">
+      <div class="row">
+        <button id="play" class="primary">Play</button>
+        <button id="speed" aria-label="Change replay speed">0.5×</button>
+        <button id="angle" title="Change camera">Follow</button>
+        <button id="back">Back</button>
+      </div>
+      <div id="export">
+        <button id="still">Save PNG</button>
+        <button id="clip" hidden>Make clip</button>
+        <a id="saveClip" hidden download></a>
+        <span id="captureNote" role="status"></span>
+      </div>
+    </aside>
     <section id="systems" class="panel" aria-label="Facility status">
-      <h1>CEL <em>SHIFT</em></h1>
+      <h1><svg viewBox="0 0 32 24" aria-hidden="true"><path d="M10 1h8L9 23H1zm11 0h9l-9 22h-9z"/></svg>CEL<span>SHIFT</span></h1>
       <div id="gauges"></div>
     </section>
     <aside class="panel" id="overview">
-      <strong>HALL 01</strong>
+      <strong>HALL 01 <span id="sector">ROW B</span></strong>
       <canvas width="320" height="150" id="map" aria-label="Rack row map. Blue marks your position."></canvas>
       <div class="row">
         <button id="out" aria-label="Zoom out">−</button>
@@ -26,12 +48,28 @@
       </div>
     </aside>
     <section class="panel" id="dispatch" aria-label="Dispatch">
-      <div id="message" aria-live="polite" aria-atomic="true"></div>
+      <div id="readout">
+        <div id="call"></div>
+        <div id="message" aria-live="polite" aria-atomic="true"></div>
+        <div id="meter" aria-hidden="true" hidden><i></i><b></b></div>
+      </div>
       <div class="row" id="actions"></div>
     </section>
     <nav id="tools" class="panel" aria-label="Shift tools">
+      <button id="floor" aria-label="Walk the hall" title="Walk the hall (F)" aria-pressed="false">
+        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="m3 26 8-11h10l8 11M9 26l4-6m10 6-4-6M4 15V5h7m17 10V5h-7"/><circle cx="16" cy="9" r="2.8"/></svg>
+        <span>Floor</span>
+      </button>
+      <button id="scan" aria-label="Trace systems" title="Trace systems (T)" aria-pressed="false">
+        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M3 11V5h6m14 0h6v6M3 21v6h6m14 0h6v-6M2 17h8l4-8 5 14 3-6h8"/></svg>
+        <span>Trace</span>
+      </button>
       <button id="inspect" aria-label="Inspect racks" title="Inspect racks" aria-pressed="false">
         <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="3"/><path d="M16 20l4-4 11 11-4 4zM7 9h10v2H7zm0 5h10v2H7z"/></svg>
+      </button>
+      <button id="visor" aria-label="Helmet camera" title="Helmet camera (H)" aria-pressed="false">
+        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" aria-hidden="true"><path d="M4 16V13a12 12 0 0 1 24 0v3M11 3l2 8m8-8-2 8M1 16h30M5 16l1 10 6 2 4-4 4 4 6-2 1-10"/></svg>
+        <span>Visor</span>
       </button>
       <button id="menu" aria-label="Shift menu" aria-haspopup="dialog">
         <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 6h24v5H4zm0 9h24v4H4zm0 8h24v4H4z"/></svg>
@@ -40,15 +78,120 @@
         <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 12h5l9-8v24l-9-8H2z"/><path fill="none" stroke="currentColor" stroke-width="3" d="M20 11q5 5 0 10m4-15q10 10 0 20"/><path class="mute" stroke="#ff8366" stroke-width="4" d="M4 29 28 3"/></svg>
       </button>
     </nav>
+    <dialog id="forecast" aria-labelledby="forecastTitle">
+      <div class="forecast-title">
+        <h2 id="forecastTitle">Plan the cuts</h2>
+        <strong id="forecastPar"></strong>
+      </div>
+      <p>Pick a policy for each remaining cut. Read the inlet, battery and service at the end of each cut, before the hall recharges.</p>
+      <div id="orders"></div>
+      <output id="projection" role="status"></output>
+      <div class="row">
+        <button id="pencil">Clear plan</button>
+        <button id="boardBack" class="primary">Back to watch</button>
+      </div>
+      <small>No live orders. This forecast and retries use the Planned record.</small>
+    </dialog>
     <dialog id="settings" aria-labelledby="heading">
-      <h2 id="heading">Midcreek dispatch</h2>
-      <p>Follow the red alarm, choose a route and pick a tool for each clue. Use the magnifier to inspect racks or tour the facility. Blue marks your crew.</p>
-      <p><strong>Practice:</strong> four calls, unlimited retries.</p>
-      <p><strong>Challenge:</strong> six shuffled calls, 32 energy and two cart charges. Save the cart for heavy kits. Each repair step costs 1 energy, a mistake costs 2.</p>
-      <p id="record"></p>
-      <button class="primary" id="resume" autofocus>Resume</button>
-      <button id="practice">Restart practice</button>
-      <button id="challenge">Start challenge</button>
+      <header>
+        <h2 id="heading"><svg viewBox="0 0 32 24" aria-hidden="true"><path d="M10 1h8L9 23H1zm11 0h9l-9 22h-9z"/></svg>Shift paused</h2>
+        <div class="shift-actions">
+          <button class="primary" id="resume" autofocus>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2v20l16-10z"/></svg>Resume
+          </button>
+          <button id="reviewLast" aria-label="Replay last 18 seconds">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 1 12l11 8v-8l11 8V4l-11 8z"/></svg>Replay <span>18&nbsp;s</span>
+          </button>
+        </div>
+      </header>
+      <section aria-labelledby="new-shift">
+        <h3 id="new-shift">New shift <span>Replaces this run</span></h3>
+        <div class="shift-modes">
+          <button id="practice" aria-label="Restart practice" aria-describedby="practice-rules">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path fill-rule="evenodd" d="M2 3h28v11H2zM6 7v3h4V7zm9 0v3h11V7zM2 18h28v11H2zm4 4v3h4v-3zm9 0v3h11v-3z"/></svg>
+            <b>Practice</b><span id="practice-rules">4 calls<br>Unlimited retries</span>
+          </button>
+          <button id="challenge" aria-label="Start challenge" aria-describedby="challenge-rules">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path fill-rule="evenodd" d="M1 6h26v6h4v8h-4v6H1zm4 4v12h18V10zm3 2h5v8H8zm8 0h4v8h-4z"/></svg>
+            <b>Challenge</b><span id="challenge-rules">6 calls · 32 energy<br>2 cart charges</span>
+          </button>
+          <button id="grid" aria-label="Black start" aria-describedby="grid-rules">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M12 1h8v8h-2v5h11v8h2v8h-8v-8h2v-4h-7v4h2v8h-8v-8h2v-4H7v4h2v8H1v-8h2v-8h11V9h-2z"/></svg>
+            <b>Black start</b><span id="grid-rules">Practice switching<br>Waiting is free</span>
+          </button>
+          <button id="drill" aria-label="Grid drill" aria-describedby="drill-rules">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M1 17h7l4-12 7 22 5-14 2 4h5" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="bevel"/></svg>
+            <b>Grid drill</b><span id="drill-rules">Predict surges<br>Waits cost points</span>
+          </button>
+          <button id="storm" aria-label="Storm watch" aria-describedby="storm-rules">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 17a6 6 0 0 1 5-6A9 9 0 0 1 25 9a7 7 0 0 1 0 14h-5l1-3h4a4 4 0 1 0-2-8 6 6 0 0 0-12 2H9a3 3 0 0 0 0 6h3l-2 3H8a6 6 0 0 1-5-6Z"/><path d="M16 12h5l-5 7h4l-9 12 3-9h-4z"/></svg>
+            <b>Storm watch</b><span id="storm-rules">Three cuts. Keep the hall alive.</span>
+          </button>
+          <button id="hunt" aria-label="Heat hunt" aria-describedby="hunt-rules">
+            <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M3 12V4h8m10 0h8v8m0 8v8h-8m-10 0H3v-8"/><path d="M10 21c3-6 11-6 12-11M13 24c2-4 9-5 11-9M8 16c3-3 9-5 10-9" stroke-linecap="round"/></svg>
+            <b>Heat hunt</b><span id="hunt-rules">Find and repair three hidden faults.</span>
+          </button>
+        </div>
+      </section>
+      <section aria-labelledby="repair-tools">
+        <h3 id="repair-tools">Repair controls</h3>
+        <div class="shift-prefs">
+          <label class="pref">
+            <input type="checkbox" id="untimed">
+            <span>Untimed<small>Pick a setpoint before each step</small><small>On with reduced motion</small></span>
+          </label>
+          <label class="pref">
+            <input type="checkbox" id="manual">
+            <span>Manual tools<small>Drag the grip or hold the tool button</small><small>Requires timed play</small></span>
+          </label>
+        </div>
+      </section>
+      <details>
+        <summary aria-labelledby="guide" aria-describedby="record">
+          <b id="guide">Controls &amp; scoring</b><span id="record"></span>
+        </summary>
+        <dl>
+          <div><dt>Dispatch</dt><dd>Tap the alarm and pick a route. <kbd>1–4</kbd> select actions. <kbd>Esc</kbd> pauses or backs out.</dd></div>
+          <div><dt>Inspect</dt><dd>Use the magnifier to inspect or tour. <kbd>T</kbd> traces faults. Tap the zoom % to recenter.</dd></div>
+          <div><dt>Replay</dt><dd>Revisit up to 18 seconds. Scrub, change speed or cycle cameras with <kbd>C</kbd>. Save PNG or make a local clip where supported. Turn Sound on before replay for game audio. No microphone or device recording.</dd></div>
+          <div id="advanced"><dt>Floor <kbd>F</kbd></dt><dd>Move with <kbd>WASD</kbd> or the pad. Drag to look, <kbd>Q/E</kbd> to tilt, <kbd>L</kbd> for light. Sample the alarm to widen its Challenge lock band without losing marks.</dd></div>
+          <div id="visorGuide"><dt>Visor <kbd>H</kbd></dt><dd>Ride along with the technician. Hold or drag a manual tool to work it at arm's length. Press <kbd>H</kbd> again to return to the normal view.</dd></div>
+          <div><dt>Manual</dt><dd>Turn around the ring, brush across it, or slide up or down. Release on mint. Let go early to regrip. Holding the action button or <kbd>Space</kbd> drives the same mechanism. Auto finishes without a lock.</dd></div>
+          <div><dt>Marks</dt><dd>+1 per call without mistakes or Trace. +1 for two mint locks (<kbd>Space</kbd> or Lock) or two correct setpoints. Using any setpoint puts the run in the separate Setpoints record.</dd></div>
+          <div><dt>Challenge</dt><dd>Walking costs 2 energy with a light kit, 6 with a heavy kit. Cart rides cost 3, repair steps 1 and mistakes 2.</dd></div>
+          <div><dt>Diagnostics</dt><dd>Stop flow first. Over 0.5 mm of play means a loose clamp; otherwise check the seal. Over 100 Pa across a filter means it needs changing; otherwise check the vent. Use the feed showing voltage.</dd></div>
+          <div><dt>Heat hunt</dt><dd>Pulse four cabinets together. Tap a rack or use the left and right arrows to compare its temperature change. Tag the one that fits the clue, then repair it. A wrong tag costs the direct mark. <kbd>T</kbd> switches between infrared and visible light during the test.</dd></div>
+          <div><dt>Black start</dt><dd>Real-time practice, no grade. Wait for surges to settle or spend reserve on the bypass. Three trips end either grid mode.</dd></div>
+          <div><dt>Grid drill</dt><dd>One of four scenarios. Only commands advance time. Lose 1 per dark bank per second, including waits, plus 1 per percentage point below the reserve target at sync. Lower scores win.</dd></div>
+          <div><dt>Storm watch</dt><dd>Coast to save power, cool all three banks, or shed one bank. Keep 80% of service across three cuts. Score: 80% service plus 20% final charge. A+ is the best possible score for this forecast. Opening Plan moves this forecast and its retries to the Planned record. Start a new storm for Solo.</dd></div>
+        </dl>
+      </details>
+      <details>
+        <summary>Software credits</summary>
+        <p>Three.js &copy; 2010-2026 three.js authors. fflate &copy; 2023 Arjun Barrett.</p>
+        <p>MIT License</p>
+        <p>
+          Permission is hereby granted, free of charge, to any person obtaining a copy
+          of this software and associated documentation files (the "Software"), to deal
+          in the Software without restriction, including without limitation the rights
+          to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+          copies of the Software, and to permit persons to whom the Software is
+          furnished to do so, subject to the following conditions:
+        </p>
+        <p>
+          The above copyright notice and this permission notice shall be included in
+          all copies or substantial portions of the Software.
+        </p>
+        <p>
+          THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+          IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+          FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+          AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+          LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+          OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+          THE SOFTWARE.
+        </p>
+      </details>
     </dialog>
     <noscript>Turn on JavaScript to play Cel Shift.</noscript>
   </main>
