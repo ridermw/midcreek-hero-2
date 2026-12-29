@@ -1,5 +1,6 @@
 import { incident } from './shift.mjs';
 import { nextEdge } from './squall.mjs';
+import { editTake, returnRun, westWindow } from './director.mjs';
 
 // Capture simulation state, not pixels. The director can revisit the same
 // physical repair with another lens; playback never calls the shift reducer.
@@ -118,14 +119,14 @@ export function flightRecorder() {
   const frames=new Array(slots);
   let count=0,write=0,previous=null,last=-Infinity;
   let cursor=0,playing=false,speed=1,angle=0;
-  let frame,setup,sourcePath,path;
+  let frame,setup,sourcePath,path,edit;
   const read=i=>frames[(write-count+slots+i)%slots];
   function clear() {
     frames.fill(undefined);
     count=write=0;
     last=-Infinity;
     previous=null;
-    frame=setup=sourcePath=path=undefined;
+    frame=setup=sourcePath=path=edit=undefined;
     cursor=angle=0;
     speed=1;
     playing=false;
@@ -163,7 +164,7 @@ export function flightRecorder() {
   }
   function open(reduced) {
     if(!count)return false;
-    frame=undefined;
+    frame=edit=undefined;
     playing=false;
     speed=reduced?1:.5;
     angle=0;
@@ -184,7 +185,7 @@ export function flightRecorder() {
     if(frame && t<frame.t)frame=undefined;
     frame=snapshot(a,frame);
     frame.t=t;
-    frame.replayAngle=angle;
+    frame.replayAngle=edit?edit(t):angle;
     if(t>a.t && b.t>a.t){
       const k=clamp((t-a.t)/(b.t-a.t),0,1);
       // Fans keep turning through cuts, even when an active bay becomes history.
@@ -235,10 +236,19 @@ export function flightRecorder() {
     get speed(){return speed},
     get cursor(){return cursor},
     get angle(){return angle},
+    get directing(){return !!edit},
+    get canDirect(){return !!(count&&read(count-1).hero&&duration()>=1.2)},
+    get shot(){return edit?edit(read(0).t+cursor):angle},
+    direct(){
+      if(!this.canDirect)return;
+      edit=edit?null:editTake(count,read);
+    },
     camera(){
       const latest=count&&read(count-1);
       const views=latest?.partner?cameras.length:latest?.hero?5:4;
-      angle=(angle+1)%views;
+      const current=this.shot;
+      edit=null;
+      angle=current>=views?0:(current+1)%views;
     },
     cycle(){speed=speed===.25?.5:speed===.5?1:.25},
     seek(t){cursor=clamp(t,0,duration());playing=false},
@@ -258,6 +268,7 @@ export function attachReview(el, recorder, request, back) {
   const scrub=el('scrub');
   const play=el('play');
   const lens=el('angle');
+  const director=el('director');
   const rate=el('speed');
   const marker=el('timecode');
   function update(job) {
@@ -265,8 +276,12 @@ export function attachReview(el, recorder, request, back) {
     play.textContent=recorder.playing?'Pause':'Play';
     play.disabled=duration<.015;
     rate.textContent=recorder.speed+'×';
-    lens.textContent=cameras[recorder.angle];
-    const label=recorder.angle===6?'B07':job?(job.storm?'WATCH':job.grid?'ISLAND':job.rack):'REPLAY';
+    const shot=recorder.shot;
+    director.hidden=lens.hidden||!recorder.canDirect;
+    director.setAttribute('aria-pressed',String(recorder.directing));
+    lens.textContent=shot===westWindow?'West':shot===returnRun?'Banks':cameras[shot];
+    const label=shot===westWindow?'WEST 01':shot===returnRun?'ROW B':shot===6?'B07':
+      job?(job.storm?'WATCH':job.grid?'ISLAND':job.rack):'REPLAY';
     marker.textContent=label+'  −'+Math.max(0,duration-recorder.cursor).toFixed(1)+' s';
     // The real last frame rarely falls on an exact slider step. Round
     // the track outwards so dragging to the end reaches that same frame.
@@ -279,6 +294,7 @@ export function attachReview(el, recorder, request, back) {
   scrub.oninput=()=>{recorder.seek(Number(scrub.value));request()};
   play.onclick=()=>{recorder.play();request()};
   lens.onclick=()=>{recorder.camera();request()};
+  director.onclick=()=>{recorder.direct();request()};
   rate.onclick=()=>{recorder.cycle();request()};
   el('back').onclick=back;
   return update;

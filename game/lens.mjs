@@ -2,6 +2,8 @@ import { MathUtils, PerspectiveCamera, Vector3 } from 'three';
 import { clearHall, patrolView } from './patrol.mjs';
 import { controlPoint, createVisor, usesVisor } from './visor.mjs';
 import { operatorPosition } from './hero.mjs';
+import { returnRun, westWindow } from './director.mjs';
+import { returnAge } from './squall.mjs';
 
 const mix = MathUtils.lerp;
 const limit = MathUtils.clamp;
@@ -111,8 +113,9 @@ export function createLens(canvas) {
     }
     if(job.type==='coolant'&&state.phase!=='listen'&&z>.3&&Math.abs(job.bay*.8+.4-x)<1.05&&!state.hero.pushing) {
       const pipe=job.bay*.8+.4;
-      target.set(pipe-.078,.328,.46);
-      return frameAt(pipe-(narrow?1.07:.79),.267,narrow?1.36:1.07,narrow?58:44);
+      // Look along the rack, inside the walking line even at full stride.
+      target.set(pipe-.064,.34,.415);
+      return frameAt(pipe-(narrow?1.16:.805),.247,.41,narrow?58:46);
     }
     if(state.hero.pushing) {
       const {cartX,cartZ,cartYaw}=state.hero;
@@ -162,6 +165,18 @@ export function createLens(canvas) {
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
     return false;
+  }
+
+  function utilityView(state,seconds) {
+    const narrow=camera.aspect<.85;
+    if(state.replayAngle===westWindow) {
+      target.set(-7.62,3.34,narrow?1.77:1.13);
+      return frameAt(-2.31,1.79,1.11,narrow?52:43);
+    }
+    const age=returnAge(state,seconds);
+    const u=MathUtils.smoothstep(age,-.45,2.7);
+    target.set(-3.62+u*8.9,1.65,.18);
+    return frameAt(-4.96+u*6.6,1.28+u*.46,2.98,narrow?83:67);
   }
 
   function boomLimit(x,z,dx,dz) {
@@ -277,6 +292,7 @@ export function createLens(canvas) {
       yaw=boom=undefined;
       camera.layers.enable(5);
       visor.reset();
+      if(state.replayAngle===westWindow||state.replayAngle===returnRun)return utilityView(state,seconds);
       if(state.replayAngle===6&&state.partner&&leadEye)return leadView(state,leadEye);
       if(state.replayAngle===5&&state.partner)return together(state);
       return detail(state,job);

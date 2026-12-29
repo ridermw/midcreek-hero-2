@@ -195,6 +195,25 @@ test('a service close-up keeps the union, gauge and wet contact on screen when s
   }
 });
 
+test('a technician passing the leak cannot walk between the contact lens and the broken union',()=>{
+  const s=createShift(),job=incident(s);
+  enableHero(s,job);
+  Object.assign(s,{phase:'walk',lane:.72*60,replaying:true,replayAngle:4,frozen:true});
+  for(const [clientWidth,clientHeight] of [[1152,740],[390,844]]) {
+    const lens=createLens({clientWidth,clientHeight});
+    for(const x of [-.38,-.03,.23,.39,.54,.69,.96]) {
+      s.player=x*60;
+      lens.follow(s,job,1,0);
+      const eye=lens.camera.position;
+      for(let i=0;i<=20;i++){
+        const u=i/20;
+        const gap=Math.hypot(eye.x+(.4-eye.x)*u-x,eye.z+(.21-eye.z)*u-.72);
+        assert.ok(gap>.26,'walking legs eclipse the union at '+x);
+      }
+    }
+  }
+});
+
 test('both performers stay framed in a crew shot and only the correct helmet is hidden on a switch',()=>{
   for(const [clientWidth,clientHeight] of [[1440,900],[390,844],[667,375]]){
     const s=createCascade(false);

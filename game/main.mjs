@@ -1318,6 +1318,7 @@ document.addEventListener('keydown',event=>{
   if(replaying){
     if(event.key==='Escape'){event.preventDefault();leaveReview()}
     else if(event.code==='KeyC')el('angle').click();
+    else if(event.code==='KeyD'&&!el('director').hidden)el('director').click();
     return;
   }
   if(!menu.open && event.code==='KeyF') {

@@ -8,6 +8,68 @@ import { journey, stride } from '../game/motion.mjs';
 import { advanceStorm, createStorm, stormAction } from '../game/storm.mjs';
 import { Group } from 'three';
 import { createTracks } from '../game/tracks.mjs';
+import { createCascade, startRun, switchLoad, advanceCascade } from '../game/cascade.mjs';
+import { cutAt, returnAt } from '../game/squall.mjs';
+
+test('Auto cut restores the manual choice on toggle and C advances from the visible angle',()=>{
+  const s=createCascade(true),r=flightRecorder();
+  startRun(s);
+  r.remember(s,0);
+  s.phase='repair';
+  r.remember(s,1);
+  s.phase='work';
+  r.remember(s,2);
+  r.remember(s,4);
+  r.open(false);
+  r.seek(2.4);
+  r.camera();
+  r.direct();
+  assert.equal(r.sample().state.replayAngle,4);
+  r.direct();
+  assert.equal(r.sample().state.replayAngle,1);
+  r.direct();
+  r.camera();
+  assert.equal(r.sample().state.replayAngle,0,'Detail wraps straight to Follow');
+  assert.equal(r.directing,false);
+  assert.equal(r.cursor,2.4);
+  r.direct();
+  r.open(false);
+  assert.equal(r.directing,false);
+});
+
+test('Auto cut anticipates the actual utility edges even in a wrapped take and never changes the incident',()=>{
+  const s=createCascade(false),r=flightRecorder();
+  s.plant.squall=true;
+  startRun(s);
+  switchLoad(s);
+  for(let i=0;i<490;i++){
+    r.remember(s,20+i/20);
+    advanceCascade(s,.05);
+  }
+  const before=structuredClone(s.plant);
+  r.open(false);
+  const pos=r.cursor;
+  r.direct();
+  assert.equal(r.cursor,pos);
+  const shots=[];
+  for(const t of [cutAt-.3,cutAt+.2,cutAt+2,returnAt+.1,cutAt-.3]){
+    r.seek(pos-24.45+t);
+    const sample=r.sample();
+    assert.ok(Math.abs(sample.state.plant.time-t)<1e-5);
+    shots.push(sample.state.replayAngle);
+  }
+  assert.equal(shots[0],shots[1]);
+  assert.notEqual(shots[0],shots[2]);
+  assert.notEqual(shots[2],shots[3]);
+  assert.equal(shots[0],shots[4]);
+  r.camera();
+  assert.equal(r.directing,false);
+  assert.deepEqual(s.plant,before);
+  r.remember(createShift(),900);
+  r.open(false);
+  r.direct();
+  assert.equal(r.directing,false,'illustrated shifts have no extra lens');
+});
 
 test('seeking over a wet footfall preserves print position, age and the live shoe contact',()=>{
   const hall=new Group(),boot=new Group();
