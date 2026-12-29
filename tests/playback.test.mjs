@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { flightRecorder } from '../game/playback.mjs';
+import { createShift, incident } from '../game/shift.mjs';
+import { createPatrol } from '../game/patrol.mjs';
+import { createDrill, drillAction } from '../game/drill.mjs';
+import { journey, stride } from '../game/motion.mjs';
+
+test('the ring retains at most 18 simulation seconds across slow frames, wraps and gaps',()=>{
+  const recorder=flightRecorder(), state=createShift();
+  let time=0;
+  for(let i=0;i<900;i++) {
+    time+=[.1,.08,.17][i%3];
+    state.player=time;
+    recorder.remember(state,time);
+  }
+  recorder.open(false);
+  assert.ok(recorder.duration()<=18 && recorder.duration()>17.8);
+  assert.equal(recorder.sample().time,time);
+  recorder.seek(-1);
+  const first=recorder.sample();
+  assert.ok(first.time>=time-18);
+  assert.equal(first.state.player,first.time);
+  recorder.remember(state,time+20);
+  assert.equal(recorder.duration(),0);
+  assert.equal(recorder.sample().time,time+20);
+  recorder.clear();
+  assert.equal(recorder.open(false),false);
+});
+
+test('fast step and survey changes are cuts, not motion toward the next scene',()=>{
+  const recorder=flightRecorder(), state=createShift();
+  Object.assign(state,{phase:'repair',pressure:.8});
+  recorder.remember(state,0);
+  state.step=1;
+  state.pressure=.2;
+  recorder.remember(state,.01);
+  state.patrol=createPatrol(state,incident(state));
+  state.patrol.keys.add('KeyW');
+  recorder.remember(state,.02);
+  state.patrol.sample=0;
+  state.patrol.axis[0]=1;
+  state.patrol.keys.clear();
+  state.soundDistance=2;
+  recorder.remember(state,.03);
+  recorder.open(false);
+  assert.equal(recorder.sample().state.patrol.sample,0);
+  recorder.seek(.02);
+  const {patrol,soundDistance}=recorder.sample().state;
+  assert.equal(soundDistance,undefined);
+  assert.equal(patrol.sample,null);
+  assert.ok(patrol.keys.has('KeyW'));
+  patrol.axis[0]=5;
+  assert.equal(state.patrol.axis[0],1);
+  assert.equal(recorder.sample().state.patrol.axis[0],0);
+  recorder.seek(.015);
+  assert.equal(recorder.sample().state.patrol,null);
+  assert.equal(recorder.sample().job.action,'Fit seal');
+  recorder.seek(.005);
+  assert.equal(recorder.sample().state.pressure,.8);
+  assert.equal(recorder.sample().job.action,'Close valve');
+});
+
+test('a drill switch cannot leak through an earlier frame or a later resample',()=>{
+  const recorder=flightRecorder(), state=createShift();
+  state.phase='grid';
+  const grid=state.grid=createDrill(()=>.99);
+  recorder.remember(state,0);
+  drillAction(grid,'A');
+  Object.assign(grid,{focus:0,actionAt:.01});
+  recorder.remember(state,.01);
+  grid.echoes[0]=2;
+  recorder.open(true);
+  const latest=recorder.sample().state.grid;
+  assert.equal(latest.isolated[0],true);
+  assert.equal(latest.echoes[0],0);
+  latest.ties[0]=true;
+  latest.drill.seconds=42;
+  assert.equal(grid.ties[0],false);
+  assert.equal(grid.drill.seconds,1);
+  assert.equal(recorder.sample().state.grid.ties[0],false);
+  assert.equal(recorder.sample().state.grid.drill.seconds,1);
+  recorder.seek(0);
+  const start=recorder.sample().state.grid;
+  assert.equal(start.actionAt,undefined);
+  assert.equal(start.focus,undefined);
+  assert.equal(start.isolated[0],false);
+  assert.equal(start.drill.seconds,0);
+});
+
+test('cart pose interpolates on one rig path without sharing mutable history or offsets',()=>{
+  const recorder=flightRecorder(), state=createShift();
+  const path=journey(-128,50,true), a=stride(path,.2), b=stride(path,.25);
+  state.history.push({type:'thermal',bay:-3,marks:{score:2}});
+  Object.assign(state,a,{phase:'walk',route:'cart',progress:.2});
+  recorder.remember(state,0);
+  Object.assign(state,b,{progress:.25});
+  recorder.remember(state,.1);
+  state.history[0].marks.score=1;
+  recorder.open(false);
+  recorder.play();
+  const start=recorder.sample().state;
+  const rig=start.gait.path;
+  start.history[0].marks.score=0;
+  start.offset[0]=100;
+  assert.equal(state.history[0].marks.score,1);
+  recorder.tick(.1);
+  const mid=recorder.sample().state;
+  assert.equal(mid.gait.path,rig);
+  assert.equal(mid.history[0].marks.score,2);
+  assert.equal(mid.gait.time,(a.gait.time+b.gait.time)/2);
+  assert.equal(mid.offset[0],(a.offset[0]+b.offset[0])/2);
+});

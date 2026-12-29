@@ -1,5 +1,5 @@
 import {
-  DepthTexture, HalfFloatType, LinearFilter, NearestFilter, ShaderMaterial,
+  Color, DepthTexture, HalfFloatType, LinearFilter, NearestFilter, ShaderMaterial,
   Vector2, WebGLRenderTarget,
 } from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
@@ -8,7 +8,8 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 // normals pass. Each visible sample contributes both occlusion and diffuse
 // colour from the opposite surface. The radii below are in metres.
 const transfer = `
-  uniform sampler2D radiance, depth;
+  uniform sampler2D radiance, depth, cloud;
+  uniform bool hasCloud;
   uniform vec2 focal, clip, texel;
   varying vec2 at;
   vec3 viewAt(vec2 p) {
@@ -46,6 +47,10 @@ const transfer = `
       float ao = min(.68,shade*.176*crease);
       base = base*(1.-ao) + sqrt(max(base,vec3(0.)))*fill*.061*crease + spill*.019;
     }
+    if(hasCloud) {
+      vec4 volume=texture2D(cloud,at);
+      base=base*(1.-volume.a)+volume.rgb;
+    }
     float luminance = dot(base,vec3(.2126,.7152,.0722));
     float shadows=1.-smoothstep(.035,.34,luminance);
     base=mix(base,vec3(luminance),.085+.054*shadows);
@@ -64,11 +69,14 @@ export function bouncePass(renderer,camera,compact) {
     depthTexture:depth,type:HalfFloatType,samples:compact?2:4,
     minFilter:LinearFilter,magFilter:LinearFilter,
   });
+  const cloud=new WebGLRenderTarget(1,1,{type:HalfFloatType,depthBuffer:false});
+  const saved=new Color();
   const focal=new Vector2(), texel=new Vector2();
   const material=new ShaderMaterial({
     uniforms:{
       radiance:{value:target.texture},depth:{value:depth},focal:{value:focal},texel:{value:texel},
       clip:{value:new Vector2(camera.near,camera.far)},
+      cloud:{value:null},hasCloud:{value:false},
     },
     vertexShader:`
       varying vec2 at;
@@ -77,13 +85,38 @@ export function bouncePass(renderer,camera,compact) {
     fragmentShader:transfer,depthTest:false,depthWrite:false,
   });
   const full=new FullScreenQuad(material);
+
+  // Keep the opaque surfaces at native resolution. Only the participating
+  // medium is integrated at a lower density, stopping each ray at scene depth.
+  function volumePass(column,width,height) {
+    const scale=Math.min(1,Math.sqrt((compact?267000:515000)/(width*height)));
+    cloud.setSize(Math.ceil(width*scale),Math.ceil(height*scale));
+    const uniforms=column.material.uniforms;
+    uniforms.viewport.value.set(cloud.width,cloud.height);
+    uniforms.clip.value.set(camera.near,camera.far);
+    uniforms.solid.value=depth;
+    uniforms.resolveDepth.value=true;
+    const mask=camera.layers.mask;
+    const alpha=renderer.getClearAlpha();
+    renderer.getClearColor(saved);
+    renderer.setClearColor(0,0);
+    camera.layers.set(4);
+    renderer.setRenderTarget(cloud);
+    try { renderer.render(column,camera); }
+    finally {
+      camera.layers.mask=mask;
+      renderer.setClearColor(saved,alpha);
+      uniforms.resolveDepth.value=false;
+      uniforms.solid.value=null;
+    }
+  }
   return {
     async prepare(scene) {
       renderer.setRenderTarget(target);
       try { await renderer.compileAsync(scene,camera); }
       finally { renderer.setRenderTarget(null); }
     },
-    draw(scene) {
+    draw(scene,column) {
       const {width,height}=renderer.domElement;
       target.setSize(width,height);
       texel.set(1/width,1/height);
@@ -91,6 +124,9 @@ export function bouncePass(renderer,camera,compact) {
       focal.set(projection[0],projection[5]);
       renderer.setRenderTarget(target);
       renderer.render(scene,camera);
+      if(column)volumePass(column,width,height);
+      material.uniforms.cloud.value=column?cloud.texture:null;
+      material.uniforms.hasCloud.value=Boolean(column);
       renderer.setRenderTarget(null);
       full.render(renderer);
     },
@@ -98,6 +134,7 @@ export function bouncePass(renderer,camera,compact) {
       material.dispose();
       full.dispose();
       target.dispose();
+      cloud.dispose();
     },
   };
 }

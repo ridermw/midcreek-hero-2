@@ -1,11 +1,75 @@
-import { Data3DTexture, HalfFloatType, LinearFilter } from 'three';
+import { Data3DTexture, HalfFloatType, LinearFilter, ShaderChunk, Vector3 } from 'three';
 import bytes from './hall-light.bin?url&inline';
 
 // Integrate the incident L2 coefficients against the cosine hemisphere of
 // the shaded surface. The seven padded slabs are packed on the depth axis.
 const probeShader = `
   uniform highp sampler3D hallSH;
+  uniform sampler2D tubes;
   uniform float bounceGain;
+  uniform vec3 shoulders, trolley;
+
+  // Project a finite receiver onto the rack face and the wire tray. The
+  // penumbra widens with the distance between blocker and receiver.
+  float openRun(vec3 p,vec3 toLight) {
+    float edge=max(max(-4.8-p.x,p.x-8.),.4-abs(p.x-2.8));
+    float cover=1.-smoothstep(-.19,.21,edge);
+    float plane=p.z<-.56?-1.13:0.;
+    float t=(plane-p.z)/(toLight.z+1.e-5);
+    float frame=0.;
+    if(t>0. && t<1.) {
+      float at=p.y+t*toLight.y;
+      frame=1.-smoothstep(2.18-.22*t,2.24+.22*t,at);
+    }
+    float tray=0.;
+    if(p.y<2.96 && toLight.y>.01){
+      float f=(2.925-p.y)/toLight.y;
+      tray=1.-smoothstep(.14,.26+.23*f,abs(p.z+toLight.z*f+.8));
+    }
+    return 1.-cover*max(frame,.79*tray);
+  }
+
+  // Soft projected silhouettes of the moving crew and cart. The main
+  // shadow map supplies the fine foot, caster and hand self-shadow detail.
+  float silhouette(vec3 toBlocker,float radius,vec3 line,float invSquare,float spread) {
+    float f=clamp(dot(toBlocker,line)*invSquare,0.,1.);
+    vec3 miss=toBlocker-line*f;
+    float width=radius+spread*f;
+    return smoothstep(.025,.18,f)*(1.-smoothstep(.22,1.,dot(miss,miss)/(width*width)));
+  }
+  float movingShade(vec3 p,vec3 line,float invSquare,float spread) {
+    float crew=silhouette(shoulders-p,.301,line,invSquare,spread);
+    float cart=silhouette(trolley-p,.476,line,invSquare,spread);
+    return 1.-max(crew,cart)*.77;
+  }
+
+  vec3 fixture(vec2 address) {
+    return texture2D(tubes,address).rgb*12.;
+  }
+
+  // Integrate the long axis of each 312 mm diffuser row. For a point at
+  // perpendicular distance r, the integral of (r^2 + x^2)^-2 is pi/2r^3.
+  vec3 rowIrradiance(vec3 p,vec3 n) {
+    float height=3.934-p.y;
+    if(height<=.0)return vec3(0.);
+    float u=(p.x+9.6)/19.68;
+    float bounds=smoothstep(-8.6,-6.24,p.x)*(1.-smoothstep(8.7,10.42,p.x));
+    vec3 total=vec3(0.);
+    for(int k=0;k<5;k++) {
+      float z=float(k-2)*2.32;
+      vec3 line=vec3(0.,height,z-p.z);
+      float invSquare=1./(dot(line,line)+.123);
+      float invDistance=sqrt(invSquare);
+      float cosNL=dot(n,line)*invDistance;
+      // The ends of the run still illuminate a surface facing down the aisle.
+      float along=.48*abs(n.x);
+      float projected=.5*(cosNL+sqrt(cosNL*cosNL+along*along));
+      float energy=.49*height*projected*invSquare;
+      float visible=openRun(p,line)*movingShade(p,line,invSquare,1.04);
+      total+=fixture(vec2(u,(float(k)+.5)*.2))*energy*visible;
+    }
+    return total*mix(.59,1.,bounds);
+  }
 
   vec3 diffuseTransfer(vec3 position,vec3 normal) {
     vec3 pitch=vec3(16.3/22.,3.66/6.,10.82/15.);
@@ -43,12 +107,23 @@ const probeShader = `
     vec2 extent=vec2(1.)-smoothstep(vec2(-blur),vec2(blur),distanceToEdge);
     float inside=smoothstep(-7.6,-7.35,hit.x)*(1.-smoothstep(9.43,9.72,hit.x));
     float area=.153/(.153+blur);
-    vec3 hue=mix(vec3(.76,.91,1.),vec3(1.,.925,.83),step(0.,hit.y));
-    return hue*(extent.x*extent.y*inside*area*9.64);
+    vec2 sampleAt=vec2((run+.5)/6.,center.y/11.6+.5);
+    float visible=openRun(site,vec3(hit.x-site.x,climb,hit.y-site.z));
+    return fixture(sampleAt)*(extent.x*extent.y*inside*area*visible);
   }
 `;
 
-export function indirectLight(scene) {
+const localLights=ShaderChunk.lights_fragment_begin.replace(
+  'getPointLightInfo( pointLight, geometryPosition, directLight );',`
+    getPointLightInfo( pointLight, geometryPosition, directLight );
+    if(directLight.visible) {
+      vec3 toFault=(vec4(pointLight.position-geometryPosition,0.)*viewMatrix).xyz;
+      float sq=dot(toFault,toFault);
+      float clear=movingShade(sampleSite,toFault,1./max(.001,sq),.26);
+      directLight.color*=clear;
+    }`);
+
+export function indirectLight(scene,ceiling) {
   const source=atob(bytes.slice(bytes.indexOf(',')+1));
   const array=Uint8Array.from(source,c=>c.charCodeAt(0));
   if(array.length!==23*7*126*8)throw Error('Unexpected hall probe layout');
@@ -57,6 +132,9 @@ export function indirectLight(scene) {
   texture.minFilter=texture.magFilter=LinearFilter;
   texture.needsUpdate=true;
   const gain={value:1};
+  const shoulders=new Vector3(),trolley=new Vector3();
+  const vest=scene.getObjectByName('High visibility vest');
+  const cart=scene.getObjectByName('Field cart');
   const touched=new Set();
   scene.traverse(({material})=>{
     if(!material?.isMeshStandardMaterial||touched.has(material))return;
@@ -68,15 +146,23 @@ export function indirectLight(scene) {
     material.onBeforeCompile=(shader,renderer)=>{
       before.call(material,shader,renderer);
       shader.uniforms.hallSH={value:texture};
+      shader.uniforms.tubes={value:ceiling.radiance};
       shader.uniforms.bounceGain=gain;
-      shader.fragmentShader=probeShader+shader.fragmentShader.replace('#include <lights_fragment_end>',`
+      shader.uniforms.shoulders={value:shoulders};
+      shader.uniforms.trolley={value:trolley};
+      shader.fragmentShader=probeShader+shader.fragmentShader.replace('#include <lights_fragment_begin>',`
         vec3 sampleSite=cameraPosition-(vec4(vViewPosition,0.)*viewMatrix).xyz;
+        ${localLights}`).replace('#include <lights_fragment_end>',`
         vec3 worldN=inverseTransformDirection(geometryNormal,viewMatrix);
-        irradiance+=bounceGain*diffuseTransfer(sampleSite,worldN);
+        irradiance+=bounceGain*(diffuseTransfer(sampleSite,worldN)+.69*rowIrradiance(sampleSite,worldN));
         vec3 rayOut=reflect(normalize(sampleSite-cameraPosition),worldN);
         radiance+=bounceGain*lightingStrips(sampleSite,rayOut,material.roughness);
         #include <lights_fragment_end>`);
     };
   });
-  return level=>{gain.value=level};
+  return level=>{
+    gain.value=level;
+    vest.localToWorld(shoulders.set(0,.34,0));
+    cart.localToWorld(trolley.set(0,.57,0));
+  };
 }

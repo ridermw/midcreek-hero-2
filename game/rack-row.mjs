@@ -4,6 +4,7 @@ import {
 } from 'three';
 import { bays } from './hall.mjs';
 import { createInserts } from './inserts.mjs';
+import { createDressing } from './dressing.mjs';
 import { fabricate, painted, seeded, stencil } from './fabrication.mjs';
 
 const U = .04445;
@@ -12,6 +13,11 @@ const boot = 0x141e26;
 const sheath = 0x17232b;
 const onFloor = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
 
+function family(bay) {
+  if ([-5,-1,4,8].includes(bay)) return 1;
+  if ([-4,2,6,9].includes(bay)) return 2;
+  return 0;
+}
 
 function bayNumbers() {
   const plate = painted(4096, 128, (c, w, h) => {
@@ -24,23 +30,14 @@ function bayNumbers() {
       c.fillText('B' + String(bay + 7).padStart(2, '0'), x + 69, 95, 75);
       c.fillStyle = '#9fb4bd';
       c.fillRect(x + 69, 104, 75, 3);
+      c.font = 'bold 29px ui-monospace, monospace';
+      c.fillText(['CPU','NET','CHW'][family(bay)],x+156,83,37);
+      for (const u of [29,225]) for (const v of [19,107]) c.fillRect(x+u,v,4,7);
       c.fillStyle = bay < 3 ? '#62d4c0' : '#fdba40';
       c.fillRect(x + 208, 20, 8, 86);
     }
   });
   return new MeshStandardMaterial({map:plate, alphaTest:.5, roughness:.44, emissive:0x35434a, emissiveMap:plate});
-}
-
-function drops(f, x, index) {
-  const colors = [0x21272b, 0x293940, 0x24707b, 0xe69930];
-  for (let j = 0; j < 4; j++) {
-    const u = x - .112 + j * .072;
-    const dz = (index % 3) * .038;
-    f.cable([[u,2.17,-.53], [u,2.39,-.53], [u-.065,2.55+dz,-.69],
-      [u-.13,2.71+dz,-.8], [u-.13,2.94,-.8]], .022, colors[j]);
-    f.pipe([u,2.2,-.53], [u,2.28,-.53], .032, boot);
-  }
-  f.box(x-.13, 2.765, -.8, .282, .03, .066, 0xc6c4b7);
 }
 
 function plumbing(f, x, index) {
@@ -55,27 +52,9 @@ function plumbing(f, x, index) {
       f.cable([[x0,y,.11],[x0-dir*.045,y-.065,.137],
         [x+dir*.088,y-.122,.095],[x+dir*.043,y-.07,.014]],.019,sheath);
       f.box(x0, y + .064, .046, .091, .032, .084, 0x8f9da2);
+      f.box(x0, y + .064, .09, .054, .019, .007, color);
     }
     f.box(x0,1.93,.076,.08,.08,.052, index % 2 ? 0xf3cc67 : 0xe2e5dc);
-  }
-}
-
-function patched(f, x, rand) {
-  const colors = [0x459eb8,0xc5c9b6,0xeda734,0x37927c];
-  for (let j = 0; j < 20; j++) {
-    const a = j % 2 ? 1 : -1;
-    const start = x + a * (.04 + rand() * .18);
-    const end = x + a * (.249 + rand() * .031);
-    const y = 1.954 - (j % 8) * U * 2;
-    const z = .061 + (j % 5) * .012;
-    const slack = (.18 + rand() * .52);
-    const color = colors[j % 4];
-    f.box(start, y, .033, .027, .028, .044, color);
-    f.cable([[start,y,.037], [start,y-.037,z], [end,y - slack*.33,z],
-      [end,y - slack,z*.7], [end - .065*a,y-slack-.04,.01]], .0065, color);
-  }
-  for (const a of [-1,1]) for (let j = 0; j < 4; j++) {
-    f.box(x+a*.266,1.3+j*.14,.094,.068,.024,.025,0x1e2e37,f.matte);
   }
 }
 
@@ -89,16 +68,12 @@ function wireway(f, left, width) {
   for (let i = 0; i < 8; i++) {
     const z = -.96 + .046 * i;
     f.pipe([left,2.912,z],[left+width,2.912,z],.022,colors[i],f.matte);
-    const u=left+width;
-    const d=i*.042;
-    f.cable([[left,2.947,z],[center-1.81,2.961+.008*Math.sin(i),z-.005],
-      [center+.44,2.975+.018*Math.cos(i),z+.012],[u-.39,2.954,z],
-      [u-.21-d,2.888,z],[u-.17-d,2.71,z+.02],[u-.17-d,2.194,-.612+.021*i]],
-      .011,i%3===0?0x5896a5:0xffba30,24);
+    if (i%2) f.pipe([left,2.951,z-.023],[left+width,2.951,z-.023],.017,i<5?0xf3ab27:0x4299a4,f.matte);
   }
+  for (const u of [left+.025,left+width-.025]) f.box(u,2.919,-.8,.054,.139,.419,0x354852);
   for (let u = left+.32; u < left+width; u += .8) {
     f.box(u,2.838,-.8,.05,.03,.428,boot);
-    f.box(u,2.938,-.8,.031,.018,.385,boot);
+    f.box(u,2.974,-.8,.031,.018,.385,boot);
   }
   for (let u=left+.1;u<left+width;u+=2.4) {
     f.box(u,2.405,-.938,.042,.91,.05,steel,f.metal);
@@ -179,51 +154,47 @@ function indicators(group, entries, rand) {
 
 export async function rackRow(group, worn, compact) {
   const f = fabricate(group);
-  const random = seeded(450);
   f.enamel.roughnessMap = worn;
   f.metal.roughnessMap = worn;
   const inserts = await createInserts({compact});
+  const dressing = createDressing(group,f,compact,onFloor);
   const leds = [];
   for (const bay of bays) {
     const x = .8*bay+.4;
-    const kind = [-5,-1,4,8].includes(bay) ? 1 : [-4,2,6,9].includes(bay) ? 2 : 0;
-    const finish = bay % 4 === 0 ? 0xb0b9ba : bay % 3 === 0 ? 0xdadbd7 : 0xcbd2d2;
+    const kind = family(bay);
+    const finish = kind === 1 ? 0x52707b : kind === 2 ? 0xd4dad0 : bay%2 ? 0xb0bec2 : 0x92a4ac;
     f.box(x,.072,-.54,.777,.144,1.032,0x15232c,f.matte);
     f.body(x,1.15,-.588,.793,2.097,1.065,finish);
     f.box(x,1.10,-.026,.681,1.956,.063,0x0b141c,f.matte);
     f.panel(x,1.11,.008,.627,U*42,inserts[kind]);
     for (const sign of [-1,1]) {
-      f.body(x+sign*.356,1.1,-.014,.063,2.11,.093,finish);
+      f.box(x+sign*.356,1.1,-.014,.063,2.11,.093,finish);
       f.box(x+sign*.32,1.10,.021,.009,1.96,.017,0x121b21,f.matte);
-      for (const y of [.21,1.08,1.95]) f.box(x+sign*.356,y,.037,.034,.077,.025,steel,f.metal);
     }
     f.box(x,2.119,-.032,.784,.142,.112,finish);
     f.box(x,2.054,.032,.647,.012,.017,0x4b5b62);
-    f.body(x,.134,.008,.737,.092,.072,0x223540);
+    f.box(x,.134,.008,.737,.092,.072,kind===2 ? 0x405660 : 0x223540);
     f.box(x,.11,.045,.718,.013,.01,0x86bebe);
     for (let row = 0; row < 21; row++) {
       const y = .206+row*U*2;
       f.box(x,y-.026,.015,.569,.009,.024,0x111c24,f.matte);
-      if (row%5 === 2) f.box(x+.003,y+.041,.024,.53,.009,.027,steel,f.metal);
+      if (row%5 === 2) f.box(x+.003,y+.041,.024,.53,.009,.027,kind===1 ? 0x659898 : steel,f.metal);
       for(let i=0; i<3; i++) leds.push({x:x-.25+i*.211,y:y+.022,bay});
     }
     for (let i = 0; i < 3; i++) leds.push({x:x-.332,y:.496+i*.575,bay,section:'rail'});
-    f.box(x+.309,1.09,.057,.023,.203,.061,0x4c606b,f.metal);
-    for (const y of [.997,1.18]) f.box(x+.309,y,.055,.035,.016,.08,boot);
-    f.box(x,2.196,-.54,.59,.025,.358,0x384752);
-    for (let i = 0; i < 16; i++) f.box(x-.271+i*.036,2.211,-.54,.014,.006,.31,boot,f.matte);
-    f.box(x,2.204,-.159,.695,.014,.159,0x889496);
-    for (let j=0;j<12;j++) f.box(x-.286+j*.052,2.215,-.159,.029,.01,.128,0x34454a);
-    if (kind === 1) patched(f,x,random);
+    if (kind!==1) {
+      f.box(x+.309,1.09,.057,.023,.203,.061,0x4c606b,f.metal);
+      for (const y of [.997,1.18]) f.box(x+.309,y,.055,.035,.016,.08,boot);
+    }
+    dressing.fit(x,bay,kind);
     if (kind === 2) plumbing(f,x,bay);
-    drops(f,x,bay);
   }
+  const sign = new MeshStandardMaterial({map:stencil('B / 01','#203542','#ecede3',256,108)});
   for (const [left,width] of [[-4.8,7.2],[3.2,4.8]]) {
     wireway(f,left,width);
     const x = left + width + .002;
     f.box(x,1.138,-.553,.018,1.98,.967,0xb9c4c4);
     for (let j=0;j<9;j++) f.box(x+.016,.282+j*.033,-.56,.021,.012,.757,0x34474e);
-    const sign = new MeshStandardMaterial({map:stencil('B / 01','#203542','#ecede3',256,108)});
     f.panel(x+.018,1.7,-.494,.64,.304,sign,Math.PI/2);
     f.box(left+width*.5,.033,.078,width,.066,.096,0xe6ae40);
   }
@@ -231,5 +202,10 @@ export async function rackRow(group, worn, compact) {
   const plate = new MeshStandardMaterial({map:stencil('KEEP CLEAR    //    B','#202e34','#c2c8bf',1024,104)});
   for (const x of [-3.05,.95,4.97]) f.panel(x,.003,2.66,1.23,.148,plate,onFloor);
   f.finish();
-  return indicators(group,leds,random);
+  const updatePatches = dressing.finish();
+  const updateLamps = indicators(group,leds,seeded(450));
+  return (state, job, time, restored, circuit) => {
+    updatePatches(state.jobs);
+    updateLamps(state,job,time,restored,circuit);
+  };
 }

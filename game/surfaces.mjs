@@ -201,6 +201,7 @@ export function raisedFloor(scene, renderer, worn, compact) {
       layers.disable(1);
       layers.disable(3);
       layers.enable(2);
+      layers.enable(4);
       try { refresh.apply(floor,args); } finally { layers.mask=mask; }
       dirty = false;
     }
@@ -210,7 +211,7 @@ export function raisedFloor(scene, renderer, worn, compact) {
     section.value=state.grid?1:0;
     const leak = job.type === 'coolant' ? job : state.history.find(item => item.type === 'coolant');
     probe.set(leak ? leak.bay * .8 + .4 : 0, .51, leak&&!state.grid ? 1 : 0);
-    if (state.reduced || moving || seconds - last > (compact ? .13 : .066)) {
+    if (state.reduced || moving || seconds < last || seconds - last > (compact ? .13 : .066)) {
       dirty = true;
       last = seconds;
     }

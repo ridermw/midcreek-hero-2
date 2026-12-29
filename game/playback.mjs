@@ -2,43 +2,115 @@ import { incident } from './shift.mjs';
 
 // Capture simulation state, not pixels. The director can revisit the same
 // physical repair with another lens; playback never calls the shift reducer.
-const slots=30*18;
-const period=1/30;
+const seconds=18, fps=30;
+const slots=fps*seconds+1;
+const period=1/fps;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-const fields=['player','lane','cycle','progress','speed','distance','pressure','shock','wet','heading'];
+const fields=['player','lane','cycle','progress','speed','distance','pressure','shock','wet','heading','elapsed'];
+const patrolFields=['x','z','vx','vz','pitch','yaw','speed','cycle','distance'];
+const gridFields=['spin','power','frequency','voltage','temp','charge','surge','demand'];
+const gaitFields=['time','beat','d','acceleration'];
+const cuts=['phase','index','step','route','collecting','station','inspect','scan','traced','surveyed',
+  'ponytail','reduced','zoom','errors','attempted','precision','prepared','restoredAt'];
 
-function snapshot(state,t) {
-  const frame={...state,t,history:state.history.slice(),offset:state.offset?.slice()};
-  if(state.grid) {
-    const g=state.grid;
-    frame.grid={...g,isolated:g.isolated.slice(),ties:g.ties.slice(),drill:g.drill?{...g.drill}:null};
+// A switch, survey or repair can change between two ordinary motion samples.
+// Capture that instant even at high frame rates, and never blend across it.
+function sameScene(a,b) {
+  for(const key of cuts)if(a[key]!==b[key])return false;
+  const p=a.patrol,q=b.patrol,g=a.grid,h=b.grid;
+  if(a.history.length!==b.history.length || !!p!==!!q || !!g!==!!h)return false;
+  if(p && (p.lamp!==q.lamp || p.selected!==q.selected || p.sample!==q.sample || p.distance>q.distance))return false;
+  if(g && (g.event!==h.event || g.phase!==h.phase || g.actionAt!==h.actionAt ||
+    g.focus!==h.focus || g.drill?.seconds!==h.drill?.seconds))return false;
+  return true;
+}
+
+// The shift tables and the rig's walk plan are constant for a shift and a
+// journey respectively. Detach them once, keeping their identity for the rig.
+function fixedCopy(value) {
+  if(!value || typeof value!=='object')return value;
+  const copy=Array.isArray(value)?[]:{};
+  for(const key of Object.keys(value))copy[key]=fixedCopy(value[key]);
+  return Object.freeze(copy);
+}
+
+function copyInto(source,target) {
+  if(!target)return {...source};
+  for(const key in target)if(!Object.hasOwn(source,key))delete target[key];
+  return Object.assign(target,source);
+}
+
+// Copy mutable branches both on capture and on read: the renderer writes
+// wetness and may drop the observer when viewing another camera.
+function snapshot(source,target) {
+  const g=source.grid,p=source.patrol,grid=target?.grid;
+  const frame=copyInto(source,target);
+  frame.history=source.history.map(item=>item.marks?{...item,marks:{...item.marks}}:{...item});
+  if(source.offset)frame.offset=source.offset.slice();
+  if(source.gait)frame.gait={...source.gait};
+  frame.grid=g?copyInto(g,grid):null;
+  if(g) {
+    if(g.echoes)frame.grid.echoes=g.echoes.slice();
+    frame.grid.isolated=g.isolated.slice();
+    frame.grid.ties=g.ties.slice();
+    frame.grid.drill=g.drill?{...g.drill}:null;
   }
-  if(state.patrol) {
-    const {x,z,vx,vz,yaw,pitch,speed,lamp,selected,sample,cycle}=state.patrol;
-    frame.patrol={x,z,vx,vz,yaw,pitch,speed,lamp,selected,sample,cycle};
-  }
+  frame.patrol=p?{...p}:null;
+  if(p?.keys)frame.patrol.keys=new Set(p.keys);
+  if(p?.axis)frame.patrol.axis=p.axis.slice();
   return frame;
+}
+
+function interpolate(a,b,keys,k) {
+  for(const key of keys) {
+    const from=a[key],to=b[key];
+    if(!Number.isFinite(from)||!Number.isFinite(to))continue;
+    let delta=to-from;
+    if((key==='heading'||key==='yaw')&&Math.abs(delta)>Math.PI)delta=Math.atan2(Math.sin(delta),Math.cos(delta));
+    a[key]=from+delta*k;
+  }
 }
 
 export function flightRecorder() {
   const frames=new Array(slots);
   let count=0,write=0,previous=null,last=-Infinity;
   let cursor=0,playing=false,speed=1,angle=0;
-  let frame,grid;
+  let frame,setup,sourcePath,path;
   const read=i=>frames[(write-count+slots+i)%slots];
   function clear() {
+    frames.fill(undefined);
     count=write=0;
     last=-Infinity;
     previous=null;
-    frame=grid=null;
+    frame=setup=sourcePath=path=undefined;
+    cursor=angle=0;
+    speed=1;
+    playing=false;
   }
   function remember(state,time) {
-    if(state!==previous){
+    if(!Number.isFinite(time))return;
+    if(state!==previous||time<last){
       clear();
       previous=state;
+      setup=fixedCopy({jobs:state.jobs,order:state.order,alternate:state.alternate});
     }
-    if(time-last<period-.001 && count && state.phase===read(count-1).phase)return;
-    frames[write]=snapshot(state,time);
+    // A slot count bounds memory, not elapsed time on a slow display.
+    while(count && time-read(0).t>seconds) {
+      frames[(write-count+slots)%slots]=undefined;
+      count--;
+    }
+    const nextPath=state.gait?.path;
+    if(count && time===last) {
+      write=(write+slots-1)%slots;
+      count--;
+    } else if(count && time-last<period-.001 && nextPath===sourcePath && sameScene(read(count-1),state))return;
+    if(nextPath!==sourcePath) {
+      sourcePath=nextPath;
+      path=fixedCopy(nextPath);
+    }
+    const stored=snapshot(state);
+    if(stored.gait)stored.gait.path=path;
+    frames[write]=Object.assign(stored,setup,{t:time,replaying:true,replayAngle:0});
     write=(write+1)%slots;
     count=Math.min(count+1,slots);
     last=time;
@@ -48,8 +120,7 @@ export function flightRecorder() {
   }
   function open(reduced) {
     if(!count)return false;
-    frame={};
-    grid={};
+    frame=undefined;
     playing=false;
     speed=reduced?1:.5;
     angle=0;
@@ -57,7 +128,8 @@ export function flightRecorder() {
     return true;
   }
   function sample() {
-    const t=read(0).t+cursor;
+    if(!count)return null;
+    const t=cursor>=duration()?last:read(0).t+cursor;
     let lo=0,hi=count-1;
     while(lo<hi){
       const mid=Math.ceil((lo+hi)/2);
@@ -65,30 +137,23 @@ export function flightRecorder() {
       else hi=mid-1;
     }
     const a=read(lo),b=read(Math.min(count-1,lo+1));
-    const state=Object.assign(frame,a,{replaying:true,replayAngle:angle,patrol:null,grid:null,
-      station:a.station,inspect:a.inspect,parked:a.parked,offset:a.offset,gait:a.gait,heading:a.heading,
-      collecting:a.collecting,distance:a.distance,speed:a.speed,wet:a.wet});
-    if(a.grid)state.grid=Object.assign(grid,a.grid,{actionAt:a.grid.actionAt,focus:a.grid.focus});
-    if(a.patrol)state.patrol={...a.patrol};
-    if(b.t>a.t&&a.phase===b.phase&&a.index===b.index){
+    // Tracks and grid effects use object identity to detect a reset.
+    if(frame && t<frame.t)frame=undefined;
+    frame=snapshot(a,frame);
+    frame.t=t;
+    frame.replayAngle=angle;
+    if(t>a.t && b.t>a.t && a.gait?.path===b.gait?.path && sameScene(a,b)){
       const k=clamp((t-a.t)/(b.t-a.t),0,1);
-      for(const key of fields)if(Number.isFinite(a[key])&&Number.isFinite(b[key])) {
-        state[key]=a[key]+(b[key]-a[key])*k;
-      }
-      if(a.patrol&&b.patrol) {
-        for(const key of ['x','z','pitch','yaw','speed','cycle']){
-          if(Number.isFinite(a.patrol[key])&&Number.isFinite(b.patrol[key]))
-            state.patrol[key]=a.patrol[key]+(b.patrol[key]-a.patrol[key])*k;
-        }
-      }
-      if(a.offset&&b.offset)state.offset=a.offset.map((x,i)=>x+(b.offset[i]-x)*k);
-      if(a.gait&&b.gait&&a.gait.path===b.gait.path) {
-        state.gait={path:a.gait.path};
-        for(const field of ['time','beat','d','acceleration'])
-          state.gait[field]=a.gait[field]+(b.gait[field]-a.gait[field])*k;
-      }
+      interpolate(frame,b,fields,k);
+      if(a.patrol)interpolate(frame.patrol,b.patrol,patrolFields,k);
+      if(a.grid)interpolate(frame.grid,b.grid,gridFields,k);
+      if(a.offset&&b.offset)interpolate(frame.offset,b.offset,[0,1],k);
+      if(a.gait&&b.gait)interpolate(frame.gait,b.gait,gaitFields,k);
     }
-    return {state,time:t,job:incident(state)};
+    const job=incident(frame);
+    job.readings=job.readings.slice();
+    job.steps=job.steps.map(step=>step.slice());
+    return {state:frame,time:t,job};
   }
   return {
     remember,clear,open,duration,sample,

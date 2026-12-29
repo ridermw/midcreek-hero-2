@@ -64,3 +64,42 @@ test('a live rack fire has a physical cordon in floor view, cleared after suppre
   state.phase='done';
   assert.equal(canStand(x,1.57,state,job),true);
 });
+
+test('entering Floor from dispatch leaves walking room even with the cart parked across the sightline',()=>{
+  const state=createShift();
+  for(const [index,player,parked] of [[0,-128,-128],[1,50,-128],[2,-94,-94],[3,98,-94]]) {
+    Object.assign(state,{index,player,parked});
+    const job=incident(state);
+    resetPatrol(state,job);
+    const p=state.patrol;
+    assert.ok(canStand(p.x,p.z,state,job));
+    patrolStep(state,job,1/60);
+    assert.equal(p.selected,job.bay);
+    steer(p,'KeyW',true);
+    for(let i=0;i<90;i++)patrolStep(state,job,1/60);
+    assert.ok(p.distance>1.94,job.rack);
+    assert.ok(canStand(p.x,p.z,state,job));
+  }
+});
+
+test('keyboard turns accelerate and coast consistently, with no motion after pause',()=>{
+  function turn(fps) {
+    const state=createShift(),job=incident(state);
+    resetPatrol(state,job);
+    const p=state.patrol,initial=p.yaw;
+    steer(p,'ArrowRight',true);
+    patrolStep(state,job,1/fps);
+    assert.ok(p.yaw-initial>0&&p.yaw-initial<1/fps);
+    for(let i=1;i<fps/2;i++)patrolStep(state,job,1/fps);
+    steer(p,'ArrowRight',false);
+    const before=p.yaw;
+    for(let i=0;i<fps/10;i++)patrolStep(state,job,1/fps);
+    assert.ok(p.yaw>before);
+    stopPatrol(p);
+    const stopped=p.yaw;
+    patrolStep(state,job,.1);
+    assert.equal(p.yaw,stopped);
+    return stopped;
+  }
+  assert.ok(Math.abs(turn(30)-turn(120))<1e-8);
+});

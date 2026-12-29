@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { painted, seeded } from './fabrication.mjs';
+import { createPlume, fireOutput } from './plume.mjs';
 
 const tau = Math.PI * 2;
 const { sin, cos, sqrt } = Math;
@@ -192,11 +193,10 @@ function film(parent, kit, w, h, x, y, z, fragmentShader, floor = false) {
   return mesh;
 }
 
-// Camera-facing quads with world-space trails (projected velocity), rolling
-// vapor volumes, or upright tongues of fire. Each family is one instanced draw.
-function particles(parent, flow, capacity, vertex, fragment, order, additive = false, segments = 1) {
+// Projected velocity trails and rolling debris are instanced by family.
+function particles(parent, flow, capacity, vertex, fragment, order, additive = false) {
   const geometry = new THREE.InstancedBufferGeometry();
-  const quad = new THREE.PlaneGeometry(2, 2, segments, segments === 1 ? 1 : segments*2);
+  const quad = new THREE.PlaneGeometry(2, 2);
   geometry.setIndex(quad.index);
   geometry.setAttribute('position', quad.attributes.position);
   function stream(name) {
@@ -208,8 +208,6 @@ function particles(parent, flow, capacity, vertex, fragment, order, additive = f
   const material = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, uniforms: flow,
     blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-    side: segments === 1 ? THREE.FrontSide : THREE.DoubleSide,
-    forceSinglePass: true,
     vertexShader: `
       attribute vec4 center, shape, paint;
       uniform float clock;
@@ -724,41 +722,6 @@ function power(parent, kit) {
   };
 }
 
-// Fold each flame out from the vent in rack space. Its rim, root and rising
-// column have different depth even when viewed from the end of the aisle.
-const tongues = `
-  float y = .5 + .5*p.y;
-  float curl = seed*12. + y*6.4 - clock*3.1;
-  float angle = shape.z + .51*y*sin(curl);
-  vec2 span = vec2(cos(angle),sin(angle));
-  vec2 crossSection = center.w*p.x*span;
-  crossSection += .087*(1.-p.x*p.x)*vec2(-span.y,span.x);
-  crossSection += y*vec2(shape.y + .047*sin(curl), .082*cos(curl+1.7));
-  point.xyz += mat3(modelViewMatrix)*vec3(crossSection.x,y*shape.x,crossSection.y);
-`;
-
-// Advect two differently scaled noise fields through one another. Each sheet
-// has an independent root, lean and heat profile, not a repeating flipbook.
-const flame = `
-  void main() {
-    float y = p.y*.5+.5;
-    vec2 uv = vec2(p.x*.31, y*.82-clock*.61) + seed;
-    vec2 bend = texture2D(field,uv*.57 + clock*.056).rg - .5;
-    vec2 q = uv + bend*.27;
-    vec3 n = texture2D(field,q).rgb;
-    float roll = texture2D(field, q*1.85+vec2(0.,clock*.23)).r;
-    float lateral = p.x + (.24+.91*y)*bend.x;
-    float plume = 1.-y-abs(lateral)*.67;
-    float fuel = 1.08*(n.r-.5)+.47*(roll-.5)+.28*(n.b-.5);
-    float heat = plume + fuel * (.66+.75*y) - .22;
-    float alpha = smoothstep(-.14,.085,heat) * (1.-smoothstep(.67,1.,abs(p.x)));
-    float root = .018 + abs(lateral)*.11 + .09*(n.g-.5);
-    alpha *= smoothstep(root,root+.063,y)*(1.-smoothstep(.79,1.,y));
-    vec3 color = mix(vec3(.88,.042,.001),vec3(1.51,.226,.004),smoothstep(.01,.37,heat));
-    color = mix(color,vec3(4.5,2.6,.21),smoothstep(.22,.61,heat));
-    color += vec3(4.8,3.5,1.59)*smoothstep(.51,.8,heat)*(1.-smoothstep(.12,.62,y));
-    gl_FragColor = vec4(color*tint.rgb, alpha*tint.a);
-`;
 
 const scorch = `
   void main() {
@@ -809,69 +772,21 @@ function remote(parent, kit) {
   };
 }
 
-const orange = [1.35,.18,.024], gold = [2.9,1.04,.065], fireWhite = [1,1,1];
-const ash = [.063,.072,.083], coal = [.027,.022,.024], smokeHeat = [.47,.149,.047];
-const gas = [.81,1.12,1.25], frost = [.48,.62,.68];
+const orange = [1.35,.18,.024], gold = [2.9,1.04,.065];
 
-function combustion(kit, x, t, heat, release, pressure) {
-  if (heat > 0) {
-    const height = (.79 + .21*heat) * (1 + .17*pressure);
-    kit.sparks.emit(x, .99, .18, .76*heat, 0, .25, 0, 0, orange, .29*heat);
-    kit.sparks.emit(x, .63, .225, .235*heat, .21, 0, 0, 0, orange, .41*heat);
-    for (let i=0; i<5; i++) {
-      const high = i === 2 ? 1.91 : 1.07+.36*sin(i*4.7);
-      const lean = .096*cos(i+1.8*t) + (i-2)*.05*ramp(.26,.59,release);
-      kit.flames.emit(x + .097*(i-2), .489+.027*cos(i*7), .158+.036*sin(i*2),
-        (.25+.041*sin(i*3.6))*height, high*height*heat, lean, .52*(2-i),
-        i*.279, fireWhite, .94);
-    }
-    for (let i=0; i<24; i++) {
-      const { a, b, c } = kit.seeds[i];
-      const age = (t*(.71+a*.4)+c)%1;
-      kit.sparks.emit(x+(a-.5)*.69+.123*sin(b*9+age*5), .74+heat*age*1.78, .31+b*.138,
-        .004+.007*c, .012*sin(b*9+age*5), .023*a, 0, 0, gold, .94*(1-age)*heat);
-    }
-  }
-  // Let the existing smoke leave the rack; stop only the new emissions.
+function cinders(kit, x, t, heat) {
+  if (heat<=0)return;
   for (let i=0; i<24; i++) {
     const { a, b, c } = kit.seeds[i];
-    const age = (t*.422 + i/24)%1;
-    const left = 1-ramp(.37,.68,release-age*1.58);
-    if (!left) continue;
-    const radius = .172 + (.36+.22*b)*age;
-    const drift = age*.32+.12*sin(age*6+t*1.3) + (a-.5)*.47;
-    kit.cloud.emit(x+drift, 1.06+age*2.79, .172+.236*b+age*.24, radius, 1.21, c*4-age, 0, a,
-      age < .27&&heat>.14 ? smokeHeat : c > .5 ? coal : ash,
-      left * (.58+.13*pressure) * (1-ramp(.61,1,age)));
-  }
-}
-
-function suppression(kit, x, t, release) {
-  if (release < .22 || release > 2.22) return;
-  for (let i=0; i<52; i++) {
-    const { a, b, c } = kit.seeds[i];
-    const age = (t*2.49 + i/52)%1;
-    const born = release - age*.29;
-    const jet = ramp(.22,.31,born) * (1-ramp(.68,.88,born));
-    if (jet <= 0) continue;
-    const side = i%2 ? -1 : 1;
-    kit.gas.emit(x+side*.19+(a-.5)*age*1.01+.088*age*sin(t*5+i*.3),
-      1.99 - 1.83*age, .256+age*b*.45,
-      .032+age*(.33+.32*c), 1.42, (a-.5)*.83, 0, b, age < .43 ? gas : frost,
-      jet * (.54-.32*age));
-  }
-  for (let i=0; i<24; i++) {
-    const { a, b, c } = kit.seeds[i];
-    const age = (release - .49 - .36*b)*.76;
-    if (age <= 0 || age >= 1) continue;
-    const spread = .19+age*(1.1+.6*c);
-    kit.gas.emit(x+cos(a*tau)*spread, .161+age*.18*b, .33+Math.abs(sin(a*tau))*spread*.88,
-      .29+.45*age, .59, .39*(c-.5), 0, a, frost, .44*(1-age)*ramp(0,.09,age));
+    const age = (t*(.71+a*.4)+c)%1;
+    kit.sparks.emit(x+(a-.5)*.57+.123*sin(b*9+age*5), .74+heat*age*1.78, .31+b*.138,
+      .004+.007*c, .012*sin(b*9+age*5), .023*a, 0, 0, gold, .94*(1-age)*heat);
   }
 }
 
 function fire(parent, kit) {
   const operate = remote(parent, kit);
+  const plume = createPlume(parent,kit.compact,Boolean(kit.reflection));
   const body = new Assembly();
   body.box(black, 0, .703, .091, .557, .37, .154, .013);
   for (let i=0; i<8; i++) {
@@ -897,12 +812,12 @@ function fire(parent, kit) {
   return ({ a, b, t, x, errors, pressure, target, after, archive }) => {
     operate(target, a, b, archive);
     const isolation = ramp(.34,.52,a);
-    const heat = (1-.29*isolation) * (1-ramp(.33,.71,b));
     port.setHex(isolation > .6 ? 0x191816 : bad);
     burn.material.uniforms.wear.value = char.material.uniforms.wear.value = errors;
     const release = b + after/1.5;
-    if (release < 2.27) combustion(kit, x, t, heat, release, pressure);
-    suppression(kit, x, t, release);
+    const output = fireOutput(a,b,pressure,t);
+    kit.plume = plume(t,output,release);
+    cinders(kit,x,t,output.heat);
   };
 }
 
@@ -910,21 +825,19 @@ const stations = { coolant, thermal, power, fire };
 const points = { coolant:.63, thermal:1.48, power:1.16, fire:1.12 };
 const locked = [.11,1.71,1.32], inspection = [.04,.65,1.23];
 
-export function createIncidents(scene, reflection) {
+export function createIncidents(scene, reflection, compact) {
   const group = mount(scene, new THREE.Group());
   const flow = { field: { value: turbulence() }, clock: { value: 0 } };
   const random = seeded(4771);
   const steps = wetSteps(scene);
   const kit = {
-    finish: finishes(), flow, reflection,
+    finish: finishes(), flow, reflection, compact,
     seeds: Array.from({length:232}, () => ({a:random(), b:random(), c:random(), d:random()})),
     cloud: particles(group, flow, 64, vapor, smoke, 2),
-    flames: particles(group, flow, 5, tongues, flame, 3, false, 7),
     sparks: particles(group, flow, 32, trail, spark, 4, true),
-    gas: particles(group, flow, 76, vapor, smoke, 5),
     drops: particles(group, flow, 280, trail, drop, 5),
   };
-  const layers = [kit.cloud, kit.flames, kit.sparks, kit.gas, kit.drops];
+  const layers = [kit.cloud, kit.sparks, kit.drops];
   const pool = [];
   let lastTime = 0;
 
@@ -934,6 +847,7 @@ export function createIncidents(scene, reflection) {
     const delta = reduced ? 0 : Math.min(dt, Math.max(0, time - lastTime));
     lastTime = time;
     flow.clock.value = t;
+    kit.plume = null;
     kit.strikes = steps(state,t,delta);
     const done = state.phase === 'clear' || state.phase === 'done';
     const progress = state.phase === 'work' ? state.progress : 0;
@@ -975,5 +889,5 @@ export function createIncidents(scene, reflection) {
     show(job, true);
     for (const layer of layers) layer.flush();
   }
-  return { update };
+  return { update, get plume(){return kit.plume} };
 }

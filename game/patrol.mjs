@@ -5,10 +5,21 @@ const walkSpeed=1.48;
 const motionKeys=['KeyW','KeyA','KeyS','KeyD','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','KeyQ','KeyE'];
 
 export function createPatrol(state,job) {
-  const x=clamp(job.bay*.8-3.29,-5.95,4.55);
+  const alarm=job.bay*.8+.4,z=2.45;
+  // Prefer looking down the row, but give the surveyor a clear first stride
+  // even when the crew or their parked kit is directly in the approach.
+  let x,clear=-1;
+  for(const offset of [-3.69,3.69,-2.3,2.3,-4.84,4.84,-1.48,1.48]) {
+    const from=clamp(alarm+offset,-5.95,8.21);
+    const span=Math.hypot(alarm-from,z);
+    let run=0;
+    while(run<2.04&&canStand(from+(alarm-from)*run/span,z*(1-run/span),state,job))run+=.06;
+    if(run>clear){clear=run;x=from}
+    if(clear>=2.04)break;
+  }
   return {
-    x,z:2.45, yaw:Math.atan2(job.bay*.8+.4-x,2.4), pitch:-.152,
-    vx:0,vz:0,distance:0,keys:new Set(),axis:[0,0],lamp:true,selected:null,
+    x,z, yaw:Math.atan2(alarm-x,z), pitch:-.152,
+    vx:0,vz:0,turn:0,tilt:0,distance:0,keys:new Set(),axis:[0,0],lamp:true,selected:null,
     sample:null,cycle:0,speed:0,previousInspect:state.inspect??null,
   };
 }
@@ -23,11 +34,12 @@ export function steer(patrol,code,held) {
 export function stopPatrol(patrol) {
   if(!patrol)return;
   patrol.keys.clear();
-  patrol.vx=patrol.vz=0;
+  patrol.vx=patrol.vz=patrol.turn=patrol.tilt=patrol.speed=0;
   patrol.axis=[0,0];
 }
 
 export function look(patrol,dx,dy) {
+  patrol.turn=patrol.tilt=0;
   patrol.yaw-=dx;
   patrol.pitch=clamp(patrol.pitch+dy,-1.19,.98);
 }
@@ -53,8 +65,11 @@ export function patrolStep(state,job,dt) {
   const key=name=>Number(p.keys.has(name));
   const turn=key('ArrowRight')-key('ArrowLeft');
   const tilt=key('KeyE')-key('KeyQ');
-  p.yaw+=turn*1.69*dt;
-  p.pitch=clamp(p.pitch+tilt*1.02*dt,-1.19,.98);
+  const settle=state.reduced?0:1-Math.exp(-dt/.047);
+  p.yaw+=1.69*(turn*dt+(p.turn-turn)*.047*settle);
+  p.pitch=clamp(p.pitch+1.02*(tilt*dt+(p.tilt-tilt)*.047*settle),-1.19,.98);
+  p.turn+=(turn-p.turn)*(state.reduced?1:settle);
+  p.tilt+=(tilt-p.tilt)*(state.reduced?1:settle);
   const forward=key('KeyW')+key('ArrowUp')-key('KeyS')-key('ArrowDown')-p.axis[1];
   const right=key('KeyD')-key('KeyA')+p.axis[0];
   const pace=walkSpeed/Math.max(1,Math.hypot(forward,right));
@@ -90,20 +105,15 @@ export function patrolStep(state,job,dt) {
     const y=1.605+Math.tan(p.pitch)*span;
     p.selected=span<=7.4 && y>=.04 && y<=2.21 && bays.includes(bay)?bay:null;
   } else if(p.sample==null)p.selected=null;
-  return p.speed>.01 || Boolean(turn||tilt||p.keys.size||p.axis[0]||p.axis[1]);
+  return p.speed>.01 || Math.abs(p.turn)+Math.abs(p.tilt)>.001 || Boolean(p.keys.size||p.axis[0]||p.axis[1]);
 }
 
 export function resetPatrol(state,job) {
-  const p=createPatrol(state,job);
-  if(!canStand(p.x,p.z,state,job)) {
-    p.x=clamp(job.bay*.8+3.4,-3.6,7.39);
-    if(!canStand(p.x,p.z,state,job))p.x=6.68;
-    p.yaw=Math.atan2(job.bay*.8+.4-p.x,p.z);
-  }
-  state.patrol=p;
+  state.patrol=createPatrol(state,job);
 }
 
 export function pointAt(patrol,bay) {
+  patrol.turn=patrol.tilt=0;
   patrol.yaw=Math.atan2((bay+.5)*.8-patrol.x,patrol.z);
   patrol.pitch=-Math.atan2(.54,Math.max(.01,Math.hypot(patrol.z,(bay+.5)*.8-patrol.x)));
   patrol.selected=bay;

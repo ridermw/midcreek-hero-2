@@ -597,6 +597,7 @@ function fallback() {
   canvas=replacement;
   el('beacon').hidden=true;
   el('advanced').hidden=true;
+  el('angle').hidden=el('angle').disabled=true;
   world=createWorld(canvas,el('map'));
   canvas.dataset.renderer='canvas';
   bindScene();

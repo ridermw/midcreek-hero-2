@@ -12,6 +12,7 @@ import { createRig } from './rig.mjs';
 import { createTracks } from './tracks.mjs';
 import { createService } from './service.mjs';
 import { createIncidents } from './incidents.mjs';
+import { fireOutput } from './plume.mjs';
 import { createArchitecture } from './architecture.mjs';
 import { finishPlant, lightProbe, raisedFloor, wear } from './surfaces.mjs';
 import { rackRow } from './rack-row.mjs';
@@ -73,20 +74,19 @@ function luminaires(scene, compact, illumination) {
       lamp.intensity=clamp(1.15*length+.3,1.8,5.35);
     } else lamp.intensity=0;
     illumination.value.x=intensity;
-    ambient.intensity+=(.33*intensity-ambient.intensity)*easing;
-    key.intensity+=(2.34*intensity-key.intensity)*easing;
-    scene.environmentIntensity+=(.61*intensity-scene.environmentIntensity)*easing;
-    returnLight.intensity+=(1.31*base*(1-.46*scan)-returnLight.intensity)*easing;
+    ambient.intensity+=(.24*intensity-ambient.intensity)*easing;
+    key.intensity+=(1.17*intensity-key.intensity)*easing;
+    scene.environmentIntensity+=(.54*intensity-scene.environmentIntensity)*easing;
+    returnLight.intensity+=(.52*base*(1-.46*scan)-returnLight.intensity)*easing;
     fault.position.set(x,height[job.type],fire?.68:.53);
     fault.distance=fire?6.8:4.5;
     fault.color.setHex(colors[job.type]);
     if(state.precision&&!fire)fault.color.setHex(0x7effc7);
-    const suppressing=job.type==='fire'&&step&&phase==='work';
-    const live=step?.53:1;
-    const strength=fire ? (15.7+1.98*Math.sin(time*8)+.93*Math.sin(time*17))*
-      (suppressing?1-smoothstep(state.progress,.22,.72):1) :
-      (job.type==='coolant'?.38:job.type==='power'?.47:.82)*(.9+.12*Math.sin(time*4));
-    fault.intensity=fire&&boot?0:on*live*strength*(1+state.pressure*.66)+shock*.45;
+    const progress=phase==='work'?state.progress:0;
+    const strength=fire ? 14.1*fireOutput(step?1:progress,step?progress:0,state.pressure,state.reduced?1.25:time).flux :
+      (job.type==='coolant'?.38:job.type==='power'?.47:.82)*(.9+.12*Math.sin(time*4))*
+      (step?.53:1)*(1+state.pressure*.66);
+    fault.intensity=fire&&boot?0:on*strength+shock*.45;
     bridge.position.set(x,1.41,.8);
     bridge.color.setHex(0xa1eaff);
     bridge.intensity=scan*.91;
@@ -245,7 +245,7 @@ export async function createStage(canvas,map,marker) {
   const tracks=createTracks(hall);
   const damage=new Group();
   hall.add(damage);
-  const calls=createIncidents(damage,floor.reflection);
+  const calls=createIncidents(damage,floor.reflection,compact);
   const scanner=createTracer(hall);
   const path=routeLines(hall);
   const alarm=beacon(marker,lens,canvas);
@@ -293,7 +293,7 @@ export async function createStage(canvas,map,marker) {
     warm.index=n;
     calls.update(warm,incident(warm),0,0);
   }
-  const indirect=indirectLight(scene);
+  const indirect=indirectLight(scene,ceiling);
   await yieldFrame();
   if(bounce)await bounce.prepare(scene);
   else await renderer.compileAsync(scene,lens.camera);
@@ -335,7 +335,6 @@ export async function createStage(canvas,map,marker) {
     const scan=scanner(state,job,time,dt);
     const circuit=substation(state.grid,time,dt,reduced);
     lights(state,job,time,dt,restored,scan,circuit,lens.camera);
-    indirect(illumination.value.x);
     floor.update(state,job,time,moving||phase==='walk'||phase==='work');
     cabinets(state,job,time,restored,circuit);
     ceiling.update(state,job,time,dt);
@@ -347,6 +346,7 @@ export async function createStage(canvas,map,marker) {
       crew.update({...state,phase:pressing?'work':'repair',progress:circuit.pulse,step:0},
         {type:'fire',target:state.player,action:'Suppress',control:state.grid.focus??1},time,dt);
     } else crew.update(state,job,time,dt);
+    indirect(illumination.value.x);
     if(!state.grid) {
       tracks.update(state,job,time,dt);
       calls.update(state,job,time,dt);
@@ -354,7 +354,7 @@ export async function createStage(canvas,map,marker) {
     path(state,job);
     alarm.position(state,job);
     current=job.bay;
-    if(bounce)bounce.draw(scene);
+    if(bounce)bounce.draw(scene,damage.visible&&hall.visible&&calls.plume);
     else renderer.render(scene,lens.camera);
     const markerPosition=state.patrol?state.patrol.x*60:player;
     const selected=state.patrol?state.patrol.selected:inspect;

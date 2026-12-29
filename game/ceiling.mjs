@@ -1,6 +1,6 @@
 import {
-  BoxGeometry, Color, DynamicDrawUsage, ExtrudeGeometry, Group, InstancedMesh,
-  MathUtils, Matrix4, MeshBasicMaterial, Shape,
+  BoxGeometry, Color, DataTexture, DynamicDrawUsage, ExtrudeGeometry, Group, InstancedMesh,
+  LinearFilter, MathUtils, Matrix4, MeshBasicMaterial, Shape,
 } from 'three';
 import { fabricate } from './fabrication.mjs';
 
@@ -193,9 +193,24 @@ function strips(group, f) {
   lamps.instanceColor.setUsage(DynamicDrawUsage);
   group.add(lamps);
 
+  // The same two ballasts feed both the visible fitting and its illumination.
+  const colors=new Uint8Array(6*5*4);
+  const radiance=new DataTexture(colors,6,5);
+  radiance.minFilter=radiance.magFilter=LinearFilter;
+  function refresh() {
+    for(let i=0;i<tubes.length;i+=2){
+      const a=tubes[i].color,b=tubes[i+1].color;
+      colors[2*i]=Math.round((a.r+b.r)*255/24);
+      colors[2*i+1]=Math.round((a.g+b.g)*255/24);
+      colors[2*i+2]=Math.round((a.b+b.b)*255/24);
+      colors[2*i+3]=255;
+    }
+    radiance.needsUpdate=true;
+  }
+  refresh();
   const target = new Color();
   let previous, syncedAt;
-  return (state, job, time, dt) => {
+  function update(state, job, time, dt) {
     const { grid, reduced } = state;
     const stable = grid?.phase === 'stable';
     const trip = grid?.phase === 'tripped' || grid?.phase === 'locked';
@@ -228,8 +243,12 @@ function strips(group, f) {
       lamps.setColorAt(i, c.lerp(target, blend));
       dirty = true;
     }
-    if (dirty) lamps.instanceColor.needsUpdate = true;
-  };
+    if (dirty) {
+      lamps.instanceColor.needsUpdate = true;
+      refresh();
+    }
+  }
+  return { update, radiance };
 }
 
 export function createCeiling(parent) {
@@ -239,10 +258,10 @@ export function createCeiling(parent) {
   ladders(f);
   headers(f);
   sampling(f);
-  const update = strips(group, f);
+  const ceiling = strips(group, f);
   f.finish();
   // The key is above the roof; don't occlude the gameplay lighting rig.
   for (const mesh of group.children) mesh.castShadow = mesh.receiveShadow = false;
   parent.add(group);
-  return { update };
+  return ceiling;
 }

@@ -67,23 +67,65 @@
       </button>
     </nav>
     <dialog id="settings" aria-labelledby="heading">
-      <small>MIDCREEK &nbsp; / &nbsp; OPERATIONS</small>
-      <h2 id="heading">Shift paused</h2>
-      <p>Follow the rack alarm, choose a route and use the readings to restore service. The magnifier opens inspection and the facility tour.</p>
-      <p id="advanced"><strong>Floor (F):</strong> walk as the other technician with WASD or the pad. Drag to look, Q/E to tilt. Tap a rack to sample it without losing marks. <strong>Trace (T)</strong> reveals flow. Press the zoom percentage to recenter.</p>
-      <p><strong>Marks:</strong> diagnose without mistakes or Trace for one mark. Earn another by locking both steps in the mint band (Space or Lock). Number keys choose actions.</p>
-      <label class="pref"><input type="checkbox" id="untimed"> Use untimed setpoints instead of the lock meter</label>
-      <label class="pref"><input type="checkbox" id="manual"> Hands-on tools: hold or drag, release in the mint band</label>
-      <p><strong>Practice:</strong> four calls, unlimited retries. <strong>Challenge:</strong> six calls, 32 energy and two cart charges. Each repair step costs 1 energy, a mistake costs 2.</p>
-      <p><strong>Black start:</strong> restore the banks. Each switch costs one unit per dark bank. Bypass cuts losses but spends reserve. Waiting is free. Three trips end the run.</p>
-      <p><strong>Grid drill:</strong> predict the next surge. Here only commands advance time, and each dark bank costs one point per simulated second.</p>
-      <p id="record"></p>
-      <button class="primary" id="resume" autofocus>Resume</button>
-      <button id="reviewLast">Replay last 18 seconds</button>
-      <button id="practice">Restart practice</button>
-      <button id="challenge">Start challenge</button>
-      <button id="grid">Black start</button>
-      <button id="drill">Grid drill</button>
+      <header>
+        <h2 id="heading"><svg viewBox="0 0 32 24" aria-hidden="true"><path d="M10 1h8L9 23H1zm11 0h9l-9 22h-9z"/></svg>Shift paused</h2>
+        <div class="shift-actions">
+          <button class="primary" id="resume" autofocus>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2v20l16-10z"/></svg>Resume
+          </button>
+          <button id="reviewLast" aria-label="Replay last 18 seconds">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 1 12l11 8v-8l11 8V4l-11 8z"/></svg>Replay <span>18&nbsp;s</span>
+          </button>
+        </div>
+      </header>
+      <section aria-labelledby="new-shift">
+        <h3 id="new-shift">New shift <span>Replaces this run</span></h3>
+        <div class="shift-modes">
+          <button id="practice" aria-label="Restart practice" aria-describedby="practice-rules">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path fill-rule="evenodd" d="M2 3h28v11H2zM6 7v3h4V7zm9 0v3h11V7zM2 18h28v11H2zm4 4v3h4v-3zm9 0v3h11v-3z"/></svg>
+            <b>Practice</b><span id="practice-rules">4 calls<br>Unlimited retries</span>
+          </button>
+          <button id="challenge" aria-label="Start challenge" aria-describedby="challenge-rules">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path fill-rule="evenodd" d="M1 6h26v6h4v8h-4v6H1zm4 4v12h18V10zm3 2h5v8H8zm8 0h4v8h-4z"/></svg>
+            <b>Challenge</b><span id="challenge-rules">6 calls · 32 energy<br>2 cart charges</span>
+          </button>
+          <button id="grid" aria-label="Black start" aria-describedby="grid-rules">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M12 1h8v8h-2v5h11v8h2v8h-8v-8h2v-4h-7v4h2v8h-8v-8h2v-4H7v4h2v8H1v-8h2v-8h11V9h-2z"/></svg>
+            <b>Black start</b><span id="grid-rules">Restore 3 banks<br>Waiting is free</span>
+          </button>
+          <button id="drill" aria-label="Grid drill" aria-describedby="drill-rules">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M1 17h7l4-12 7 22 5-14 2 4h5" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="bevel"/></svg>
+            <b>Grid drill</b><span id="drill-rules">Predict surges<br>Waits cost points</span>
+          </button>
+        </div>
+      </section>
+      <section aria-labelledby="repair-tools">
+        <h3 id="repair-tools">Repair controls</h3>
+        <div class="shift-prefs">
+          <label class="pref">
+            <input type="checkbox" id="untimed">
+            <span>Untimed<small>Pick a setpoint before each step</small><small>On with reduced motion</small></span>
+          </label>
+          <label class="pref">
+            <input type="checkbox" id="manual">
+            <span>Manual tools<small>Hold or drag. Release on mint.</small><small>Requires timed play</small></span>
+          </label>
+        </div>
+      </section>
+      <details>
+        <summary aria-labelledby="guide" aria-describedby="record">
+          <b id="guide">Controls &amp; scoring</b><span id="record"></span>
+        </summary>
+        <dl>
+          <div><dt>Dispatch</dt><dd>Tap the alarm and pick a route. <kbd>1–4</kbd> select actions. <kbd>Esc</kbd> pauses or backs out.</dd></div>
+          <div><dt>Inspect</dt><dd>Use the magnifier to inspect or tour. <kbd>T</kbd> traces faults. Tap the zoom % to recenter.</dd></div>
+          <div id="advanced"><dt>Floor <kbd>F</kbd></dt><dd>Move with <kbd>WASD</kbd> or the pad. Drag to look, <kbd>Q/E</kbd> to tilt. Tap a rack to sample without losing marks.</dd></div>
+          <div><dt>Marks</dt><dd>+1 per call without mistakes or Trace. +1 for two mint locks (<kbd>Space</kbd> or Lock) or two correct setpoints.</dd></div>
+          <div><dt>Challenge</dt><dd>Walking costs 2 energy with a light kit, 6 with a heavy kit. Cart rides cost 3, repair steps 1 and mistakes 2.</dd></div>
+          <div><dt>Black start</dt><dd>Lose 1 per dark bank per switch, plus 8 per trip. Bypass saves switches but spends reserve. Three trips end either grid mode.</dd></div>
+          <div><dt>Grid drill</dt><dd>Only commands advance time. Lose 1 per dark bank per simulated second, including waits.</dd></div>
+        </dl>
+      </details>
     </dialog>
     <noscript>Turn on JavaScript to play Cel Shift.</noscript>
   </main>
