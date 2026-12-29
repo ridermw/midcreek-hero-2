@@ -4,7 +4,8 @@ import { cart, stool, drawCrew, consoleStand } from './crew.mjs';
 import { stations } from './facility.mjs';
 import { dock, pose } from './motion.mjs';
 import { fault, lighting } from './effects.mjs';
-import { incident, readings } from './shift.mjs';
+import { incident, readings, routes } from './shift.mjs';
+import { shelves, width as bankWidth, lanes } from './thermal.mjs';
 
 function leak(c, time, step) {
   const { oval, line, shape, rect } = pen(c);
@@ -49,20 +50,23 @@ function marker(c, working, zoom, height) {
   },Math.max(.85,.77/zoom));
 }
 
-function overview(map, player, target, fixed, selected) {
+export function overview(map, player, target, fixed, selected, grid) {
   const c=map.getContext('2d');
   const { rect, oval }=pen(c);
-  rect(0,0,320,150,'#edf2f3');
+  rect(0,0,320,150,'#0c1c26');
   for(const i of bays) {
     const x=18+(i+6)*18;
     for (const y of [12,58,105]) {
-      rect(x,y,13,31,y===58? '#25b8a4':'#8295a3',ink,1.6);
-      for (let j=1;j<5;j++) rect(x+1,y+j*6,11,1,ink);
+      const bank=i<-1?0:i<5?1:2;
+      const active=grid ? ['#efb644','#68dfca','#7fc9f9'][bank] : '#64c6bc';
+      const live=!grid||(grid.live?grid.live[bank]:bank<grid.banks);
+      rect(x,y,13,31,y===58&&live?active:'#304756','#132731',1.6);
+      for (let j=1;j<5;j++) rect(x+1,y+j*6,11,1,'#0c2430');
     }
   }
-  if (!fixed) rect(17+(target+6)*18,57,15,33,'#ff3a25',ink,2);
-  if (selected!=null) rect(15+(selected+6)*18,54,19,39,null,'#ce5800',4);
-  oval(15+(player/48+6)*18,97,8,8,'#159bee',ink,2);
+  if (!fixed) rect(17+(target+6)*18,57,15,33,'#ff6346','#ff9e66',2);
+  if (selected!=null) rect(15+(selected+6)*18,54,19,39,null,gold,4);
+  oval(Math.max(10,15+(player/48+6)*18),97,8,8,'#6ab5ff','#e1f5ff',2);
 }
 
 export function createWorld(canvas, map) {
@@ -93,7 +97,8 @@ export function createWorld(canvas, map) {
     c.drawImage(background,-extent,-800,extent*2,1600);
   }
 
-  function draw(state, time) {
+  function draw(state, ms) {
+    const time=state.reduced ? 0 : ms;
     panels??=['systems','overview','tools'].map(id=>document.getElementById(id).getBoundingClientRect());
     const { player, phase, zoom, step }=state;
     const job=incident(state);
@@ -101,7 +106,7 @@ export function createWorld(canvas, map) {
     const character=pose(state,job);
     const [x,y] = project(player,state.lane);
     const [tx,ty] = project(bay*48+24,0);
-    const fixed = phase==='done' || phase==='clear';
+    const fixed = phase==='done' || phase==='clear'||Boolean(state.grid||state.storm||state.sweep);
     const working=phase==='work';
     const station=stations[state.station];
     if(station) {
@@ -137,6 +142,17 @@ export function createWorld(canvas, map) {
     const margin=Math.max(0,...panels.filter(p=>p.left<pinX+padding && p.right>pinX-padding).map(p=>p.bottom));
     const pinY=clamp(alarmY-213*scale,margin+padding,height-105);
     drawHall(scale,left,top);
+    if (state.grid||state.storm) {
+      const g=state.grid||state.storm;
+      const sky=state.storm&&!state.reduced?state.storm.flash:0;
+      pen(c).rect(-extent,-800,extent*2,1600,`rgba(5,22,38,${.66*(1-g.power)+.1*(g.rain??0)})`);
+      if(sky)pen(c).rect(-extent,-800,extent*2,1600,`rgba(186,222,253,${.19*sky})`);
+      for(let i=0;i<3;i++){
+        const off=state.storm?!g.live[i]:g.isolated[i];
+        const hue=off?'#486073':['#efb644','#68dfca','#7fc9f9'][i];
+        pen(c).line([...project(-345,85+i*26),...project(370,85+i*26)],hue,5);
+      }
+    }
     if (!fixed) {
       lighting(c,type,time);
       at(c,tx,ty,()=> type==='coolant' ? leak(c,time,step) : fault(c,type,time,step));
@@ -161,13 +177,17 @@ export function createWorld(canvas, map) {
       }
       if (!inspecting && (phase==='route' || phase==='walk')) {
         const {line}=pen(c);
-        for(const lane of [64,130]) {
-          if(state.route && lane!==(state.route==='cart'?130:64)) continue;
-          const collect=lane===130 && (phase==='route'||state.collecting);
+        const bypass=type==='fire';
+        for(const isCart of [false,true]) {
+          if(state.route && isCart!==(state.route==='cart'))continue;
+          if(isCart && (routes(state).blocked||state.challenge&&!state.cartCharges&&phase==='route'))continue;
+          const lane=bypass?159:isCart?130:64;
+          const collect=isCart && (phase==='route'||state.collecting);
           const pickup=collect?state.parked??player:player;
-          const path=[x,y,...(collect?project(pickup,64):[]),...project(pickup,lane),...project(target,lane),...project(target,64)];
+          const path=[x,y,...(collect&&bypass?[...project(player,lane),...project(pickup,lane)]:[]),
+            ...(collect?project(pickup,64):[]),...project(pickup,lane),...project(target,lane),...project(target,64)];
           line(path,ink,6);
-          line(path,lane===64?mint:gold,3.5);
+          line(path,isCart?gold:mint,3.5);
         }
       }
       if (!inspecting) {
@@ -177,7 +197,30 @@ export function createWorld(canvas, map) {
       }
     }
     destination={x:alarmX, y:alarmY, scale,pinX,pinY,left,top};
-    if(type==='fire') at(c,tx-75,ty+11,()=>consoleStand(c,fixed));
+    if(state.sweep) {
+      const {sweep,inspect,pulse}=state;
+      if(state.infrared) {
+        pen(c).rect(-extent,-800,extent*2,1600,'#100b31a3');
+        for(let i=0;i<bankWidth;i++){
+          const col=sweep.first+i;
+          c.save();
+          c.transform(1,.63,0,1,...project(col*48,0));
+          for(let row=0;row<shelves;row++)for(let lane=0;lane<lanes;lane++){
+            const t=sweep.temperature(col,row,pulse,lane);
+            const heat=Math.max(0,Math.min(1,(t-14)/36));
+            c.fillStyle=`hsla(${(240+heat*178)%360},89%,${25+54*heat}%,.89)`;
+            c.fillRect(4+40*lane/lanes,-17-row*6.8,40/lanes+.35,6.1);
+          }
+          c.restore();
+        }
+      }
+      const [cx,cy]=project(inspect*48+24,0);
+      const x=left+cx*scale, y=top+(cy-14-sweep.row*6.8)*scale;
+      document.getElementById('probe').style.transform=`translate(${x}px,${y}px) translate(-50%,-50%)`;
+      overview(map,player,bay,true,inspect);
+      return;
+    }
+    if(type==='fire') at(c,...project(target,32),()=>consoleStand(c,fixed));
     else at(c,tx+46,ty+87,()=>stool(c));
     if (!character.push) {
       const [cx,cy]=project(state.parked??player,64);
@@ -202,7 +245,7 @@ export function createWorld(canvas, map) {
         for(let j=0;j<10;j++) rect(bx+10+j*7,py-28+i*15,5,10,j<n/10?[gold,mint,'#ff955a','#6fcaff'][i]:'#405468');
       });
     }
-    overview(map,player,bay,fixed,state.inspect);
+    overview(map,player,bay,fixed,state.inspect,state.grid||state.storm);
   }
 
   return { draw, resize, pickRack(x,y) {

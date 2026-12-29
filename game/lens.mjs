@@ -1,0 +1,319 @@
+import { MathUtils, PerspectiveCamera, Vector3 } from 'three';
+import { patrolView } from './patrol.mjs';
+import { createVisor, usesVisor } from './visor.mjs';
+
+const mix = MathUtils.lerp;
+const limit = MathUtils.clamp;
+const sin = Math.sin;
+
+// Long lens for dispatch. During the approach the camera descends into the
+// service aisle and settles beside the technician, keeping the work visible.
+export function createLens(canvas) {
+  const camera = new PerspectiveCamera(35, 1, .055, 65);
+  const visor=createVisor(camera);
+  camera.layers.enable(5);
+  const aim = new Vector3();
+  const target = new Vector3();
+  const ray = new Vector3();
+  const stationTargets = [-5,0,5];
+  let yaw, pitch, radius, width, height, focus, lastStation;
+  let onFloor=false,cut;
+  let orbitX = 0, orbitY = 0;
+  let watchLevel=false;
+  const velocity=new Float64Array(7);
+
+  // Exact critically damped response, including the previous velocity when
+  // a new request interrupts the move. A move begins at rest instead of
+  // taking its largest step on the first frame.
+  function spring(index, value, goal, dt, frequency) {
+    if(!frequency) { velocity[index]=0; return goal; }
+    const offset=value-goal;
+    const decay=Math.exp(-frequency*dt);
+    const delta=(velocity[index]+frequency*offset)*dt;
+    velocity[index]=(velocity[index]-frequency*delta)*decay;
+    return goal+(offset+delta)*decay;
+  }
+
+  function resize() {
+    width = canvas.clientWidth;
+    height = canvas.clientHeight;
+    camera.aspect = width/height;
+    camera.updateProjectionMatrix();
+    yaw = undefined;
+    cut=null;
+  }
+  resize();
+
+  function crossAisle(dt) {
+    if(!cut)return false;
+    cut.elapsed+=dt;
+    if(cut.elapsed>=.53){cut=null;return false}
+    const weight=MathUtils.smoothstep(cut.elapsed,0,.53);
+    camera.position.lerp(cut.position,1-weight);
+    camera.quaternion.slerp(cut.rotation,1-weight);
+    camera.fov=mix(cut.fov,camera.fov,weight);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    return true;
+  }
+
+  function follow(state, job, seconds, dt, head) {
+    const below=watchLevel;
+    watchLevel=false;
+    if(below&&(!state.storm||state.replayAngle||state.storm.phase==='won'||state.storm.phase==='lost')){
+      yaw=undefined;
+      velocity.fill(0);
+    }
+    if(head&&usesVisor(state)) {
+      cut=null;
+      onFloor=false;
+      yaw=undefined;
+      camera.layers.disable(5);
+      return visor.follow(state,job,seconds,dt,head,orbitX,orbitY);
+    }
+    camera.layers.enable(5);
+    visor.reset();
+    const nextMode=Boolean(state.patrol&&!state.replayAngle);
+    if(nextMode!==onFloor) {
+      // The outer aisle is separated by solid cabinets. Do not fly the lens
+      // through a row when leaving an observer who went around to the rear.
+      const accessible=(onFloor?camera.position.z:state.patrol.z)>.52;
+      cut=!state.reduced&&!state.replaying&&accessible?{
+        position:camera.position.clone(),rotation:camera.quaternion.clone(),fov:camera.fov,elapsed:0,
+      }:null;
+      onFloor=nextMode;
+    }
+    if(state.reduced||state.replaying)cut=null;
+    if(onFloor) {
+      patrolView(camera,state,state.reduced?0:seconds);
+      yaw=undefined;
+      return crossAisle(dt)||state.patrol.speed>.015;
+    }
+    const {phase,station,inspect,reduced} = state;
+    const inspecting = inspect!=null;
+    const touring = station!=null;
+    const working = phase==='repair'||phase==='work';
+    const moving = phase==='walk';
+    const end = phase==='done'||phase==='clear';
+    const compact = camera.aspect<.82;
+    const storm=state.storm;
+    if(storm&&!state.replayAngle&&storm.phase!=='won'&&storm.phase!=='lost') {
+      if(!below) {
+        velocity.fill(0);
+        cut=null;
+      }
+      // A reverse dolly from the switch desk. The lens stays in the service
+      // lane, clear of both the roof and the chiller banks in foreground.
+      const {stage,remaining}=storm;
+      const next=storm.phase;
+      const u=storm.origin?1-remaining/storm.origin.duration:0;
+      const drop=next==='outage'?MathUtils.smoothstep(u,0,.53):next==='recovery'?1-MathUtils.smoothstep(u,0,1):0;
+      const approach=next==='warning'?MathUtils.smoothstep(u,.32,1):next==='brief'?0:1;
+      const endX=stage===1?-.51:stage===2?1.76:4.09;
+      const elapsed=storm.origin?storm.time-storm.origin.time:0;
+      // Track a full discharge on the middle front, then pull back along
+      // the live trench. Reduced motion keeps the original wide view.
+      const wheel=stage!==2||reduced?0:next==='warning'?MathUtils.smoothstep(u,.31,.98):
+        next==='decision'?1:next==='outage'?1-MathUtils.smoothstep(elapsed,2.36,4.61):0;
+      const eyeX=reduced?1.78:mix(mix(1.83,endX,approach)+drop*2.69,-.67,wheel);
+      const eyeY=reduced?1.43:mix(mix(1.69,.82,drop),1.52,wheel);
+      const aimX=reduced?-4.43:mix(mix(-5.04,endX-2.25,drop),-2.023,wheel);
+      const aimY=reduced?1.42:mix(mix(1.73,.616,drop),1.401,wheel);
+      const speed=!below||yaw===undefined||reduced||state.replaying?0:7;
+      camera.position.set(spring(0,camera.position.x,eyeX,dt,speed),spring(1,camera.position.y,eyeY,dt,speed),
+        spring(2,camera.position.z,mix(2.88,compact?1.17:1.84,wheel),dt,speed));
+      aim.set(spring(4,aim.x,aimX,dt,speed),spring(5,aim.y,aimY,dt,speed),
+        spring(6,aim.z,mix(1.164,4.31,wheel),dt,speed));
+      camera.fov=limit(((compact?83:56)-wheel*(compact?6:2))/state.zoom,compact?63:39,94);
+      camera.lookAt(aim);
+      camera.rotateY(orbitX*.73);
+      camera.rotateX(-orbitY*.73);
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      watchLevel=true;
+      yaw=0;
+      return !reduced&&(Math.abs(camera.position.x-eyeX)+Math.abs(aim.x-aimX)+Math.abs(aim.z-mix(1.164,4.31,wheel))>.006);
+    }
+    const fire = job.type==='fire';
+    const release=fire && state.step===1 && working;
+    const tx = (inspect??job.bay)*.8+.4;
+    const player = state.player/60;
+    const foot = state.lane/60;
+    const closing = moving ? MathUtils.smoothstep(state.progress,.74,.99) : Number(working);
+    const frequency = reduced||state.frozen||yaw===undefined||touring!==lastStation ? 0 : moving ? 15 : 10.5;
+    const t = reduced ? 0 : seconds;
+    let azimuth = compact ? .45 : .57;
+    let elevation = compact?.61:.627;
+    let frame = 6.24;
+    let fov = 36;
+    target.set(mix(player,tx,.49),1.16,foot*.43);
+    if(storm) {
+      const reveal=reduced?1:MathUtils.smoothstep(seconds-(state.restoredAt??seconds),0,3.1);
+      frame=mix(6.2,compact?11.7:9.1,reveal);
+      azimuth=mix(1.11,.42,reveal);
+      elevation=mix(.14,.68,reveal);
+      target.set(mix(-3.9,-.87,reveal),1.27,1.22);
+    } else if (state.grid) {
+      const grid=state.grid;
+      const blackout=grid.spin==null;
+      const final=grid.phase==='stable';
+      const rising=reduced?1:MathUtils.smoothstep(seconds-(state.restoredAt??seconds),0,3.6);
+      const power=final?rising:grid.power;
+      azimuth=compact?.61:mix(.28,.76,power);
+      elevation=blackout?.89:mix(.63,.47,power);
+      frame=compact?10.9:blackout?7.22:8.04;
+      fov=33;
+      target.set(blackout?-.68:mix(-1.8,.26,power),blackout?.36:mix(.59,1.22,power),1.35);
+      if(final) {
+        frame+=(compact?3.7:2.95)*rising;
+        elevation+=rising*.284;
+      }
+    } else if (touring) {
+      azimuth=.24;
+      elevation=.307;
+      frame=Math.max(height<540?7.49:6.15,5.85/camera.aspect);
+      target.set(stationTargets[station],1.84,-4.37);
+    } else if(state.sweep) {
+      const center=(state.sweep.first+2)*.8;
+      const track=compact||state.zoom>1.15?1:.41;
+      target.set(mix(center,tx,track),1.205,.017);
+      azimuth=.036;
+      elevation=.126;
+      frame=compact?4.03:height<520?3.74:3.28;
+      fov=57;
+    } else if (inspecting) {
+      azimuth=.29;
+      elevation=.235;
+      frame=3.3;
+      target.set(tx,1.19,0);
+    } else if (state.scan&&!moving&&!working) {
+      azimuth=.22;
+      elevation=.81;
+      frame=6.05;
+      target.set(mix(player,tx,.64),.69,.83);
+    } else if (moving || working) {
+      const reachY = {coolant:.83, thermal:1.18, power:1.08, fire:1.06}[job.type];
+      const lead = Math.sin(state.heading??0)*.23*(state.speed??0);
+      const action = fire ? job.target/60-.22 : tx;
+      target.x=mix(player+lead, action+(fire?.18:.145),closing);
+      target.y=mix(1.03,reachY,closing);
+      target.z=mix(foot*.78,fire?.66:.24,closing);
+      azimuth=mix(.44,-.42,closing);
+      elevation=mix(.457,job.type==='coolant'?.288:.17,closing);
+      frame=mix(4.13,fire?3.11:2.87,closing);
+      fov=mix(36,39,closing);
+      if (fire) {
+        azimuth=mix(.43,-.11,closing);
+        target.x-=.112*closing;
+        if(release&&!state.handsOn) {
+          const swing=phase==='work'?smoothRelease(state.progress):0;
+          const travel=tx-action;
+          const weight=mix(compact ? Math.min(.078,.26/(travel*state.zoom)) : .26,.995,swing);
+          target.x=mix(action,tx,weight);
+          target.y=mix(1.09,1.31,swing);
+          target.z=mix(.57,.17,swing);
+          frame=mix(compact?3.94:Math.max(3.31,2+travel*.5),3.69,swing);
+          azimuth=mix(-.19,.41,swing);
+          elevation=mix(.223,.256,swing);
+        }
+      }
+    } else if (end) {
+      frame=4.69;
+      target.y=1.07;
+    } else if (phase==='route') {
+      elevation=.75;
+      azimuth=.31;
+      const routeX=job.target/60;
+      const pickup=state.cartCharges ? (state.parked??state.player)/60 : player;
+      const a=Math.min(routeX,player,pickup);
+      const b=Math.max(routeX,player,pickup);
+      target.x=(a+b)/2;
+      target.z=1.38;
+      target.y=.68;
+      frame=Math.max(5.72,(b-a+1.7)/camera.aspect);
+    }
+    if (!storm && !inspecting && !touring && !moving && !working) {
+      const span=Math.abs(player-tx);
+      frame=Math.max(frame,(span*.83+1.42)/camera.aspect);
+    }
+    if (compact && !touring&&!state.sweep) frame=Math.max(frame,working||inspecting?4.56:6.4);
+    if (height<520 && !touring&&!state.sweep) frame=Math.max(frame,working||inspecting?4.15:6.45);
+    if(state.replaying&&!touring){
+      if(state.replayAngle===1){
+        target.set(player,.98,foot*.72);
+        azimuth=player< -4.5?.46:-.87;
+        elevation=.167;
+        frame=compact?4.1:3.18;
+        fov=41;
+        if(state.grid||storm)target.set(-5.9,1.08,.72);
+      }else if(state.replayAngle===2){
+        target.set(mix(player,tx,.54),.75,1.05);
+        azimuth=.31;
+        elevation=.976;
+        frame=Math.max(6.91,Math.abs(player-tx)/camera.aspect+1.25);
+        fov=28;
+      }
+    }
+    const shift=height<520?-.031:compact?.002:-.04;
+    const distance=frame/(2*Math.tan(fov*Math.PI/360))/state.zoom;
+    const hand = (working&&!reduced?.00165:.00052);
+    const shock = reduced?0:state.shock*state.shock;
+    azimuth+=orbitX+hand*(sin(t*.87)+sin(t*2.39)*.25);
+    const low=touring?.125:!working&&!inspecting&&!moving?.315:.125;
+    elevation=limit(elevation+orbitY+.0011*sin(1.43*t)+shock*.007*sin(t*26),low,1.29);
+    azimuth=limit(azimuth, -1.23, 1.23);
+    target.y+=limit(frame*shift,-.25,.16);
+    yaw=spring(0,yaw,azimuth,dt,frequency);
+    pitch=spring(1,pitch,elevation,dt,frequency);
+    radius=spring(2,radius,distance,dt,frequency);
+    focus=spring(3,focus,fov,dt,frequency);
+    aim.set(spring(4,aim.x,target.x,dt,frequency),spring(5,aim.y,target.y,dt,frequency),
+      spring(6,aim.z,target.z,dt,frequency));
+    camera.fov=focus;
+    camera.updateProjectionMatrix();
+    const rf=radius*Math.cos(pitch);
+    // Stay on the aisle side of the exit doors and the first gallery.
+    const lateral=limit(sin(yaw)*rf,-6.67-aim.x,8.79-aim.x);
+    camera.position.set(aim.x+lateral,aim.y+sin(pitch)*radius,
+      aim.z+Math.sqrt(Math.max(.001,rf*rf-lateral*lateral)));
+    camera.lookAt(aim);
+    camera.updateMatrixWorld();
+    lastStation=touring;
+    state.soundDistance=Math.hypot(job.bay*.8+.4-player,foot);
+    state.soundPan=limit(((job.bay*.8+.4-player)*Math.cos(yaw)+foot*sin(yaw))/3,-1,1);
+    return crossAisle(dt)||Math.abs(yaw-azimuth)+Math.abs(radius-distance)+Math.abs(pitch-elevation)+aim.distanceTo(target)>.012;
+  }
+
+  function project(x,y,z) {
+    ray.set(x,y,z).project(camera);
+    return [(ray.x+1)*width*.5,(1-ray.y)*height*.5,ray.z];
+  }
+  function onRack(x,y) {
+    ray.set(x/width*2-1,1-y/height*2,.5).unproject(camera).sub(camera.position);
+    if(ray.z>=0)return;
+    const f=-camera.position.z/ray.z;
+    const h=camera.position.y+f*ray.y;
+    if (h<0||h>2.22)return;
+    return Math.floor((camera.position.x+f*ray.x)/.8);
+  }
+  function onFloorTile(x,y) {
+    if(camera.position.z<=0)return;
+    ray.set(x/width*2-1,1-y/height*2,.5).unproject(camera).sub(camera.position);
+    if(ray.y>=0)return;
+    const d=(.007-camera.position.y)/ray.y;
+    return [camera.position.x+d*ray.x,camera.position.z+d*ray.z];
+  }
+  function orbit(dx,dy) {
+    orbitX=limit(orbitX-dx*3/width,-1.16,.86);
+    orbitY=limit(orbitY+dy*1.8/height,-.4,.55);
+  }
+  function home() {
+    orbitX=orbitY=0;
+    if(watchLevel)yaw=undefined;
+  }
+  return { camera, resize, follow, project, onRack, onFloorTile, orbit, home, transitioning:()=>Boolean(cut), watchLevel:()=>watchLevel };
+}
+
+function smoothRelease(progress) {
+  return MathUtils.smoothstep(progress, .025, .255);
+}

@@ -1,15 +1,19 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 
+const worker = await build({ entryPoints: ['game/press-worker.mjs'], bundle: true, write: false, minify: true });
 const [html, css, result] = await Promise.all([
   readFile('game/index.html', 'utf8'),
   readFile('game/panel.css', 'utf8'),
-  build({ entryPoints: ['game/main.mjs'], bundle: true, write: false, minify: true }),
+  build({
+    entryPoints: ['game/main.mjs'], bundle: true, write: false, minify: true, format:'esm',
+    loader: { '.bin':'dataurl' }, define: { __PRESS_SOURCE__: JSON.stringify(worker.outputFiles[0].text) },
+  }),
 ]);
 const standalone = html
   .replace('<link rel="stylesheet" href="./panel.css">', () => `<style>${css}</style>`)
-  .replace('<script type="module" src="./main.mjs"></script>', () => `<script>${result.outputFiles[0].text}</script>`);
-if (!standalone.includes('<style>') || !standalone.includes('<script>')) {
+  .replace('<script type="module" src="./main.mjs"></script>', () => `<script type="module">${result.outputFiles[0].text}</script>`);
+if (!standalone.includes('<style>') || !standalone.includes('<script type="module">')) {
   throw new Error('Missing inline resources. Check the script and stylesheet tags in game/index.html.');
 }
 await mkdir('dist', { recursive: true });

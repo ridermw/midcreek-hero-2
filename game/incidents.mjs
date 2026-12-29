@@ -1,0 +1,998 @@
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { seeded } from './fabrication.mjs';
+import { finishes, pressureAngle, stampUV } from './faceplates.mjs';
+import { createPlume, fireOutput } from './plume.mjs';
+import { createRipples } from './ripples.mjs';
+import { createJet } from './jet.mjs';
+
+const tau = Math.PI * 2;
+const { sin, cos, sqrt } = Math;
+const ramp = (a, b, x) => THREE.MathUtils.smoothstep(x, a, b);
+const steel = 0xc7d1d3, nickel = 0x91a2ab, copper = 0xdf9f54, black = 0x101b20;
+const enamel = 0x49606e, rubber = 0x25323a, white = 0xe6eae0, blue = 0x0aafac;
+const yellow = 0xffb51a, red = 0xf0391c, good = 0x50ffcd, bad = 0xff3215;
+
+function mount(parent, object, x = 0, y = 0, z = 0) {
+  object.position.set(x, y, z);
+  parent.add(object);
+  return object;
+}
+
+// Each mechanically rigid assembly stays one draw, including its trim and ink.
+class Assembly {
+  pieces = [];
+
+  add(geometry, paint, x, y, z, tile) {
+    const g = geometry.index ? geometry.toNonIndexed() : geometry;
+    g.translate(x, y, z);
+    const color = new THREE.Color(paint);
+    const tint = new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3);
+    for (let i = 0; i < tint.count; i++) tint.setXYZ(i, color.r, color.g, color.b);
+    if (!g.attributes.uv1) {
+      const metal = paint === steel || paint === nickel || paint === copper;
+      const finish = paint === steel ? 4 : metal ? 2 : paint === 0xffffff ? 3 :
+        paint === rubber || paint === black ? 0 : 1;
+      stampUV(g, tile ?? (metal ? 'alloy' : 'paint'), finish);
+    }
+    g.setAttribute('color', tint);
+    this.pieces.push(g);
+  }
+
+  box(color, x, y, z, w, h, d, bevel = 0, roll = 0, tile) {
+    const g = bevel ? new RoundedBoxGeometry(w, h, d, 1, bevel) : new THREE.BoxGeometry(w, h, d);
+    this.add(g.rotateZ(roll), color, x, y, z, tile);
+  }
+
+  label(name, x, y, z, w, h) {
+    this.add(new THREE.PlaneGeometry(w, h), 0xffffff, x, y, z, name);
+  }
+
+  cylinder(color, x, y, z, r, d, sides = 24, upright = false) {
+    const g = new THREE.CylinderGeometry(r, r, d, sides);
+    this.add(upright ? g : g.rotateX(tau / 4), color, x, y, z);
+  }
+
+  turned(color, x, y, z, profile, sides = 32) {
+    const points = profile.map(([radius, depth]) => new THREE.Vector2(radius, depth));
+    this.add(new THREE.LatheGeometry(points, sides).rotateX(tau/4), color, x, y, z);
+  }
+
+  disc(tile, x, y, z, r, sides, roll = 0) {
+    this.add(new THREE.CircleGeometry(r, sides).rotateZ(roll), 0xffffff, x, y, z, tile);
+  }
+
+  ring(color, x, y, z, r, section, sides = 40, segments = 6) {
+    this.add(new THREE.TorusGeometry(r, section, segments, sides), color, x, y, z);
+  }
+
+  hose(color, radius, points, sides = 8) {
+    const path = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
+    this.add(new THREE.TubeGeometry(path, points.length * 3, radius, sides), color, 0, 0, 0);
+  }
+
+  bolt(x, y, z, r = .015) {
+    this.turned(black,x,y,z,[[r*1.16,-r*.22],[r*.72,r*.16]],12);
+    this.turned(steel,x,y,z,[[r*.83,r*.1],[r*.83,r*.26],[r*.7,r*.4]],12);
+    this.disc('screw',x,y,z+r*.4,r*.705,12, x*4+y*11);
+  }
+
+  bolts(w, h, z, y = 0, r) {
+    for (const x of [-w,w]) for (const dy of [-h,h]) this.bolt(x, y+dy, z, r);
+  }
+
+  build(parent, material, ...position) {
+    const mesh = new THREE.Mesh(mergeGeometries(this.pieces), material);
+    mesh.receiveShadow = true;
+    return mount(parent, mesh, ...position);
+  }
+}
+
+function lamp(parent, kit, x, y, z, width, height) {
+  const material = new THREE.MeshBasicMaterial({ toneMapped:false, map:kit.finish.map });
+  const lens = new THREE.BoxGeometry(width, height, .006);
+  stampUV(lens,'lens',3);
+  mount(parent, new THREE.Mesh(lens, material), x, y, z);
+  return material.color;
+}
+
+// Bake the final pose once when a bay enters history. Animated parts such as
+// the rotor are added after this snapshot and remain live in the background.
+function parkable(parent, finish) {
+  const parts = parent.children.slice();
+  let parked;
+  return archive => {
+    if (archive && !parked) {
+      const batch = new Assembly();
+      for (const mesh of parts) {
+        mesh.updateMatrix();
+        const g = mesh.geometry.clone().applyMatrix4(mesh.matrix);
+        if (mesh.material === finish) batch.pieces.push(g);
+        else batch.add(g, mesh.material.color.clone().multiplyScalar(2), 0, 0, 0);
+      }
+      parked = batch.build(parent, finish);
+    }
+    if (parked) {
+      parked.visible = archive;
+      for (const mesh of parts) mesh.visible = !archive;
+    }
+  };
+}
+
+// Tileable, prefiltered turbulence. R/G are independent flows, B is finer
+// breakup and A is grit. No random numbers or texture uploads during playback.
+function turbulence() {
+  const random = seeded(9231);
+  const n = 128;
+  const bytes = new Uint8Array(n * n * 4);
+  const noise = new Float32Array(n * n);
+  for (let i = 0; i < noise.length; i++) noise[i] = random();
+  function octave(x, y, scale) {
+    const u = x / scale, v = y / scale, m = n / scale - 1;
+    const i = Math.floor(u), j = Math.floor(v);
+    const dx = ramp(0, 1, u - i), dy = ramp(0, 1, v - j);
+    const row = (j & m) * n, next = ((j + 1) & m) * n, k = (i + 1) & m;
+    return (noise[row + i] * (1 - dx) + noise[row + k] * dx) * (1 - dy)
+      + (noise[next + i] * (1 - dx) + noise[next + k] * dx) * dy;
+  }
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = (y * n + x) * 4;
+    const fine = .58 * octave(x, y, 4) + .28 * octave(x, y, 2) + .14 * random();
+    bytes[i] = 255 * (.52 * octave(x, y, 16) + .27 * octave(x, y, 8) + .21 * fine);
+    bytes[i + 1] = 255 * (.53 * octave(y, n - x, 16) + .28 * octave(y, n - x, 8) + .19 * fine);
+    bytes[i + 2] = 255 * fine;
+    bytes[i + 3] = 255 * random();
+  }
+  const map = new THREE.DataTexture(bytes, n, n);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.magFilter = THREE.LinearFilter;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.generateMipmaps = true;
+  map.needsUpdate = true;
+  return map;
+}
+
+const output = `
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+function film(parent, kit, w, h, x, y, z, fragmentShader, floor = false) {
+  const material = new THREE.ShaderMaterial({
+    depthWrite: false, transparent: true,
+    uniforms: { ...kit.flow, strength: { value: 1 }, wear: { value: 0 } },
+    vertexShader: `
+      varying vec2 p;
+      varying vec3 world;
+      void main(){
+        p = uv * 2. - 1.;
+        world = (modelMatrix * vec4(position, 1.)).xyz;
+        gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.);
+      }`,
+    fragmentShader: `
+      varying vec2 p;
+      varying vec3 world;
+      uniform sampler2D field;
+      uniform float clock, strength, wear;
+    ` + fragmentShader + output,
+  });
+  const mesh = mount(parent, new THREE.Mesh(new THREE.PlaneGeometry(w, h), material), x, y, z);
+  if (floor) mesh.rotation.x = -tau / 4;
+  mesh.renderOrder = 1;
+  return mesh;
+}
+
+// Projected velocity trails and rolling debris are instanced by family.
+function particles(parent, flow, capacity, vertex, fragment, order, additive = false) {
+  const geometry = new THREE.InstancedBufferGeometry();
+  const quad = new THREE.PlaneGeometry(2, 2);
+  geometry.setIndex(quad.index);
+  geometry.setAttribute('position', quad.attributes.position);
+  function stream(name) {
+    const attr = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
+    geometry.setAttribute(name, attr.setUsage(THREE.DynamicDrawUsage));
+    return attr;
+  }
+  const center = stream('center'), shape = stream('shape'), paint = stream('paint');
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, uniforms: flow,
+    blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    vertexShader: `
+      attribute vec4 center, shape, paint;
+      uniform float clock;
+      varying vec2 p;
+      varying vec4 tint;
+      varying float seed;
+      void main() {
+        p = position.xy;
+        seed = shape.w;
+        tint = paint;
+        vec4 point = modelViewMatrix * vec4(center.xyz, 1.);
+        ${vertex}
+        gl_Position = projectionMatrix * point;
+      }`,
+    fragmentShader: `
+      varying vec2 p;
+      varying vec4 tint;
+      varying float seed;
+      uniform sampler2D field;
+      uniform float clock;
+    ` + fragment + output,
+  });
+  const mesh = mount(parent, new THREE.Mesh(geometry, material));
+  mesh.renderOrder = order;
+  mesh.frustumCulled = false;
+  let count = 0;
+  return {
+    emit(x, y, z, radius, a, b, c, seed, color, alpha) {
+      if (count >= capacity || alpha <= 0 || radius <= 0) return;
+      center.setXYZW(count, x, y, z, radius);
+      shape.setXYZW(count, a, b, c, seed);
+      paint.setXYZW(count, color[0], color[1], color[2], alpha);
+      count++;
+    },
+    flush() {
+      mesh.visible = count > 0;
+      geometry.instanceCount = count;
+      if (count) center.needsUpdate = shape.needsUpdate = paint.needsUpdate = true;
+      count = 0;
+    },
+  };
+}
+
+const trail = `
+  vec2 motion = (modelViewMatrix * vec4(shape.xyz, 0.)).xy;
+  float d = length(motion);
+  vec2 axis = d > .00001 ? motion / d : vec2(0., 1.);
+  point.xy += vec2(axis.y, -axis.x) * center.w * p.x + axis * (d + center.w) * p.y;
+`;
+
+const vapor = `
+  float s = sin(shape.y), c = cos(shape.y);
+  point.xy += mat2(c,s,-s,c) * vec2(p.x,p.y * shape.x) * center.w;
+`;
+
+// Integrate three slices of a noisy sphere, packed into a single RGB sample.
+const smoke = `
+  void main() {
+    float r = dot(p,p);
+    if (r > 1.) discard;
+    vec2 uv = p * .31 + seed;
+    vec2 twist = texture2D(field, uv * .64 + clock * .035).rg - .5;
+    vec3 n = texture2D(field, uv + twist * .27 - vec2(0., clock * .056)).rgb;
+    vec3 depth = vec3(.64, .92, .64) - r + (n - .5)*1.23;
+    vec3 density = smoothstep(vec3(.01), vec3(.62), depth);
+    float column = dot(density, vec3(.51, .8, .54)) * (1.-smoothstep(.54,1.,r));
+    float light = .57 + .88*n.g + .43*(density.b - density.r) + .36*r;
+    gl_FragColor = vec4(tint.rgb * light, 1.-exp(-column*tint.a));
+`;
+
+const spark = `
+  void main() {
+    float r = max(0., 1. - dot(p,p));
+    gl_FragColor = vec4(tint.rgb, tint.a * r * r);
+`;
+
+const drop = `
+  void main() {
+    float r = dot(p,p);
+    float glint = smoothstep(.32,.92,1. - 2.1 * length(p + vec2(.32,.17)));
+    vec3 water = mix(tint.rgb, vec3(1.36,1.71,1.82), glint + smoothstep(.52,1.,r) * .32);
+    gl_FragColor = vec4(water, tint.a * (1. - smoothstep(.52,1.,r)));
+`;
+
+const spill = `
+  uniform sampler2D ripples;
+  #ifdef FLOOR_REFLECTION
+    uniform mat4 mirrorPose;
+    uniform sampler2D mirrorImage;
+  #endif
+  void main() {
+    vec2 q = p * vec2(1.08,-.7);
+    vec4 n = texture2D(field, q * .72 + .42);
+    vec2 d = q + (n.rg - .5) * .34;
+    float bank = min(length(d * vec2(.75,1.)), length((d+vec2(.45,-.02))*vec2(.66,1.))+.20);
+    bank = min(bank, length((d-vec2(.5,.08))*vec2(.85,1.))+.21);
+    bank += .083 * (n.b-.5) + .008 * n.a;
+    vec2 cell = q * 8.5;
+    vec4 jitter = textureLod(field, (floor(cell)*17.+.5)/128., 0.);
+    vec2 seed = fract(cell) - .5 + (jitter.rg-.5)*.78;
+    float bead = .021 * smoothstep(.65,1.,jitter.a) - length(seed)/8.5;
+    float edge = .46 - bank - .13*wear;
+    if (bank < .82 && jitter.a > .69) edge = max(edge, bead);
+    float aa = clamp(fwidth(bank),.0015,.015);
+    float mask = smoothstep(-aa,aa,edge);
+    mask *= 1.-smoothstep(.86,.99,max(abs(p.x),abs(p.y)));
+    vec2 rimNormal = vec2(dFdx(edge),dFdy(edge));
+    vec2 wind = texture2D(field,q*1.15+vec2(clock*.044,0.)).rg-.5;
+    if (mask < .001) discard;
+    vec2 surface = (texture2D(ripples,.5+q/vec2(2.16,1.4)).rg*255.-128.)/512.;
+    vec2 slope = surface + wind * (.008+.017*strength);
+    float rim = 1. - smoothstep(.0005,.005+aa,abs(edge-.005));
+    float meniscus = rim * smoothstep(.36,.74,n.g+.24*(n.b-.5));
+    slope += .088*meniscus*normalize(q+vec2(.001));
+    vec3 normal = normalize(vec3(slope.x, 1., slope.y));
+    vec3 eye = normalize(cameraPosition - world);
+    vec3 reflected = reflect(-eye, normal);
+    float fresnel = pow(1.-clamp(dot(normal,eye),0.,1.), 3.);
+    float gloss = .45 + .33*fresnel;
+    vec3 liquid = vec3(.018,.046,.061);
+    #ifdef FLOOR_REFLECTION
+      vec2 offset = world.xz + .46*slope;
+      vec4 projected = mirrorPose * vec4(offset.x,-offset.y,0.,1.);
+      vec2 uv = projected.xy / max(.001,projected.w);
+      vec3 hall = textureLod(mirrorImage,clamp(uv,.001,.999),.16+length(slope)*2.).rgb;
+      liquid = vec3(.003,.010,.014) + min(hall,vec3(3.))*vec3(.85,.965,1.);
+      gloss += .14;
+    #else
+      float panel = pow(abs(cos(reflected.x*7. + reflected.z*4.)), 92.);
+      liquid += vec3(.14,.19,.22)*(panel+fresnel);
+    #endif
+    float crest = smoothstep(.023,.125,length(slope));
+    float glint = meniscus * smoothstep(-.4,.88,rimNormal.y/max(.0001,length(rimNormal)));
+    liquid *= .54+.46*smoothstep(0.,aa+.01,edge);
+    liquid += vec3(.68,.91,1.)*(glint*.53+crest*crest*.48);
+    float opacity = gloss * (1.-wear*.5) + .18*rim + .15*crest;
+    gl_FragColor = vec4(liquid,mask*min(.94,opacity));
+`;
+
+const cyan = [.061,.33,.42], foam = [.54,.89,1.03];
+const gravity = 9.81;
+const flight = (h, vy) => (vy + sqrt(vy * vy + 2 * gravity * h)) / gravity;
+
+// A wet sole makes a travelling wave only when it plants, not every frame
+// while it is standing in the puddle. Keep the strike fixed in world space.
+function wetSteps(scene) {
+  const strikes = [new THREE.Vector4(0,0,0,0), new THREE.Vector4(0,0,0,0)];
+  const crew = scene.parent?.getObjectByName('Technician') ?? scene;
+  const shoes = crew.getObjectsByProperty('name', 'Boot');
+  const point = new THREE.Vector3();
+  let planted = 0, shift;
+  return (state, t, dt) => {
+    if (state.reduced || state !== shift) {
+      shift = state;
+      planted = 0;
+      for (const hit of strikes) hit.w = 0;
+    }
+    if (state.reduced || dt <= 0 || state.frozen || state.inspect != null || state.station != null) return strikes;
+    for (let i=0; i<strikes.length; i++) {
+      const hit = strikes[i];
+      if (t-hit.z > .72) hit.w = 0;
+      if (!state.wet) {
+        planted = 0;
+        continue;
+      }
+      const shoe = shoes[i];
+      if (shoe) shoe.localToWorld(point.set(0,0,.08));
+      else if (!i && !shoes.length && Number.isFinite(state.player+state.lane)) point.set(state.player/60, 0, state.lane/60);
+      else continue;
+      if (point.y > .026) planted &= ~(1 << i);
+      if (point.y < .012 && !(planted & (1 << i))) {
+        hit.set(point.x,point.z,t,state.wet);
+        planted |= 1 << i;
+      }
+    }
+    return strikes;
+  };
+}
+
+function splash(kit, hit, t, x, wear) {
+  const age = t-hit.z;
+  if (!hit.w || age > .23) return;
+  const dx = hit.x - x + .115, dz = hit.y - .715;
+  const bank = Math.min(Math.hypot(dx*.75,dz), Math.hypot((dx+.45)*.66,dz-.02)+.2,
+    Math.hypot((dx-.5)*.85,dz-.08)+.21);
+  if (bank > .52-.13*wear) return;
+  for (let i=0; i<24; i++) {
+    const { a, b, c } = kit.seeds[i];
+    const speed = .45+.76*c;
+    const height = .011+age*(speed-.5*gravity*age);
+    if (height < .01) continue;
+    const r = .074+age*(.24+.59*b);
+    kit.drops.emit(hit.x+r*cos(a*tau),height,hit.y+r*sin(a*tau),.003+.005*c,
+      .003*cos(a*tau),.006*(speed-gravity*age),.003*sin(a*tau),0,foam,.78*hit.w);
+  }
+}
+
+function spray(drops, x, t, impact, seeds, landing, jet) {
+  for (let i = 44; i < seeds.length; i++) {
+    const { a, b, c, d } = seeds[i];
+    const rebound = i >= 160;
+    let vx, vy, vz, age, size, sx = x, y = .46, z = .21;
+    let pressure=impact.speed;
+    if (rebound) {
+      sx += landing.x;
+      z = landing.y;
+      y = .009;
+      vx = cos(tau * a) * (.28 + b);
+      vz = sin(tau * a) * (.28 + b);
+      vy = .35 + .93 * c;
+      age = (t * gravity / (2 * vy) + d) % 1 * 2 * vy / gravity;
+      size = .002 + b * .004;
+    } else {
+      const spread = .22 + .52 * d;
+      age = (t * (2.56 + a * .6) + d) % 1 * impact.age;
+      pressure=jet.at(age);
+      vx = (-.35 + spread * (a - .5)) * pressure;
+      vy = (.44 + spread * (b - .5)) * pressure;
+      vz = (1.7 + spread * (c - .5)) * pressure;
+      size = .0014 + .0045 * c;
+    }
+    if(pressure<.04)continue;
+    const drag = .0035 * b;
+    const sway = .019 * age * sin(72 * (t - age));
+    drops.emit(sx + vx * age + sway, y + age * (vy - gravity * .5 * age), z + vz * age,
+      size * sqrt(pressure), vx * drag, (vy - gravity * age) * drag, vz * drag, 0,
+      rebound || b > .73 ? foam : cyan, Math.min(.9,pressure * .71));
+  }
+}
+
+function coolant(parent, kit) {
+  const valve = mount(parent, new THREE.Group(), 0, .63);
+  const body = new Assembly();
+  body.box(enamel, 0, 0, .071, .565, .504, .146, .019);
+  body.box(0x283a42, 0, 0, .145, .531, .476, .016, .008);
+  body.bolts(.242, .211, .155);
+  body.label('CHW', -.093, .196, .154, .207, .047);
+  body.label('vent', .121, .205, .154, .169, .035);
+  body.cylinder(nickel, -.206, .09, .155, .044, .017, 16);
+  body.hose(blue, .034, [[-.206,.09,.096],[-.206,.09,.16],[-.206,.065,.19],[-.167,0,.185],[0,0,.185]]);
+  body.hose(blue, .036, [[0,0,.181],[0,-.182,.181],[0,-.30,.166],[0,-.32,-.015]]);
+  body.cylinder(rubber, 0, 0, .159, .086, .02, 16);
+  body.cylinder(copper, 0, 0, .184, .081, .042, 8);
+  body.cylinder(copper, 0, 0, .207, .062, .012, 16);
+  body.cylinder(steel, 0, 0, .208, .042, .049, 6);
+  for (const dy of [-.125, -.214]) body.cylinder(steel, 0, dy, .181, .052, .048, 8, true);
+  body.cylinder(black, 0, -.17, .181, .045, .042, 16, true);
+  body.cylinder(rubber, .182, .101, .157, .081, .012, 32);
+  body.turned(nickel, .182, .101, .18, [[.076,-.02],[.076,.018]],40);
+  body.turned(steel, .182, .101, .19, [
+    [.076,.005],[.078,.009],[.077,.015],[.072,.019],[.069,.018],[.067,.013],
+  ],40);
+  body.turned(black, .182, .101, .202, [[.068,.003],[.065,.0005]],40);
+  body.disc('dial', .182, .101, .203, .066, 40);
+  const needle = new Assembly();
+  const tip = new THREE.BoxGeometry(.057,.006,.0015);
+  const p = tip.attributes.position;
+  for (let i=0; i<p.count; i++) if (p.getX(i)>0) p.setY(i,p.getY(i)*.23);
+  needle.add(tip, red, .0285, 0, 0);
+  needle.box(black, -.009, 0, 0, .014, .007, .002);
+  needle.cylinder(black, 0, 0, 0, .007, .006, 12);
+  needle.cylinder(steel, 0, 0, .003, .0037, .002, 10);
+  const gauge = needle.build(valve, kit.finish, .182, .101, .207);
+  body.box(nickel, .17, -.098, .156, .151, .059, .009, .004);
+  body.box(black, .17, -.098, .161, .134, .044, .008);
+  const status = lamp(valve, kit, .17, -.098, .167, .114, .026);
+  body.build(valve, kit.finish).castShadow = true;
+
+  const grip = new Assembly();
+  const arc = tau/48;
+  grip.add(new THREE.TorusGeometry(.109,.016,8,46,46*arc).rotateZ(13*arc), red, 0, 0, 0);
+  grip.add(new THREE.TorusGeometry(.109,.016,8,2,2*arc).rotateZ(11*arc), white, 0, 0, 0);
+  for (let i = 0; i < 5; i++) {
+    const a = tau * i / 5;
+    const spoke = new RoundedBoxGeometry(.024,.087,.018,1,.004);
+    const v = spoke.attributes.position;
+    for (let j=0; j<v.count; ++j) v.setX(j,v.getX(j)*(1-v.getY(j)*6));
+    grip.add(spoke.rotateZ(a),red,-.064*sin(a),.064*cos(a),0);
+  }
+  grip.cylinder(red, 0, 0, 0, .038, .034, 20);
+  grip.cylinder(black, 0, 0, .017, .028, .004, 16);
+  grip.cylinder(steel, 0, 0, .021, .024, .009, 6);
+  grip.cylinder(rubber, 0, 0, .026, .011, .002, 6);
+  const wheel = grip.build(valve, kit.finish, 0, 0, .241);
+  const collar = new Assembly();
+  collar.cylinder(blue, 0, 0, 0, .058, .072, 16, true);
+  for (const sign of [-1, 1]) {
+    collar.cylinder(nickel, 0, .03 * sign, 0, .06, .011, 16, true);
+    collar.cylinder(steel, .063 * sign, 0, .021, .013, .029, 6);
+  }
+  collar.box(steel, 0, 0, 0, .155, .046, .021, .005);
+  const seal = collar.build(valve, kit.finish, 0, -.17, .181);
+  const park = parkable(valve, kit.finish);
+  const slick = film(parent, kit, 2.16, 1.4, -.115, .007, .715, spill, true);
+  const water = slick.material.uniforms;
+  const reflection = kit.reflection;
+  slick.layers.set(1);
+  if (reflection) {
+    slick.material.defines.FLOOR_REFLECTION = 1;
+    water.mirrorPose = { value:reflection.matrix };
+    water.mirrorImage = { value:reflection.texture };
+    slick.onBeforeRender = renderer => {
+      water.mirrorImage.value = renderer.getRenderTarget()?.texture === reflection.texture ? null : reflection.texture;
+    };
+  }
+  const landing = new THREE.Vector2();
+  const jet=createJet(parent,kit.flow.clock,Boolean(reflection));
+  const ripples = createRipples();
+  const touch = new THREE.Vector4();
+  water.ripples = {value:ripples.map};
+  let center,previous=-1,drip=-1,shore;
+  function strike(x,z,amount,tap=false) {
+    const u=x-center,v=z-.715;
+    const bank=Math.min(Math.hypot(.75*u,v),Math.hypot(.66*(u+.45),v-.02)+.2,Math.hypot(.85*(u-.5),v-.08)+.21);
+    if(!(bank<shore))return false;
+    ripples.strike(u,v,amount);
+    if(tap)touch.set(x,z,previous,amount);
+    return true;
+  }
+  function animate({ state, bay, a, b, t, dt, x, errors, archive, alternate, bar = alternate ? 4.6 : 2.8, pressure: strain, reset }) {
+    if(reset||center!==x+slick.position.x||t<previous) {
+      center=x+slick.position.x;
+      ripples.reset();
+      previous=drip=-1;
+      touch.w=0;
+    }
+    const close = ramp(.18, .74, a);
+    const fit = ramp(.22, .74, b);
+    wheel.rotation.z = .49 - tau * 1.23 * close;
+    gauge.rotation.z = pressureAngle(bar * (1-close));
+    seal.position.z = .181 + (alternate ? .023 : .122) * (1 - fit);
+    seal.rotation.y = (alternate ? -.59 : 1.2) * (1 - fit);
+    seal.rotation.z = alternate ? -.18*(1-fit) : 0;
+    const pressure = (1 - ramp(.26, .83, a)) * (1 + .17 * strain) * sqrt(bar/2.8);
+    const impact=jet.update(t,pressure,state,bay);
+    const {range}=impact;
+    landing.set(-.35 * range, .21 + 1.7 * range);
+    water.strength.value = impact.speed;
+    water.wear.value = ramp(.25, 1, b) * (1 - .12 * errors);
+    shore=.46-.13*water.wear.value;
+    for (const hit of kit.strikes) {
+      if(hit.w&&hit.z>previous)strike(hit.x,hit.y,hit.w*1.5);
+      splash(kit,hit,t,x,water.wear.value);
+    }
+    if(touch.w)splash(kit,touch,t,x,water.wear.value);
+    if (a >= .83 && fit < .64 && impact.speed<.02) {
+      const age = Math.max(0,t%1.14-.18);
+      const fall = flight(.45,0);
+      if (age < fall) kit.drops.emit(x-age*.121, .46-.5*gravity*age*age, .23+age*.52,
+        .003+.007*ramp(0,.18,t%1.14), 0, -.004-.029*age, .001, 0, foam, .91);
+      else if(drip!==Math.floor(t/1.14)) {
+        drip=Math.floor(t/1.14);
+        ripples.strike(-fall*.121-slick.position.x,.23+fall*.52-slick.position.z,.42);
+      }
+    }
+    ripples.update(dt,landing.x-slick.position.x,landing.y-slick.position.z,impact.speed);
+    previous=t;
+    status.setHex(fit > .9 ? good : close > .85 ? yellow : bad);
+    if (pressure>0||impact.speed>0) {
+      kit.jet=jet;
+      spray(kit.drops, x, t, impact, kit.seeds, landing, jet);
+    }
+    park(archive);
+    seal.visible = !archive && (alternate || b > .18);
+  }
+  animate.strike=strike;
+  return animate;
+}
+
+const lint = `
+  void main() {
+    vec4 n = texture2D(field, p * .51);
+    float radius = length(p);
+    float dirt = n.r + n.g*.35 + .42*n.b + .18*radius - p.x*.095 - p.y*.22;
+    float clump = smoothstep(.84,1.14,dirt - strength*(.85 + n.r));
+    float fibre = texture2D(field, p * vec2(.61,2.3) + .12*n.r).a;
+    vec3 dust = vec3(.53,.405,.265) * (.13 + .92*fibre + n.b * .36);
+    float veil = wear * (.27+.17*radius) * smoothstep(.23,.32,radius);
+    float opacity = (clump + veil) * (1.-smoothstep(.91,.97,radius));
+    gl_FragColor = vec4(mix(dust,vec3(.109,.234,.28),wear),opacity);
+`;
+
+const specks = `
+  void main() {
+    vec4 n = texture2D(field,p*.54);
+    float debris = smoothstep(.68,.77,n.b)*n.a + smoothstep(.55,.83,n.r)*.37;
+    float edge = 1.-smoothstep(.44,.99,length(p));
+    gl_FragColor = vec4(vec3(.054,.032,.02), edge * debris * strength * (1.+.23*wear));
+`;
+
+const dirt = [.43,.31,.18], warm = [.81,.34,.089], draft = [.39,.69,.74];
+function airflow(kit, x, t, spin, heat, after) {
+  // Thermal plumes curl up the side rails. As the intake recovers, the same
+  // suspended motes turn inwards and accelerate into the swept blades.
+  for (let i=0; i<21; ++i) {
+    const { a, b, c } = kit.seeds[i];
+    const u = (t*(.69+.18*a)+c)%1;
+    const lane = i%3-1;
+    const w = 6.2*u+2.7*lane+1.31*t;
+    const dx = lane*.151+.033*sin(w)+.054*(a-.5);
+    const y = 1.69+.698*u;
+    const z = .202+.051*cos(w)+.13*u;
+    const fade = sin(Math.PI*u)*(1-ramp(.53,1.25,after));
+    if (spin < 1) kit.cloud.emit(x+dx,y,z,.029+.048*u,2.63,-.24*cos(w),0,
+      b,warm,.088*fade*(1-spin)*heat);
+    const radius = .112+.24*(1-u*u)+.072*b;
+    const turn = a*tau+2.4*u*u;
+    const vx = spin*(radius*cos(turn)-dx);
+    const vy = spin*(1.48+radius*sin(turn)-y);
+    const vz = spin*(.24+.55*(1-u*u)-z);
+    kit.sparks.emit(x+dx+vx,y+vy,z+vz,.003+.004*b,-.009*spin*sin(turn),.012-.009*spin,
+      -.046*spin*u,0,spin > .45 ? draft : warm,fade*(.39+.16*heat));
+  }
+}
+
+function thermal(parent, kit) {
+  const fan = mount(parent, new THREE.Group(), 0, 1.48);
+  const body = new Assembly();
+  body.box(enamel, 0, 0, .074, .608, .607, .156, .022);
+  body.box(nickel, 0, 0, .153, .585, .585, .015, .007);
+  body.cylinder(black, 0, 0, .164, .273, .014, 48);
+  body.ring(rubber, 0, 0, .181, .262, .021, 56);
+  body.ring(steel, 0, 0, .203, .26, .009, 56, 7);
+  for (const [r,n] of [[.089,32],[.132,36],[.176,44],[.218,48],[.25,52]]) {
+    body.ring(nickel, 0, 0, .219, r, .0037, n, 5);
+  }
+  for (const dir of [-1,1]) {
+    body.box(nickel, 0, 0, .225, .016, .719, .008, 0, dir*tau/8);
+    body.box(steel, 0, 0, .229, .004, .676, .002, 0, dir*tau/8);
+    for (const side of [-1,1]) body.cylinder(enamel, .248*side, .248*dir, .19, .018, .062, 8);
+  }
+  body.bolts(.248, .248, .229);
+  body.cylinder(rubber, 0, 0, .226, .066, .022, 32);
+  body.turned(steel, 0, 0, .232, [[.062,0],[.061,.005],[.058,.009],[.051,.008]]);
+  body.disc('hub', 0, 0, .2405, .052, 32);
+  for (const x of [-.036,.036]) body.bolt(x,0,.241,.0055);
+  body.cylinder(nickel, 0, 0, .243, .026, .007, 20);
+  body.cylinder(black, 0, 0, .248, .021, .008, 6);
+  body.cylinder(nickel, 0, 0, .252, .014, .0015, 6);
+  body.box(black, 0, -.32, .098, .477, .073, .134, .011);
+  body.label('AIR', -.127, -.327, .166, .161, .042);
+  body.box(nickel, .115, -.319, .165, .193, .032, .005);
+  body.build(fan, kit.finish).castShadow = true;
+  const status = lamp(fan, kit, .115, -.319, .168, .18, .02);
+  const park = parkable(fan, kit.finish);
+  const rotor = new Assembly();
+  const blade = new THREE.Shape();
+  blade.moveTo(.035, .008);
+  blade.bezierCurveTo(.072,.064, .117,.137, .202,.122);
+  blade.bezierCurveTo(.219,.104, .234,.045, .234,.011);
+  blade.bezierCurveTo(.118,.067, .123,-.011, .035,-.03);
+  blade.closePath();
+  const vane = new THREE.ExtrudeGeometry(blade, {
+    depth:.007, curveSegments:7, bevelSegments:1, bevelThickness:.003, bevelSize:.002,
+  });
+  const { position, uv } = vane.attributes;
+  for (let i=0; i<uv.count; ++i) uv.setXY(i,(position.getX(i)-.03)/.21,(position.getY(i)+.04)/.19);
+  vane.rotateX(-.16);
+  for (let i=0; i<7; ++i) rotor.add(vane.clone().rotateZ(tau*i/7), i ? 0xa9c2c7 : blue, 0, 0, 0);
+  const wheel = rotor.build(fan, kit.finish, 0, 0, .192);
+  const filter = film(fan, kit, .51, .51, 0, 0, .21, lint);
+  const cartridge = new Assembly();
+  for (const s of [-1,1]) {
+    cartridge.box(nickel, s*.258, 0, 0, .021, .5, .024);
+    cartridge.box(steel, 0, s*.256, 0, .538, .023, .024);
+  }
+  const paper = new THREE.PlaneGeometry(.497,.49,34,1);
+  const folds = paper.attributes.position;
+  for (let i=0; i<folds.count; ++i) folds.setZ(i,(i%35)%2 ? .008 : -.006);
+  const pleats = paper.toNonIndexed();
+  pleats.computeVertexNormals();
+  cartridge.add(pleats,0xb59c79,0,0,0);
+  for (const s of [-1,1]) cartridge.box(nickel,0,s*.102,.011,.505,.006,.005);
+  cartridge.bolts(.256,.253,.012,0,.009);
+  cartridge.box(yellow,0,-.23,.025,.163,.036,.033,.006);
+  cartridge.box(rubber,0,-.23,.042,.115,.021,.004,0,0,'grip');
+  const drawer = cartridge.build(fan,kit.finish,0,0,.263);
+  const residue = film(parent, kit, 1.05, .59, 0, .006, .451, specks, true);
+  return ({ state, bay, a, b, t, dt, x, errors, reduced, archive, alternate, pressure, after }) => {
+    const clear = ramp(.17, .8, a), spin = ramp(.23, .84, b);
+    // The mesh is pooled by fault type; the unwrapped angle belongs to the bay.
+    if (!state.replaying) {
+      const fans = state.rackFans ??= {};
+      const speed = (1 - clear) * (1.54 + 1.12*sin(6*t)) + spin * 11;
+      fans[bay] = (fans[bay] ?? 0) - dt * speed;
+    }
+    wheel.rotation.z = state.rackFans?.[bay] ?? 0;
+    drawer.visible = alternate && clear<1;
+    drawer.position.y = -.39*clear;
+    drawer.position.z = .263+.095*clear;
+    drawer.rotation.x = -.26*clear;
+    filter.visible = (!alternate && clear < 1) || spin > 0 && !reduced && !archive;
+    filter.material.uniforms.strength.value = clear;
+    filter.material.uniforms.wear.value = spin;
+    residue.visible = clear > 0;
+    residue.material.uniforms.strength.value = .68 * clear;
+    residue.material.uniforms.wear.value = errors;
+    status.setHex(spin > .68 ? good : clear > .92 ? yellow : bad);
+    park(archive);
+    if (!archive && after < 1.25) airflow(kit,x,t,spin,1+.46*pressure,after);
+    if (!alternate && !reduced && clear > 0 && a < 1) for (let i = 0; i < 31; i++) {
+      const { a: side, b: depth, c } = kit.seeds[i];
+      const u = (a - .15 - c*.46)*2.45;
+      if (u < 0 || u > 1) continue;
+      kit.cloud.emit(x+(side-.5)*(.41+u*.48), 1.54+.12*c-1.48*u*u, .25+u*depth*.52,
+        .014+.042*u, .88, 3*u, 0, c, dirt, .59*(1-u));
+    }
+  };
+}
+
+function power(parent, kit) {
+  const panel = mount(parent, new THREE.Group(), 0, 1.16);
+  const box = new Assembly();
+  box.box(enamel, 0, 0, .076, .571, .555, .158, .02);
+  box.box(white, 0, .073, .156, .55, .374, .029, .014);
+  box.bolts(.244,.157,.17,.073);
+  box.box(rubber, 0, .049, .174, .238, .273, .023, .01);
+  for (const dir of [-1,1]) {
+    box.box(nickel, .068*dir, .049, .187, .033, .236, .01);
+    box.box(black, .068*dir, .049, .192, .023, .202, .006);
+    for (const side of [-1,1]) {
+      box.disc('screw', .068*dir, .049+.11*side, .1925, .0064, 8);
+      box.box(0xb2c2c9, .011*side, .049+.08*dir, .186, .029, .005, .002, 0, -.58*dir*side);
+    }
+    box.box(black, .055*dir, .258, .165, .074, .022, .01);
+    box.hose(dir < 0 ? rubber : 0xbf581e, .022, [
+      [.148*dir,.24,.09],[.148*dir,.336,.09],[.198*dir,.396,.052],[.198*dir,.4,-.012],
+    ]);
+    box.cylinder(nickel, .148*dir, .286, .09, .035, .034, 8, true);
+    box.cylinder(rubber, .148*dir, .305, .09, .028, .011, 12, true);
+  }
+  box.label('ATS', -.18, .164, .172, .101, .043);
+  box.label('feeds', 0, .211, .172, .205, .043);
+  box.box(black, .174, -.022, .172, .083, .12, .005);
+  box.label('voltage', .174, -.022, .175, .083, .12);
+  box.box(nickel, .174, .109, .172, .102, .096, .005);
+  box.box(black, .174, .109, .174, .093, .087, .008);
+  box.label('vent', -.182, -.051, .172, .098, .029);
+  const feed = lamp(panel, kit, .174, .109, .179, .071, .061);
+  const pilotA=lamp(panel,kit,-.055,.26,.172,.062,.012);
+  const pilotB=lamp(panel,kit,.055,.26,.172,.062,.012);
+  const lever = new Assembly();
+  for (const sign of [-1,1]) {
+    lever.box(steel, sign*.068, 0, .033, .023, .027, .083, .004);
+    lever.box(rubber, 0, sign*.026, .072, .143, .003, .024, 0, 0, 'grip');
+    lever.disc('screw', sign*.084, 0, .096, .007, 10);
+  }
+  lever.box(yellow, 0, 0, .072, .205, .053, .047, .009);
+  for (let i = -3; i <= 3; i++) lever.box(rubber, i*.021, 0, .095, .01, .034, .005, 0, 0, 'grip');
+  const handle = lever.build(panel, kit.finish, 0, .05, .181);
+
+  box.box(0x293945, 0, -.19, .162, .548, .134, .057, .009);
+  box.box(black, -.065, -.156, .191, .354, .023, .004);
+  box.label('LINK', .186, -.145, .191, .089, .027);
+  for (let i=0; i<8; i++) {
+    const x = -.219 + .044*i;
+    box.box(nickel, x, -.204, .191, .041, .045, .009);
+    box.box(black, x, -.205, .196, .034, .032, .007);
+    box.label('jack', x, -.205, .2, .034, .028);
+    if (i % 3 !== 1) continue;
+    const cable = i === 4 ? yellow : blue;
+    box.box(cable, x, -.206, .203, .027, .027, .031);
+    box.box(rubber, x, -.202, .219, .019, .017, .009);
+    box.hose(cable, .008, [[x,-.21,.214],[x,-.254,.241],[x-.056,-.378,.173],[-.245,-.313,.084]], 6);
+  }
+  box.turned(steel, .187, -.199, .192, [[.046,-.003],[.046,.009],[.043,.014],[.035,.015],[.034,.009]],24);
+  box.build(panel, kit.finish).castShadow = true;
+  const cap = new Assembly();
+  cap.turned(rubber, 0, 0, 0, [[.034,-.018],[.034,.011],[.031,.0145]],20);
+  cap.disc('boot', 0, 0, .0145, .031, 20);
+  const button = cap.build(panel, new THREE.MeshBasicMaterial({
+    toneMapped:false, map:kit.finish.map, vertexColors:true,
+  }), .187, -.199, .219);
+  const led = new Assembly();
+  for (let i=0; i<8; i++) led.box(white, -.219+i*.044, -.156, .194, .03, .014, .006, 0, 0, 'lens');
+  const ports = led.build(panel, new THREE.MeshBasicMaterial({color:good, toneMapped:false, map:kit.finish.map}));
+  const park = parkable(panel, kit.finish);
+  const singe = film(panel, kit, .165, .085, -.146, .221, .173, specks);
+  return ({ a, b, errors, archive, alternate }) => {
+    const transfer = ramp(.31,.62,a);
+    pilotA.setHex(alternate ? good : bad);
+    pilotB.setHex(alternate ? bad : good);
+    handle.rotation.x = (alternate?-1:1) * (-.85 + transfer * 1.76);
+    feed.setHex(transfer < .72 ? bad : good);
+    button.position.z = .219 - .014 * (ramp(.25,.43,b)-ramp(.52,.67,b));
+    button.material.color.setHex(b > .41 ? good : transfer > .72 ? yellow : 0x344351);
+    const count = Math.ceil(8 * ramp(.42, .9, b));
+    ports.geometry.setDrawRange(0, count * ports.geometry.attributes.position.count / 8);
+    singe.material.uniforms.wear.value = errors;
+    park(archive);
+  };
+}
+
+
+const scorch = `
+  void main() {
+    vec4 n = texture2D(field,p * vec2(.97,.43));
+    float edge = abs(p.x + .19*(n.r-.5)) + .19*p.y;
+    float soot = 1.-smoothstep(.23,.91,edge+.16*(n.b-.5));
+    soot *= (1.-smoothstep(.53,.97,abs(p.y))) * (1.-smoothstep(.88,.99,abs(p.x)));
+    float sootDensity = smoothstep(.26,.62,n.r*.8+n.b*.29);
+    gl_FragColor = vec4(vec3(.032,.014,.006)*n.a, min(.9,soot*(.64+.36*sootDensity+.045*wear)));
+`;
+
+function remote(parent, kit) {
+  const stand = mount(parent, new THREE.Group());
+  const body = new Assembly();
+  body.box(black, 0, .014, .342, .474, .028, .378, .011);
+  body.box(nickel, 0, .036, .342, .439, .032, .351, .009);
+  for (const x of [-.184,.184]) for (const z of [.2,.484]) body.cylinder(steel,x,.056,z,.014,.009,6,true);
+  body.box(enamel, 0, .498, .334, .144, .942, .123, .013);
+  body.box(yellow, 0, .834, .334, .151, .068, .132, .007);
+  body.hose(rubber, .018, [[.116,1.017,.32],[.103,.848,.305],[.061,.559,.29],[.068,.03,.311]]);
+  body.box(enamel, 0, 1.139, .36, .434, .391, .198, .022);
+  body.box(red, 0, 1.139, .451, .414, .356, .039, .013);
+  body.box(0x354550, 0, 1.123, .468, .378, .302, .024, .008);
+  body.bolts(.167, .124, .481, 1.124);
+  body.box(nickel, -.049, 1.221, .481, .165, .054, .004);
+  body.label('agent', -.049, 1.221, .4835, .158, .049);
+  body.box(black, .079, 1.22, .481, .09, .048, .006);
+  body.label('CUT', -.115, 1.113, .481, .083, .038);
+  body.label('GAS', .115, 1.113, .481, .083, .038);
+  body.turned(nickel, 0, 1.113, .481, [[.074,-.002],[.074,.006],[.069,.011],[.053,.012]]);
+  body.turned(yellow, 0, 1.113, .49, [[.067,-.001],[.066,.006],[.061,.009],[.051,.008],[.05,.003]]);
+  body.cylinder(black, 0, 1.113, .489, .053, .018, 24);
+  for (let i=0; i<=4; ++i) {
+    const a = tau*i/16;
+    body.box(black, .059*sin(a), 1.113+.059*cos(a), .4985, .004, i%4 ? .006 : .012, .002, 0, -a);
+  }
+  for (const sign of [-1,1]) {
+    body.box(red, .19*sign, 1.107, .488, .025, .205, .087, .012);
+    body.box(steel, .19*sign, 1.11, .535, .026, .123, .017, .007);
+    body.box(nickel, .19*sign, 1.11, .544, .014, .065, .002, 0, 0, 'grip');
+    for (const dy of [-.046,.046]) body.disc('screw',.19*sign,1.11+dy,.544,.006,10);
+  }
+  body.build(stand, kit.finish).castShadow = true;
+  const status = lamp(stand, kit, .079, 1.22, .485, .076, .035);
+  const plunger = new Assembly();
+  plunger.cylinder(black, 0, 0, -.017, .033, .04);
+  plunger.turned(red, 0, 0, 0, [
+    [.038,-.014],[.047,-.014],[.05,-.009],[.05,.01],[.047,.016],[.041,.017],[.037,.014],
+  ]);
+  plunger.cylinder(0xd42614, 0, 0, 0, .039, .029, 28);
+  for (let i=0; i<12; ++i) {
+    const a = i*tau/12;
+    plunger.box(0xa3281c, -.05*sin(a), .05*cos(a), 0, .005, .002, .017, 0, a);
+  }
+  plunger.box(0xa3281c, 0, 0, .014, .024, .062, .006, 0, 0, 'grip');
+  plunger.box(white, 0, 0, .017, .006, .053, .004);
+  for (const sign of [-1,1]) plunger.box(white, .005*sign, .022, .017, .004, .015, .003, 0, .75*sign);
+  const button = plunger.build(stand, kit.finish, 0, 1.113, .521);
+  const park = parkable(stand, kit.finish);
+  return (target, a, b, archive) => {
+    if (target != null) stand.position.x = target / 60 - .23 - parent.position.x;
+    button.rotation.z = -tau/4 * ramp(.24,.47,a);
+    button.position.z = .522 - .023*ramp(.13,.25,b);
+    status.setHex(b > .26 ? good : a > .44 ? yellow : bad);
+    park(archive);
+  };
+}
+
+const orange = [1.35,.18,.024], gold = [2.9,1.04,.065];
+
+function cinders(kit, x, t, heat) {
+  if (heat<=0)return;
+  for (let i=0; i<24; i++) {
+    const { a, b, c } = kit.seeds[i];
+    const age = (t*(.71+a*.4)+c)%1;
+    kit.sparks.emit(x+(a-.5)*.57+.123*sin(b*9+age*5), .74+heat*age*1.78, .31+b*.138,
+      .004+.007*c, .012*sin(b*9+age*5), .023*a, 0, 0, gold, .94*(1-age)*heat);
+  }
+}
+
+function fire(parent, kit) {
+  const operate = remote(parent, kit);
+  const plume = createPlume(parent,kit.compact,Boolean(kit.reflection));
+  const body = new Assembly();
+  body.box(black, 0, .703, .091, .557, .37, .154, .013);
+  for (let i=0; i<8; i++) {
+    body.box(0x3a2e27, .013*sin(i*11), .561+.041*i, .168, .516, .025, .012, .004, sin(i)*.023);
+  }
+  for (let i=0; i<5; ++i) {
+    const x = .094*(i-2);
+    body.hose(i===2 ? 0x71381f : rubber, .011, [
+      [x,.532,.148],[x+.021,.41,.195],[x+.061,.38-.031*i,.154],[x+.082,.28,.016],
+    ]);
+  }
+  body.bolts(.25,.146,.175,.703);
+  for (const sign of [-1,1]) {
+    const x = .19 * sign;
+    body.hose(copper, .022, [[x,2.038,-.012],[x,2.077,.173],[x,2.056,.249],[x,2.006,.25]]);
+    body.cylinder(nickel, x, 2.022, .25, .04, .04, 8, true);
+    body.cylinder(yellow, x, 1.996, .25, .044, .014, 16, true);
+  }
+  body.build(parent, kit.finish);
+  const port = lamp(parent, kit, 0, .857, .179, .297, .009);
+  const burn = film(parent, kit, .691, 1.8, 0, 1.109, .046, scorch);
+  const char = film(parent, kit, 1.33, .77, 0, .006, .467, specks, true);
+  return ({ a, b, t, x, errors, pressure, target, after, archive }) => {
+    operate(target, a, b, archive);
+    const isolation = ramp(.34,.52,a);
+    port.setHex(isolation > .6 ? 0x191816 : bad);
+    burn.material.uniforms.wear.value = char.material.uniforms.wear.value = errors;
+    const release = b + after/1.5;
+    const output = fireOutput(a,b,pressure,t);
+    kit.plume = plume(t,output,release);
+    cinders(kit,x,t,output.heat);
+  };
+}
+
+const stations = { coolant, thermal, power, fire };
+const points = { coolant:.63, thermal:1.48, power:1.16, fire:1.12 };
+const locked = [.11,1.71,1.32], inspection = [.04,.65,1.23];
+
+export function createIncidents(scene, reflection, compact) {
+  const group = mount(scene, new THREE.Group());
+  const flow = { field: { value: turbulence() }, clock: { value: 0 } };
+  const random = seeded(4771);
+  const steps = wetSteps(scene);
+  const kit = {
+    finish: finishes(), flow, reflection, compact,
+    seeds: Array.from({length:232}, () => ({a:random(), b:random(), c:random(), d:random()})),
+    cloud: particles(group, flow, 64, vapor, smoke, 2),
+    sparks: particles(group, flow, 32, trail, spark, 4, true),
+    drops: particles(group, flow, 280, trail, drop, 5),
+  };
+  const layers = [kit.cloud, kit.sparks, kit.drops];
+  const pool = [];
+  let lastTime = 0, lastShift, held=false, lastStep=-1;
+
+  function splashAt(x,z,amount=1.47,tap=false) {
+    if(held)return false;
+    return pool.some(p=>p.root.visible&&p.animate.strike?.(x,z,amount,tap));
+  }
+
+  function update(state, job, time, dt) {
+    const reduced = state.reduced;
+    const t = reduced ? 1.25 : time;
+    const delta = reduced ? 0 : Math.min(dt, Math.max(0, time - lastTime));
+    const reset=lastShift!==state||time<lastTime||held!==reduced;
+    lastShift=state;
+    held=reduced;
+    lastTime = time;
+    flow.clock.value = t;
+    kit.jet=null;
+    kit.plume = null;
+    kit.strikes = steps(state,t,delta);
+    const done = state.phase === 'clear' || state.phase === 'done';
+    const progress = state.phase === 'work' ? state.progress : 0;
+    for (const part of pool) part.root.visible = false;
+
+    // A completed bay keeps its physical repair as well as its residue. Pool
+    // by type rather than by bay so shuffled shifts don't accumulate models.
+    function show(item, active) {
+      const { type, bay } = item;
+      let part = pool.find(p => p.type === type && !p.root.visible);
+      if (!part) {
+        const root = mount(group, new THREE.Group());
+        part = { type, root, animate:stations[type](root, kit) };
+        pool.push(part);
+      }
+      const x = (bay*48+24)/60;
+      const fixed = !active || done;
+      part.root.visible = true;
+      part.root.position.x = x;
+      if (!fixed) part.restored = null;
+      else part.restored ??= active ? state.restoredAt ?? time : -Infinity;
+      part.animate({
+        state, bay, x, t, dt:delta, reduced, reset, target:item.target, alternate:item.alternate, archive:!active,
+        bar:item.sample?.target,
+        a:fixed || state.step ? 1 : progress,
+        b:fixed ? 1 : state.step ? progress : 0,
+        after:fixed ? reduced ? Infinity : Math.max(0, time-part.restored) : 0,
+        errors:Math.min(4, item.errors ?? state.jobErrors ?? 0),
+        pressure:active ? state.pressure ?? 0 : 0,
+      });
+      if (!fixed && (state.scan || state.precision || state.shock > 0)) {
+        const remote = type === 'fire';
+        const tint = state.precision ? locked : state.scan ? inspection : orange;
+        const intensity = state.precision || state.scan ? .28 : .31*state.shock;
+        kit.sparks.emit(remote ? item.target/60-.23 : x, points[type], remote ? .54 : .259,
+          remote ? .177 : .303, 0, 0, 0, 0, tint, intensity);
+      }
+    }
+    for (const item of state.history ?? []) if (item.bay !== job.bay) show(item, false);
+    show(job, true);
+    const p=state.patrol;
+    const step=p?Math.floor(p.distance/.68):-1;
+    if(p&&step>0&&step!==lastStep&&p.speed>.1){
+      const side=step%2?.11:-.11;
+      splashAt(p.x+side*cos(p.yaw)+.15*p.vx,p.z+side*sin(p.yaw)+.15*p.vz,.92,true);
+    }
+    lastStep=step;
+    for (const layer of layers) layer.flush();
+  }
+  return { update, splashAt, get plume(){return kit.plume}, get jet(){return kit.jet} };
+}

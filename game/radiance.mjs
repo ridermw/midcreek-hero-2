@@ -1,0 +1,260 @@
+import { Data3DTexture, HalfFloatType, LinearFilter, ShaderChunk, Vector3 } from 'three';
+import bytes from './hall-light.bin?url&inline';
+import { fittingHeight, floorField, westSun } from './lighting-layout.mjs';
+
+// Integrate the incident L2 coefficients against the cosine hemisphere of
+// the shaded surface. The seven padded slabs are packed on the depth axis.
+const probeShader = `
+  uniform highp sampler3D hallSH;
+  uniform sampler2D tubes;
+  uniform sampler2D rackEmitters;
+  uniform float bounceGain;
+  uniform vec3 windowLight, sunlight;
+  uniform vec3 shoulders, trolley;
+  #ifdef ACCESS_FLOOR
+    uniform sampler2D floorLight;
+  #endif
+
+  // Project a finite receiver onto the rack face and the wire tray. The
+  // penumbra widens with the distance between blocker and receiver.
+  float openRun(vec3 p,vec3 toLight) {
+    float edge=max(max(-4.8-p.x,p.x-8.),.4-abs(p.x-2.8));
+    float cover=1.-smoothstep(-.19,.21,edge);
+    float plane=p.z<-.56?-1.13:0.;
+    float t=(plane-p.z)/(toLight.z+1.e-5);
+    float frame=0.;
+    if(t>0. && t<1.) {
+      float at=p.y+t*toLight.y;
+      frame=1.-smoothstep(2.18-.22*t,2.24+.22*t,at);
+    }
+    float tray=0.;
+    if(p.y<2.96 && toLight.y>.01){
+      float f=(2.925-p.y)/toLight.y;
+      tray=1.-smoothstep(.14,.26+.23*f,abs(p.z+toLight.z*f+.8));
+    }
+    return 1.-cover*max(frame,.79*tray);
+  }
+
+  // Soft projected silhouettes of the moving crew and cart. The main
+  // shadow map supplies the fine foot, caster and hand self-shadow detail.
+  float silhouette(vec3 toBlocker,float radius,vec3 line,float invSquare,float spread) {
+    float f=clamp(dot(toBlocker,line)*invSquare,0.,1.);
+    vec3 miss=toBlocker-line*f;
+    float width=radius+spread*f;
+    return smoothstep(.025,.18,f)*(1.-smoothstep(.22,1.,dot(miss,miss)/(width*width)));
+  }
+  float movingShade(vec3 p,vec3 line,float invSquare,float spread) {
+    float crew=silhouette(shoulders-p,.301,line,invSquare,spread);
+    float cart=silhouette(trolley-p,.476,line,invSquare,spread);
+    return 1.-max(crew,cart)*.77;
+  }
+
+  vec3 fixture(vec2 address) {
+    return texture2D(tubes,address).rgb*12.;
+  }
+
+  vec3 aisleTransfer(vec3 p,vec3 n) {
+    if(p.z<-.13||p.z>2.15||p.x< -5.02||p.x>8.22||p.y>2.36)return vec3(0.);
+    // One measured cluster per three trays, including the vertical rail.
+    vec2 uv=vec2((p.x+4.8)/12.8,(p.y-.17)/1.869);
+    float row=fract(uv.x*16.);
+    float gap=smoothstep(.0,.19,min(row,1.-row))+.29;
+    float falloff=1./(1.+p.z*p.z*9.);
+    float reach=1.-smoothstep(1.23,2.15,p.z);
+    float incidence=.26+.37*max(0.,n.z)+max(0.,n.y*(1.-.3*p.y)-n.z);
+    return texture2D(rackEmitters,uv).rgb*gap*falloff*reach*incidence*vec3(.26,.17,.24);
+  }
+
+  float floorContacts(vec3 p) {
+    if(p.y>.09)return 1.;
+    vec2 z=p.xz;
+    float end=min(abs(p.x+4.81),abs(p.x-8.01));
+    float gap=min(abs(p.x-2.4),abs(p.x-3.2));
+    float post=length(vec2(min(end,gap),p.z-.36));
+    vec2 leg=abs(z-vec2(2.77,-.53))-vec2(.205,.194);
+    float feet=length(leg);
+    float caseD=length(max(abs(z-vec2(-4.17,3.239))-vec2(.318,.22),0.));
+    float machine=length(max(abs(vec2(min(abs(p.x-.21),min(abs(abs(p.x-.21)-4.),
+      abs(abs(p.x-.21)-7.))),p.z-4.4))-vec2(.86,.382),0.));
+    float corner=min(min(feet,post),min(caseD,machine));
+    float contact=.58*exp(-13.*corner)+.26*exp(-3.9*machine)+.14*exp(-5.*caseD);
+    return 1.-contact*(1.-smoothstep(.0,.09,p.y));
+  }
+
+  // Light cast through the upper and lower glazing on the west wall.
+  float glazing(vec3 p) {
+    float run=max(0.,p.x+7.62);
+    vec2 hit=p.yz+vec2(${westSun[1]},${westSun[2]})*run;
+    float blur=.014+.006*run;
+    vec2 r=abs(hit-vec2(3.44,1.));
+    vec2 c=abs(hit-vec2(4.55,.655));
+    float clear=min(.415-r.x,1.44-r.y);
+    clear=max(clear,min(.356-c.x,1.78-c.y));
+    clear=max(clear,min(.629-abs(hit.x-3.225),.944-abs(hit.y+1.5)));
+    clear=max(clear,min(1.586-abs(hit.x-2.27),.944-abs(hit.y+3.5)));
+    float frame=min(abs(hit.y-.5),abs(hit.y+3.5))-.05;
+    float cable=max(abs(hit.x-3.74)-.18,abs(hit.y+.846)-.37);
+    return smoothstep(-blur,blur,min(clear,min(frame,cable)));
+  }
+
+  vec3 daylight(vec3 p,vec3 n) {
+    vec3 line=vec3(-1.,.47,-.29);
+    float run=max(0.,p.x+7.62);
+    vec2 hit=p.yz+line.yz*run;
+    float blur=.03+.046*run;
+    float sill=mix(.63,2.54,smoothstep(-2.5-blur,-2.5+blur,hit.y));
+    sill=mix(sill,2.97,smoothstep(-.5-blur,-.5+blur,hit.y));
+    float inside=smoothstep(sill-blur,sill+blur,hit.x)*(1.-smoothstep(3.91-blur,3.91+blur,hit.x));
+    inside*=smoothstep(-4.5-blur,-4.5+blur,hit.y)*(1.-smoothstep(2.5-blur,2.5+blur,hit.y));
+    float crown=smoothstep(4.14-blur,4.14+blur,hit.x)*(1.-smoothstep(4.96-blur,4.96+blur,hit.x));
+    inside+=crown*smoothstep(-1.19-blur,-1.19+blur,hit.y)*(1.-smoothstep(2.5-blur,2.5+blur,hit.y));
+    float frame=smoothstep(0.,.073+blur,abs(fract(hit.y)-.5));
+    float cover=openRun(p,line*run);
+    return windowLight*inside*mix(.69,1.,frame)*cover*max(0.,dot(n,normalize(line)));
+  }
+
+  // Integrate the long axis of each 312 mm diffuser row. For a point at
+  // perpendicular distance r, the integral of (r^2 + x^2)^-2 is pi/2r^3.
+  vec3 rowIrradiance(vec3 p,vec3 n) {
+    float height=${fittingHeight}-p.y;
+    if(height<=.0)return vec3(0.);
+    float u=(p.x+9.6)/19.68;
+    float bounds=smoothstep(-8.6,-6.24,p.x)*(1.-smoothstep(8.7,10.42,p.x));
+    #ifdef ACCESS_FLOOR
+      vec2 plane=clamp((p.xz-vec2(${floorField.x},${floorField.z}))/vec2(${floorField.span},${floorField.depth}),.002,.998);
+    #endif
+    vec3 total=vec3(0.);
+    for(int k=0;k<5;k++) {
+      float z=float(k-2)*2.32;
+      vec3 line=vec3(0.,height,z-p.z);
+      float invSquare=1./(dot(line,line)+.123);
+      #ifdef ACCESS_FLOOR
+        vec2 tab=vec2(plane.x,(plane.y+float(k))*.2);
+        float energy=texture2D(floorLight,tab).r*.125*max(0.,dot(n,line)/height);
+      #else
+        float cosNL=dot(n,line)*sqrt(invSquare);
+        // The ends of the run still illuminate a surface facing down the aisle.
+        float along=.48*abs(n.x);
+        float projected=.5*(cosNL+sqrt(cosNL*cosNL+along*along));
+        float energy=.49*height*projected*invSquare*openRun(p,line);
+      #endif
+      total+=fixture(vec2(u,(float(k)+.5)*.2))*energy*movingShade(p,line,invSquare,1.04);
+    }
+    return total*mix(.59,1.,bounds);
+  }
+
+  vec3 diffuseTransfer(vec3 position,vec3 normal) {
+    vec3 pitch=vec3(16.3/22.,3.66/6.,10.82/15.);
+    vec3 p=(position+normal*pitch*.39-vec3(-7.15,.127,-5.17))/pitch;
+    vec3 q=(clamp(p,vec3(0.),vec3(22.,6.,15.))+vec3(.5,.5,1.5))/vec3(23.,7.,126.);
+    vec4 a=texture(hallSH,q);
+    vec4 b=texture(hallSH,q+vec3(0.,0.,1./7.));
+    vec4 c=texture(hallSH,q+vec3(0.,0.,2./7.));
+    vec4 d=texture(hallSH,q+vec3(0.,0.,3./7.));
+    vec4 e=texture(hallSH,q+vec3(0.,0.,4./7.));
+    vec4 f=texture(hallSH,q+vec3(0.,0.,5./7.));
+    vec3 g=texture(hallSH,q+vec3(0.,0.,6./7.)).xyz;
+    vec3 sh0=.886227*a.rgb;
+    mat3 first=mat3(c.yzw,vec3(a.w,b.xy),vec3(b.zw,c.x));
+    vec3 sh1=1.023327*(first*normal);
+    vec3 xy=normal.x*normal.y*d.rgb, yz=normal.y*normal.z*vec3(d.w,e.xy);
+    vec3 xz=normal.x*normal.z*f.yzw;
+    vec3 sh2=.858086*(xy+xz+yz);
+    vec3 squares=normal*normal;
+    sh2+=.247708*(3.*squares.z-1.)*vec3(e.zw,f.x)+.429043*(squares.x-squares.y)*g;
+    return max(vec3(0.),sh0+sh1+sh2);
+  }
+
+  // The probe captures the enclosure, but a luminaire is only a few metres
+  // from a hard hat. Intersect the reflected ray with the actual diffuser
+  // plane, broadening the footprint as the microfacet lobe widens.
+  vec3 lightingStrips(vec3 site, vec3 reflected, float roughness) {
+    float climb=${fittingHeight}-site.y;
+    if(reflected.y<.02 || climb<.02) return vec3(0.);
+    vec2 hit=site.xz+reflected.xz*(climb/reflected.y);
+    float run=clamp(floor((hit.x+9.6)/3.28),0.,5.);
+    vec2 center=vec2(run*3.28-8.07,2.32*clamp(round(hit.y/2.32),-2.,2.));
+    float blur=.035+roughness*roughness*climb/max(.15,reflected.y);
+    vec2 distanceToEdge=abs(hit-center)-vec2(1.51,.149);
+    vec2 extent=vec2(1.)-smoothstep(vec2(-blur),vec2(blur),distanceToEdge);
+    float inside=smoothstep(-7.6,-7.35,hit.x)*(1.-smoothstep(9.43,9.72,hit.x));
+    float area=.153/(.153+blur);
+    vec2 sampleAt=vec2((run+.5)/6.,center.y/11.6+.5);
+    float visible=openRun(site,vec3(hit.x-site.x,climb,hit.y-site.z));
+    return fixture(sampleAt)*(extent.x*extent.y*inside*area*visible);
+  }
+`;
+
+const localLights=ShaderChunk.lights_fragment_begin.replace(
+  'getPointLightInfo( pointLight, geometryPosition, directLight );',`
+    getPointLightInfo( pointLight, geometryPosition, directLight );
+    if(directLight.visible) {
+      vec3 toFault=(vec4(pointLight.position-geometryPosition,0.)*viewMatrix).xyz;
+      float sq=dot(toFault,toFault);
+      float clear=movingShade(sampleSite,toFault,1./max(.001,sq),.26);
+      directLight.color*=clear;
+    }`).replace('getDirectionalLightInfo( directionalLight, directLight );',`
+    getDirectionalLightInfo( directionalLight, directLight );
+    #if UNROLLED_LOOP_INDEX == 0
+      directLight.color+=sunlight*glazing(sampleSite);
+    #endif`);
+
+export function indirectLight(scene,ceiling,cabinets) {
+  const source=atob(bytes.slice(bytes.indexOf(',')+1));
+  const array=Uint8Array.from(source,c=>c.charCodeAt(0));
+  if(array.length!==23*7*126*8)throw Error('Unexpected hall probe layout');
+  const texture=new Data3DTexture(new Uint16Array(array.buffer),23,7,126);
+  texture.type=HalfFloatType;
+  texture.minFilter=texture.magFilter=LinearFilter;
+  texture.needsUpdate=true;
+  const gain={value:1};
+  const shoulders=new Vector3(),trolley=new Vector3();
+  const windowLight=new Vector3();
+  const sunlight=new Vector3();
+  const vest=scene.getObjectByName('High visibility vest');
+  const cart=scene.getObjectByName('Field cart');
+  const touched=new Set();
+  scene.traverse(({material})=>{
+    if(!material?.isMeshStandardMaterial||touched.has(material))return;
+    touched.add(material);
+    // Preserve each asset's surface treatment and the original shader key.
+    const before=material.onBeforeCompile;
+    const cache=material.customProgramCacheKey();
+    material.customProgramCacheKey=()=>cache+'-hall-irradiance';
+    material.onBeforeCompile=(shader,renderer)=>{
+      before.call(material,shader,renderer);
+      shader.uniforms.hallSH={value:texture};
+      shader.uniforms.tubes={value:ceiling.radiance};
+      shader.uniforms.rackEmitters={value:cabinets.light};
+      shader.uniforms.windowLight={value:windowLight};
+      shader.uniforms.sunlight={value:sunlight};
+      shader.uniforms.bounceGain=gain;
+      shader.uniforms.shoulders={value:shoulders};
+      shader.uniforms.trolley={value:trolley};
+      shader.fragmentShader=probeShader+shader.fragmentShader.replace('#include <lights_fragment_begin>',`
+        vec3 sampleSite=cameraPosition-(vec4(vViewPosition,0.)*viewMatrix).xyz;
+        ${localLights}`).replace('#include <lights_fragment_end>',`
+        vec3 worldN=inverseTransformDirection(geometryNormal,viewMatrix);
+        irradiance+=bounceGain*diffuseTransfer(sampleSite,worldN);
+        irradiance+=sqrt(bounceGain)*1.045*rowIrradiance(sampleSite,worldN);
+        irradiance+=daylight(sampleSite,worldN)+aisleTransfer(sampleSite,worldN);
+        float baseContact=floorContacts(sampleSite);
+        irradiance*=baseContact;
+        reflectedLight.directDiffuse*=baseContact;
+        vec3 rayOut=reflect(normalize(sampleSite-cameraPosition),worldN);
+        radiance+=bounceGain*lightingStrips(sampleSite,rayOut,material.roughness);
+        #include <lights_fragment_end>`);
+    };
+  });
+  return (level,state)=>{
+    gain.value=level;
+    const storm=state.storm;
+    const sun=storm?.rain??(state.grid?.85:.37);
+    const flash=state.reduced?0:storm?.flash??0;
+    const evening=storm||state.grid?0:Math.max(0,1-state.index*.36);
+    sunlight.set(8.2,5.14,2.92).multiplyScalar(evening);
+    windowLight.set(.54-.34*sun+flash*3.6,.57-.29*sun+flash*4.2,.62-.17*sun+flash*5.1);
+    vest.localToWorld(shoulders.set(0,.34,0));
+    cart.localToWorld(trolley.set(0,.57,0));
+  };
+}

@@ -1,0 +1,1906 @@
+import * as T from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { dock, pose, stride, travel } from './motion.mjs';
+import { seeded } from './fabrication.mjs';
+
+// All lengths are metres. Bones point down -Y; the technician looks along +Z.
+const { sin, cos, PI, atan2, sqrt, hypot, min, max } = Math;
+const tau = 2 * PI;
+const v = (x=0,y=0,z=0) => new T.Vector3(x,y,z);
+const up = v(0,1,0);
+const rot = (x=0,y=0,z=0) => new T.Quaternion().setFromEuler(new T.Euler(x,y,z,'YXZ'));
+const clamp = T.MathUtils.clamp;
+const lerp = T.MathUtils.lerp;
+const ease = (a,b,t) => T.MathUtils.smoothstep(t,a,b);
+const turn = a => atan2(sin(a), cos(a));
+const sides = [-1,1];
+const samples = (n,fn) => Array.from({length:n},(_,i)=>fn(i));
+const ankle = .095, thigh = .423, shin = .409, arm = .299, forearm = .253;
+
+// A one-row ORM swatch book lets painted metal, glass beads, leather and
+// cloth live in one indexed mesh per bone, without flattening their finishes.
+const finishes = [[.87,0],[.57,0],[.33,.09],[.29,.73],[.68,.04],[.38,.2],
+  [.61,0],[.49,0],[.29,0]];
+const swatches = new T.DataTexture(Uint8Array.from(finishes.flatMap(
+  ([rough,metal]) => [255,rough*255,metal*255,255])),finishes.length,1);
+swatches.needsUpdate = true;
+const surface = new T.MeshStandardMaterial({
+  vertexColors:true, metalness:1, roughness:1, roughnessMap:swatches, metalnessMap:swatches,
+});
+// The swatch U is constant within each part. Anchor the weave and wear to the
+// local cut of the fabric so it travels with the arm, not the camera.
+surface.onBeforeCompile=function(shader) {
+  shader.uniforms.regard={value:this.userData.regard??v()};
+  shader.vertexShader='varying vec4 grainAt; varying float textile; uniform vec3 regard;\n'+shader.vertexShader
+    .replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      textile=floor(uv.x*${finishes.length}.);
+      // On the eye mesh V holds each lid's signed travel to the closed arc.
+      transformed.y+=regard.z*uv.y;
+      grainAt=vec4(transformed,uv.y);
+    `);
+  shader.fragmentShader=`
+    varying vec4 grainAt;
+    varying float textile;
+    uniform vec3 regard;
+    float fiberHash(vec2 n){
+      vec3 f=fract(vec3(n.xyx)*vec3(.1031,.1467,.11369));
+      f+=dot(f,f.yzx+31.71);
+      return fract((f.x+f.y)*f.z);
+    }
+    float clothNoise(vec2 p){
+      vec2 i=floor(p), u=smoothstep(vec2(0.),vec2(1.),fract(p));
+      return mix(mix(fiberHash(i),fiberHash(i+vec2(1,0)),u.x),
+                 mix(fiberHash(i+vec2(0,1)),fiberHash(i+1.),u.x),u.y);
+    }
+    `+shader.fragmentShader.replace('#include <color_fragment>',`
+      #include <color_fragment>
+      vec2 pattern=vec2(grainAt.x+grainAt.z*.638,grainAt.y-grainAt.z*.34);
+      vec2 twill=pattern*337.;
+      float fleck=clothNoise(twill)-.5;
+      float rubbed=clothNoise(pattern*29.+31.2);
+      float dirt=clothNoise(pattern*12.-17.);
+      float cloth=1.-step(.5,textile);
+      float leather=1.-step(.5,abs(textile-1.));
+      float tape=1.-step(.5,abs(textile-5.));
+      float weave=sin((twill.x+twill.y*.5)*6.28)*sin((twill.y-twill.x*.32)*6.28);
+      weave*=1.-smoothstep(.18,.58,length(fwidth(twill)));
+      float seam=sin(pattern.y*157.+pattern.x*39.+4.5*dirt+.3*rubbed);
+      float valley=pow(max(0.,seam),4.)*smoothstep(.13,.8,dirt);
+      float crease=cloth*(.09*seam-.26*valley);
+      float drape=(rubbed-.54)*.17+fleck*.27+.09*weave+crease;
+      float glint=0.;
+      float relief=0.;
+      float nap=0.;
+      if(textile<5.5) {
+        diffuseColor.rgb*=1.+drape*(.17+.8*cloth+.4*leather);
+        diffuseColor.rgb*=1.-(.07+cloth*.12+leather*.19)*pow(1.-dirt,2.);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.205,.163,.106),
+          smoothstep(.7,.86,dirt)*(.066*cloth+.175*leather));
+        float scuff=leather*grainAt.w*smoothstep(.52,.81,rubbed+.22*fleck);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.59,.33,.145),.41*scuff);
+        if(leather>.5 && grainAt.w>0.) {
+          // Crushed grain and shallow wrinkles where the leather pulls
+          // across the knuckles. The wear mask follows the cut of the glove.
+          float tension=grainAt.y+grainAt.x*.36+.005*rubbed+.0013*fleck;
+          float wrinkle=smoothstep(.74,1.,cos(tension*921.))*(1.-rubbed);
+          float napGrain=clothNoise(pattern*865.)-.5;
+          nap=grainAt.w;
+          diffuseColor.rgb*=.95+nap*(.25*fleck+.23*napGrain-.35*wrinkle);
+          relief=nap*(.063*napGrain+.043*fleck-.074*wrinkle);
+        }
+        if(abs(textile-4.)<.5 && grainAt.w<-.5) {
+          // The knit is measured in the unbent cuff, not in world space.
+          float rib=atan(grainAt.x,grainAt.z)*96.;
+          float row=(grainAt.w+1.)*2920.;
+          float knit=sin(rib+.7*sin(row))*(1.-smoothstep(1.4,4.,fwidth(rib)));
+          float yarn=cos(row)*(1.-smoothstep(1.4,4.,fwidth(row)));
+          nap=.83;
+          diffuseColor.rgb*=1.+.16*knit+.084*yarn+.29*fleck;
+          relief=.039*knit+.022*yarn;
+        }
+      } else if(textile<6.5) {
+        // Follow the circumference of the jaw or the narrower forearm.
+        float forearm=1.-step(0.,grainAt.w);
+        vec2 skin=vec2(atan(grainAt.x,grainAt.z)*mix(.086,.036,forearm),grainAt.y);
+        vec2 pores=skin*990.;
+        float grain=clothNoise(pores)-.5;
+        float detail=1.-smoothstep(.3,1.2,length(fwidth(pores)));
+        diffuseColor.rgb*=1.+.054*fleck+detail*(.14+.24*abs(grainAt.w))*grain;
+        relief=.042*grain*detail;
+        if(forearm>.5) {
+          float warmth=clothNoise(skin*62.)-.5;
+          float speck=smoothstep(.84,.99,clothNoise(skin*412.));
+          float vessel=skin.x+.006*sin(skin.y*44.)+.0013*warmth+.0003*fleck;
+          float vein=1.-smoothstep(.0004,.004,min(abs(vessel-.012),abs(vessel-.042+.07*skin.y)));
+          vein*=smoothstep(.083,.143,-skin.y)*(1.-smoothstep(.189,.218,-skin.y));
+          // Sparse, fine hair. Fade out before the strand width drops below a pixel.
+          vec2 field=vec2(skin.x+skin.y*.34,skin.y)*vec2(435.,162.);
+          float seed=fiberHash(floor(field));
+          vec2 uv=fract(field)-.5;
+          float curl=.21*uv.y*uv.y+uv.y*(seed-.76);
+          float hair=1.-smoothstep(.008,.112,abs(uv.x+curl+.97*(seed-.81)));
+          hair*=smoothstep(.62,.88,seed)*(1.-smoothstep(.04,.42,abs(uv.y)));
+          hair*=1.-smoothstep(.14,.66,length(fwidth(field)));
+          diffuseColor.rgb*=vec3(.89,.96,1.)+vec3(.074,.142,.17)*warmth+
+            vec3(.051,.089,.112)*(rubbed-.5)-vec3(.15,.21,.25)*speck-
+            vec3(.126,.05,.025)*vein-.234*hair;
+        }
+      } else if(textile<7.5) {
+        float strand=grainAt.w*1960.+sin(grainAt.y*67.);
+        float detail=1.-smoothstep(.55,3.,fwidth(strand));
+        diffuseColor.rgb*=1.+detail*(.24*sin(strand)+.19*sin(strand*.53))+.28*fleck;
+      } else {
+        vec2 eye=vec2(grainAt.x-sign(grainAt.x)*.0324,grainAt.y-.0003)-regard.xy;
+        float r=length(eye), blur=clamp(fwidth(r),.00012,.002);
+        vec3 iris=mix(vec3(.215,.102,.04),vec3(.033,.017,.011),smoothstep(.0033,.0053,r));
+        iris*=.99+.32*fleck-36.*eye.y;
+        iris=mix(vec3(.009,.008,.006),iris,smoothstep(.0025-blur,.0025+blur,r));
+        diffuseColor.rgb*=mix(iris,vec3(1.),smoothstep(.0055-blur,.0055+blur,r));
+        glint=1.-smoothstep(.0008-blur,.0008+blur,length(eye-vec2(.0016,.0019)));
+      }
+    `).replace('#include <roughnessmap_fragment>',`
+      #include <roughnessmap_fragment>
+      roughnessFactor=clamp(roughnessFactor+.115*fleck+.12*(rubbed-.46)+.17*nap,.14,.98);
+    `).replace('#include <normal_fragment_maps>',`
+      #include <normal_fragment_maps>
+      vec3 slope=vec3(dFdx(relief),dFdy(relief),0.);
+      normal=normalize(normal-slope+normal*dot(slope,normal));
+    `).replace('#include <opaque_fragment>',`
+      float grazing=1.-max(0.,dot(normal, normalize(vViewPosition)));
+      outgoingLight+=pow(grazing,3.5)*(.083*cloth+.029*leather)*vec3(.69,.74,.77);
+      outgoingLight+=diffuseColor.rgb*tape*(.16+.21*rubbed);
+      if(abs(textile-6.)<.5) {
+        vec3 wrap=vec3(.24,.145,.104)+vec3(.4,.17,.08)*grazing*grazing;
+        outgoingLight+=reflectedLight.indirectDiffuse*wrap;
+      }
+      outgoingLight+=nap*pow(grazing,3.)*vec3(.033,.024,.016);
+      if(abs(textile-7.)<.5) outgoingLight+=pow(grazing,3.)*vec3(.033,.021,.015);
+      outgoingLight+=glint*.62;
+      #include <opaque_fragment>`);
+};
+const leather = c => [c,1], enamel = c => [c,2], steel = c => [c,3];
+const rubber = [0x202832,4], tape = [0xe7f1df,5], alloy = steel(0xb5bfcc);
+const navy = 0x294668, indigo = 0x294d70, denim = 0x35618b, seam = 0x587da0;
+const amber = enamel(0xffb11c), coral = enamel(0xf35a20), mint = enamel(0x22ccbd);
+const tan = leather(0x895332), hide = leather(0x613924), brass = steel(0xe8b75b);
+
+function group(parent,name) {
+  const node = new T.Group();
+  node.name = name;
+  parent.add(node);
+  return node;
+}
+
+function sheet(points, indices) {
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position',new T.Float32BufferAttribute(points,3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+// Cross-sections run bottom to top: [height, half width, half depth, Z,
+// X, bias fold]. Small asymmetric folds break the silhouette at flex points.
+function loft(rows,n,power) {
+  const points = [], indices = [];
+  const round = x => Math.sign(x)*Math.abs(x)**power;
+  rows.forEach(([y,w,d,z=0,x=0,fold=0],j) => {
+    for (let i=0;i<n;i++) {
+      const a = tau*i/n;
+      points.push(x+round(sin(a))*w+fold*.21*sin(3*a), y+fold*sin(a+.8),
+        z+round(cos(a))*d+fold*.17*sin(a*4));
+      const k = j*n+i, l = j*n+(i+1)%n;
+      if (j) indices.push(k-n,l-n,k,l-n,l,k);
+    }
+  });
+  for (const side of sides) {
+    const row = side<0 ? 0 : rows.length-1;
+    const start = points.length/3;
+    points.push(...points.slice(row*n*3,(row+1)*n*3));
+    for (let i=1;i<n-1;i++) {
+      if (side<0) indices.push(start,start+i+1,start+i);
+      else indices.push(start,start+i,start+i+1);
+    }
+  }
+  return sheet(points,indices);
+}
+
+class Parts {
+  pieces = [];
+
+  add(paint,g,x=0,y=0,z=0,q) {
+    if (q) g.applyQuaternion(q);
+    if (x || y || z) g.translate(x,y,z);
+    const [rgb,finish] = Array.isArray(paint) ? paint : [paint,0];
+    const count = g.attributes.position.count;
+    if (!g.index) g.setIndex(Array.from({length:count},(_,i)=>i));
+    const color = new T.Color(rgb);
+    const colors = new Float32Array(count*3), uv = new Float32Array(count*2);
+    for (let i=0;i<count;i++) {
+      color.toArray(colors,i*3);
+      uv[i*2] = (finish+.5)/finishes.length;
+    }
+    g.setAttribute('color',new T.BufferAttribute(colors,3));
+    g.setAttribute('uv',new T.BufferAttribute(uv,2));
+    this.pieces.push(g);
+    return g;
+  }
+
+  // A shaped panel shares its edge loops and normals. The optional vertex
+  // tint is in linear light; swatch V can carry a skin mask or strand coordinate.
+  panel(c,rows,wrap=false,seal=false) {
+    const n=rows[0].length, points=[], indices=[];
+    for(const [j,row] of rows.entries()) for(const [i,[x,y,z]] of row.entries()) {
+      points.push(x,y,z);
+      if(j && (wrap || i<n-1)) {
+        const a=j*n+i, b=j*n+(i+1)%n;
+        indices.push(a-n,b-n,a,b-n,b,a);
+      }
+    }
+    if(seal) {
+      const end=(rows.length-1)*n;
+      for(let i=1;i<n-1;i++)indices.push(0,i+1,i,end,end+i,end+i+1);
+    }
+    const {color,uv}=this.add(c,sheet(points,indices)).attributes;
+    let i=0;
+    for(const row of rows) for(const [,,,tint=1,detail=0] of row) {
+      const [r,g,b]=Array.isArray(tint) ? tint : [tint,tint,tint];
+      color.setXYZ(i,color.getX(i)*r,color.getY(i)*g,color.getZ(i)*b);
+      uv.setY(i++,detail);
+    }
+  }
+
+  box(c,x,y,z,w,h,d,r=0,q) {
+    this.add(c,r ? new RoundedBoxGeometry(w,h,d,1,r) : new T.BoxGeometry(w,h,d),x,y,z,q);
+  }
+
+  oval(c,x,y,z,w,h,d,q,n=10) {
+    this.add(c,new T.SphereGeometry(1,n,Math.ceil(n*.6)).scale(w,h,d),x,y,z,q);
+  }
+
+  shell(c,rows,n=14,power=1,x=0,y=0,z=0,q) {
+    this.add(c,loft(rows,n,power),x,y,z,q);
+  }
+
+  bar(c,r,a,b,n=8) {
+    const axis = v(...b).sub(v(...a));
+    const center = v(...a).add(v(...b)).multiplyScalar(.5);
+    this.add(c,new T.CylinderGeometry(r,r,axis.length(),n),center.x,center.y,center.z,
+      new T.Quaternion().setFromUnitVectors(up,axis.normalize()));
+  }
+
+  wire(c,r,path,steps=path.length*2) {
+    this.add(c,new T.TubeGeometry(new T.CatmullRomCurve3(path.map(p=>v(...p))),steps,r,5));
+  }
+
+  loop(c,x,y,z,r,t,q) {
+    this.add(c,new T.TorusGeometry(r,t,6,22),x,y,z,q);
+  }
+
+  strip(c,pairs) {
+    const indices = [];
+    for (let i=2;i<pairs.length;i+=2) indices.push(i-2,i-1,i,i-1,i+1,i);
+    this.add(c,sheet(pairs.flat(),indices));
+  }
+}
+
+function part(parent,name,build,cast=true,material=surface) {
+  const parts = new Parts();
+  build(parts);
+  const mesh = new T.Mesh(mergeGeometries(parts.pieces),material);
+  mesh.name = name;
+  mesh.castShadow = cast;
+  mesh.receiveShadow = !material.transparent;
+  parent.add(mesh);
+  return mesh;
+}
+
+function vest(p) {
+  const lime = 0xc4d928, edge = 0xe5762a;
+  const profile = [
+    [.052,.17,.121,0,.004,.75],[.068,.177,.128,0,.005],
+    [.077,.172,.122,.001,.002,.76],[.088,.175,.125,.001,-.003,1.06],
+    [.095,.173,.124,.001,-.004],[.14,.163,.116,0,-.006],
+    [.152,.161,.114,0,-.004,.79],[.166,.165,.119,0,.006,1.08],
+    [.184,.16,.114,0,.007],[.229,.162,.116,0,.003],
+    [.241,.164,.118,.001,.003],[.256,.16,.116,.003,-.007,.82],
+    [.284,.17,.125,.006,-.013],[.32,.178,.134,.009,.008],
+    [.369,.185,.138,.01,.005],[.411,.185,.131,.009,.002],
+    [.462,.176,.111,.004,.001],[.493,.154,.093,0,0],
+    [.512,.124,.081,0,0],[.522,.079,.072,0,0],
+  ];
+  // Sample the same crumpled surface for the tape, neckline and binding.
+  // Chords across a curved chest let the safety yellow show through.
+  function cut([y,w,d,z,fold,shade=1],a,lift=0) {
+    const round=x=>Math.sign(x)*Math.abs(x)**.88;
+    const ripple=sin(a)*cos(4*a+23*y);
+    const radius=lift+fold*.29*ripple;
+    return [(w+radius)*round(sin(a)),y+fold*(.68*sin(a)+.29*sin(3*a)),
+      z+(d+radius)*round(cos(a)),shade*(1+.062*ripple)];
+  }
+  const band=(row,lift)=>samples(24,i=>cut(row,tau*i/24,lift));
+  p.panel(lime,profile.map(row=>band(row,0)),true,true);
+  for(const [i,color] of [[0,edge],[4,tape],[8,tape]]) {
+    p.panel(color,profile.slice(i,i+2).map(row=>band(row,.0016)),true);
+  }
+  const chest=profile.slice(12);
+  const opening=[.009,.085,.21,.283,.41,.523,.667,1.2];
+  p.panel(navy,chest.map((r,j)=>samples(9,i=>cut(r,(i/4-1)*opening[j],.0025))));
+  for (const s of sides) {
+    const strap=[];
+    for (const front of [1,-1]) {
+      const across=(r,a)=>cut(r,front>0?a:PI-a,.004);
+      const tapeRows=profile.slice(9,18).map(r=>samples(3,i=>across(r,.711*s+(i-1)*.164)));
+      tapeRows.push(samples(3,i=>across(profile[18],1.03*s+(i-1)*.252)));
+      const armhole=[1.44,1.17,1.01,.99,1.02,1.16,1.47];
+      const binding=armhole.map((a,j)=>sides.map(t=>across(chest[j],s*a+t*.041)));
+      if(front<0) {
+        strap.push(samples(3,i=>[.108*s+(i-1)*.018,.524-(i-1)*s*.006,0]));
+        tapeRows.reverse();
+        binding.reverse();
+      }
+      strap.push(...tapeRows);
+      p.panel(edge,binding);
+    }
+    p.panel(tape,strap);
+    p.panel(edge,chest.map((r,j)=>sides.map(t=>cut(r,opening[j]*s+t*.035,.005))));
+    const collar=[[.18,.205],[.05,.345],[.047,.46],[.077,.58],[.18,1.03]];
+    p.panel(0x355778,collar.map(([a,b],j)=>samples(4,i=>{
+      const u=s>0?i/3:1-i/3;
+      return cut(profile[15+j],s*lerp(a,b,u),.005+.005*sin(PI*u));
+    })));
+    p.panel(0x8eaa29,profile.slice(1,14).map(r=>sides.map(t=>cut(r,s*1.84+t*.019,.002))));
+  }
+  p.shell(navy,[[.507,.085,.079],[.517,.088,.081],[.537,.077,.073,.004],
+    [.541,.073,.068,.006]],16);
+  const zip=profile.slice(0,13).map(r=>cut(r,0,.0035));
+  p.panel(edge,zip.map(([,y,z])=>[[-.011,y,z],[0,y,z+.002],[.011,y,z]]));
+  p.panel(0x694b27,zip.map(([,y,z])=>sides.map(s=>[s*.003,y,z+.003])));
+  p.box(alloy,0,.273,.14,.012,.033,.009,0,rot(.22));
+  // Radio, badge pocket and a short coiled lead across the shoulder.
+  p.box(rubber,-.104,.38,.133,.063,.091,.025,.006,rot(.04,-.33,-.05));
+  for (let i=0;i<4;i++) p.box(0x495263,-.104,.374+i*.008,.146,.046,.003,.004,0,rot(0,-.33));
+  p.box(amber,-.102,.412,.146,.02,.006,.004);
+  p.wire(rubber,.004,[[-.116,.419,.132],[-.125,.49,.079],[-.108,.516,.015],[-.098,.498,-.061]]);
+  p.box(0xe0e7db,.076,.306,.132,.081,.052,.008,0,rot(.16,.29));
+  p.box(navy,.076,.317,.138,.071,.012,.003,0,rot(.16,.29));
+  p.box(0x7b8a8d,.069,.297,.141,.046,.006,.003,0,rot(.16,.29));
+  p.box(navy,0,.351,-.134,.163,.073,.012,.005,rot(-.1));
+  for(let i=0;i<3;i++) p.box(tape,-.048+.037*i,.352,-.142,.019,.047,.004,0,rot(-.1,0,-.38));
+}
+
+function belt(p) {
+  p.shell(indigo,[[-.103,.141,.095,-.018],[-.059,.182,.122,-.013],
+    [.01,.179,.125,-.007],[.058,.166,.112]],18,.83);
+  p.shell(hide,[[.007,.182,.128,-.006],[.059,.177,.126]],18,.86);
+  p.box(alloy,0,.034,.128,.085,.05,.016,.006);
+  p.box(hide,0,.034,.139,.063,.032,.008);
+  p.box(brass,-.028,.034,.144,.038,.007,.006);
+  for (const s of sides) {
+    for (const t of [.52,1.09,2.29,2.83]) {
+      p.box(tan,s*.18*sin(t),.034,.129*cos(t)-.002,.025,.061,.016,0,rot(0,s*t));
+    }
+    p.box(0x31567b,s*.085,-.04,-.125,.108,.113,.016,.007,rot(.1,-s*.25));
+    p.box(seam,s*.085,-.003,-.135,.102,.007,.005,0,rot(.1,-s*.25));
+  }
+  p.box(hide,-.19,-.031,-.028,.089,.175,.17,.016);
+  for (let i=0;i<4;i++) {
+    const z = -.081+i*.039;
+    const h = .055+.012*(i%3);
+    p.bar(rubber,.014,[-.211,-.05,z],[-.21,h,z]);
+    p.bar([coral,amber,alloy,mint][i],.012,[-.21,h-.021,z],[-.21,h+.003,z]);
+    p.box(tan,-.235,-.036,z,.031,.112,.038,.008);
+  }
+  p.box(hide,-.251,-.004,-.023,.012,.028,.16);
+  for(const z of [-.083,.036]) p.bar(brass,.006,[-.254,-.004,z],[-.26,-.004,z]);
+  p.box(tan,.193,-.026,-.055,.083,.162,.139,.014);
+  p.box(hide,.235,-.012,-.055,.014,.075,.142,.004);
+  p.bar(brass,.01,[.239,-.031,-.055],[.245,-.031,-.055]);
+  p.box(rubber,.19,-.004,.065,.059,.083,.069,.012);
+  p.bar(amber,.031,[.216,-.003,.066],[.226,-.003,.066],14);
+  p.bar(rubber,.017,[.224,-.003,.066],[.229,-.003,.066],12);
+}
+
+function boot(p) {
+  // Heel and toe lugs are the pivots for foot roll.
+  for (const z of [-.054,-.033,-.012,.012,.068,.091,.114,.137,.16,.18]) {
+    p.box(rubber,0,.006,z,z<0?.105:z>.165?.077:.119,.012,.018);
+  }
+  p.shell(rubber,[[.01,.061,.131,.061],[.018,.066,.136,.061],[.035,.065,.135,.062]],16,.54);
+  p.shell(leather(0x422d23),[[.034,.066,.136,.062],[.044,.065,.134,.062]],16,.56);
+  p.shell(tan,[[.042,.063,.132,.062],[.064,.065,.13,.062],[.082,.063,.121,.057],
+    [.092,.061,.101,.041],[.106,.057,.074,.013],[.137,.055,.065,.001],[.17,.061,.069]],16,.65);
+  p.shell(hide,[[.142,.061,.069],[.148,.066,.074],[.167,.066,.074],[.176,.059,.068]],12);
+  p.wire(hide,.004,[[-.059,.055,.122],[-.046,.084,.131],[0,.092,.136],[.046,.084,.131],[.059,.055,.122]]);
+  for (const s of sides) {
+    p.box(hide,s*.056,.092,-.017,.012,.079,.035,0,rot(.32));
+    for(let i=0;i<17;i++){
+      const z=-.044+.012*i;
+      const x=s*(.065-.32*Math.max(0,z-.128));
+      p.strip(0xc89856,[.044,.046].flatMap(y=>sides.map(t=>[x,y,z-s*t*.003])));
+    }
+    for (let i=0;i<4;i++) {
+      const y = .1+i*.011, z = .111-i*.013;
+      p.bar(0x30241c,.003,[s*.033,y,z],[-s*.033,y+.01,z-.011],5);
+      p.oval(brass,s*.033,y,z,.005,.005,.005,null,6);
+    }
+  }
+}
+
+// Slant the cut at a fold, pinch one side and let out the opposite side.
+// The raised outseam uses the same cut points, even through the gathers.
+function clothCut(s,cut) {
+  return cut.map(([y,w,d,z=0,fold=0,tone=1,shift=0])=>samples(16,i=>{
+    const a=i*tau/16;
+    const bias=.62*sin(a+s*.68)+.34*cos(2*a-.5);
+    const pinch=fold*(.23*cos(3*a+y*8)+.14*sin(5*a+s*.76));
+    return [s*shift+(w+pinch)*sin(a),y+fold*bias,z+(d+pinch)*cos(a),
+      tone*(.98+.048*sin(a*4+.58)+pinch*14)];
+  }));
+}
+
+function outseam(p,c,s,rows) {
+  p.panel(c,rows.map(row=>{
+    const [x,y,z,t]=row[s>0?4:12];
+    return [[x+s*.0004,y,z+s*.005,.55*t],[x+s*.0021,y,z+s*.002,1.55*t],
+      [x+s*.001,y,z-s*.001,.49*t],[x+s*.0003,y,z-s*.004,1.17*t]];
+  }));
+}
+
+function tailored(p,c,s,cut,start,end) {
+  const rings=clothCut(s,cut);
+  p.panel(c,rings,true,true);
+  outseam(p,c,s,rings.slice(start,end));
+  return rings;
+}
+
+function topstitch(p,ring) {
+  ring.forEach(([x,y,z],i)=>{
+    const [u,v,w]=ring[(i+1)%ring.length];
+    p.strip(seam,[-.0008,.0008].flatMap(dy=>[.1,.73].map(t=>
+      [lerp(x,u,t)*1.011,lerp(y,v,t)+dy,lerp(z,w,t)*1.011])));
+  });
+}
+
+// The solver gives both bones the same X axis. Only the last rings of the
+// panel move with the proximal bone, so weight and upload just those rings.
+function hingedPanel(p,c,rows,weights,wrap=false) {
+  const start=p.pieces.reduce((count,g)=>count+g.attributes.position.count,0);
+  p.panel(c,rows,wrap,wrap);
+  const {position:base,normal:direction}=p.pieces.at(-1).attributes;
+  const stride=rows[0].length*3;
+  const first=rows.length-weights.length;
+  let previous;
+  return (mesh,angle)=>{
+    if(previous===angle)return;
+    const {position,normal}=mesh.geometry.attributes;
+    if(previous===undefined) {
+      // Include the swept part of the joint even when the initial pose is bent.
+      let radius=0;
+      for(let i=first*stride/3;i<base.count;i++) {
+        radius=max(radius,hypot(base.getX(i),base.getY(i),base.getZ(i)));
+      }
+      mesh.geometry.computeBoundingSphere();
+      mesh.geometry.boundingSphere.union(new T.Sphere(v(),radius));
+      position.setUsage(T.DynamicDrawUsage);
+      normal.setUsage(T.DynamicDrawUsage);
+    }
+    previous=angle;
+    for(let j=first;j<rows.length;j++) {
+      const a=weights[j-first]*angle, u=cos(a), w=sin(a);
+      for(let k=j*stride+1;k<(j+1)*stride;k+=3) {
+        const i=start*3+k;
+        const y=base.array[k], z=base.array[k+1];
+        const ny=direction.array[k], nz=direction.array[k+1];
+        position.array[i]=u*y-w*z;
+        position.array[i+1]=u*z+w*y;
+        normal.array[i]=u*ny-w*nz;
+        normal.array[i+1]=u*nz+w*ny;
+      }
+    }
+    for(const attr of [position,normal]) {
+      attr.clearUpdateRanges();
+      attr.addUpdateRange(start*3+first*stride,stride*weights.length);
+      attr.needsUpdate=true;
+    }
+  };
+}
+
+function leg(parent,s) {
+  const upper = part(parent,'Thigh',p=>{
+    tailored(p,denim,s,[[-.495,.013,.013],[-.482,.045,.046],[-.455,.068,.067],
+      [-.424,.075,.077],[-.394,.079,.081,.001,.008,.93],[-.374,.073,.076,0,.004,.69],
+      [-.352,.081,.086,.003,-.012,1.06],[-.332,.078,.079,0,-.012,.81],
+      [-.308,.082,.086,.002,.007],[-.217,.087,.096,0,.01],[-.119,.095,.108,-.008,-.01],
+      [-.093,.092,.103,-.01,-.012,.74],[-.071,.1,.112,-.01,.004],
+      [-.032,.1,.112,-.01],[.046,.077,.085]],3,-1);
+    const pocket=[[-.273,-.004,.57],[-.263,.011,.94],[-.18,.009,1],
+      [-.176,.01,.56],[-.171,.017,1.27],[-.139,.016,1.15],[-.133,-.004,.9]];
+    p.panel(indigo,pocket.map(([y,depth,t])=>samples(7,i=>{
+      const u=s*(i/3-1), a=.62*u+.1;
+      const width=.087+.064*(y+.217)+depth*(1-u**6);
+      return [s*width*cos(a),y+.005*u,-.005-(width+.009)*sin(a),t];
+    })));
+    p.bar(alloy,.005,[s*.102,-.162,-.016],[s*.109,-.162,-.016]);
+  });
+  let fit;
+  const lower = part(parent,'Shin',p=>{
+    const rings=tailored(p,indigo,s,[[-.376,.073,.077,.004,-.003,.66],
+      [-.372,.077,.08,.005,-.003,1.15],[-.365,.078,.082,.005,-.006,1.17],
+      [-.354,.079,.082,.007,-.008],[-.341,.069,.074,.004,-.002,.67],
+      [-.322,.075,.079,.002,.012,1.07],[-.301,.066,.069,0,.01,.73],
+      [-.275,.066,.071,-.001,-.004],[-.198,.067,.079,-.01],
+      [-.143,.075,.088,-.013,.009],[-.094,.07,.077,-.003,.01,.74],
+      [-.073,.076,.082,.002,-.007],[-.056,.071,.074,0,-.01,.72],
+      [-.024,.077,.077],[.006,.078,.079],[.038,.069,.067],
+      [.062,.044,.043],[.076,.012,.012]],1,15);
+    topstitch(p,rings[2]);
+    const pad=[[-.09,.067,.071,.57],[-.083,.077,.084,.83],[-.072,.081,.088,1.14],
+      [-.063,.08,.086,.59],[-.056,.082,.093,1.05],[-.025,.084,.097,1.21],
+      [.022,.084,.096,1.14],[.049,.081,.089,.92],[.056,.078,.084,.61],
+      [.067,.075,.084,1.13],[.079,.061,.063,.83]];
+    fit=hingedPanel(p,0x2b415a,pad.map(([y,w,d,tint])=>samples(11,i=>{
+      const u=i/5-1, edge=1-.14*u**8;
+      return [w*edge*sin(1.25*u),y*(1-.27*u*u),d*edge*cos(1.25*u),tint];
+    })),[.02,.055,.08,.14,.31,.65,.84,.9,.97,1]);
+  });
+  return { s,upper,lower,bend:angle=>fit(lower,angle),
+    boot:part(parent,'Boot',boot),plant:v(),from:v(),pitch:0,lift:0 };
+}
+
+const umber = [0x40271e,7];
+const skinJo = [0xd99169,6], skinMax = [0xebb184,6];
+
+// Head control net in millimetres: height, half-width, facial plane,
+// bridge projection. Pack loops around the eyelids, nose and lip line.
+const skull = [
+  [-108,.3,66],[-106,17,80],[-102,29,88],[-96,39,92],[-89,48,92],
+  [-81,55,89],[-74,60,92],[-70,62,93.4],[-67,63.5,94],[-65,64.5,94.3],
+  [-64,65,94.4],[-63,65.5,94.5],[-61,66.5,94.7],[-58,68,95],[-54,70,95.5],
+  [-50,72,96,3],[-47,73.2,96,10],[-45,74,96,17],[-42,75.2,96,22],
+  [-38,76.8,96,23],[-34,78.4,96,21],[-27,80.5,96,16],[-20,81.6,95,12],
+  [-13,82,94,9],[-6,82,94,6],[0,81,95,3],[7,81,97,2],
+  [14,82,99,1],[22,83,98],[39,84,98],
+];
+const falloff = (x,w) => Math.exp(-(x*x)/(w*w));
+const jawWidth = (y,w,jo) => jo?w:w+9.5*ease(-108,-94,y)*(1-ease(-89,-34,y));
+const jawDepth = y => -4+69*max(0,(-y-48)/60)**3.2;
+
+// The nose, mouth and cheeks are displacements of one continuous skin,
+// not separate objects. Use the same surface to seat the lids and brows.
+function relief(x,[y,w,front,bridge=0],jo) {
+  const a=Math.abs(x);
+  const side=jawDepth(y);
+  const curve=sqrt(max(0,1-(x/jawWidth(y,w,jo))**2));
+  const cheek=falloff(a-43,21)*falloff(y+27,16);
+  const socket=falloff(a-33,17)*falloff(y+5,8.5);
+  const brow=falloff(a-36,24)*falloff(y-10,12);
+  const tip=falloff(y+40,10);
+  const wing=falloff(a-13,5.7)*falloff(y+43,5.5);
+  const nostril=falloff(a-9.2,3.5)*falloff(y+47,1.5);
+  const nose=(jo?.9:1)*bridge*falloff(x,(jo?8.3:9.4)+3.6*tip)+10*wing-3.3*nostril-
+    2*falloff(a-19,3.3)*falloff(y+44,6);
+  const lip=1-ease(14,jo?24:27,a);
+  const upper=lip*falloff(y+61.3,2.15);
+  const lower=lip*falloff(y+67.1,2.45);
+  const line=lip*falloff(y+64,.85);
+  const bow=(jo?1.1:.7)*falloff(a-5,3.5)*falloff(y+60,3.5);
+  const smile=falloff(y+64,8)*(1-ease(22,32,a))*(.004*a*a+.023*x)+bow;
+  const muzzle=3.8*falloff(x,21)*falloff(y+62,13)+.95*falloff(a-4,2.5)*falloff(y+55,5);
+  const chin=(jo?0:3.3)*falloff(y+93,10)*falloff(x,23);
+  const z=side+curve*(front-side+11*cheek-3.4*socket+5.6*brow+chin+muzzle+
+    3.1*upper+3.6*lower-.8*line+nose);
+  const lowerLid=falloff(a-35,14)*falloff(y+13+.08*(a-35),3.6);
+  const smileFold=falloff(a-16+.37*(y+46),3.5)*falloff(y+58,12);
+  const shade=(1-.33*socket-.17*ease(9,28,y)-.21*(1-curve)-.14*lowerLid-.081*smileFold)*
+    (1-.73*line-.83*nostril-.18*upper-.12*falloff(y+50,3)*falloff(x,15));
+  const flush=.21*cheek+.12*tip*falloff(x,15)+.53*upper+.39*lower;
+  const stubble=jo?0:.32*ease(45,84,-y+a*.19)*(1-.9*lip*falloff(y+64,8));
+  return [x*.001,(y+smile)*.001,z*.001,
+    [shade*(1-stubble),shade*(1-flush-.64*stubble),shade*(1-.65*flush-.47*stubble)],
+    jo?.56*cheek:3*stubble];
+}
+
+function eyeDepth(x,y) {
+  const i=skull.findIndex(r=>r[0]>=y), a=skull[i-1], b=skull[i];
+  return lerp(relief(x,a,true)[2],relief(x,b,true)[2],(y-a[0])/(b[0]-a[0]));
+}
+
+function face(p,jo) {
+  const half=[.047,.091,.135,.176,.215,.26,.32,.4,.49,.59,.7,.8,.89,.955,.988,1];
+  const front=[...half.map(t=>-t).reverse(),0,...half];
+  p.panel(jo?skinJo:skinMax,skull.map(row=>{
+    const [y,w]=row;
+    const width=jawWidth(y,w,jo);
+    const face=front.map(t=>relief(t*width,row,jo));
+    const back=samples(5,i=>{
+      const a=(i+1)*PI/6;
+      return [.001*width*cos(a),.001*y,.001*(jawDepth(y)-width*1.08*sin(a)),.76];
+    });
+    return face.concat(back);
+  }),true);
+  for(const s of sides) {
+    const arch=[[12,12,1.7],[17,13,4.7],[27,15,5],[37,16,4.4],[45,16,3.7],[54,13,2.3],[60,10,.5]];
+    if(s<0)arch.reverse();
+    p.panel(umber,[-.5,.5].map(edge=>arch.map(([x,h,w])=>{
+      const y=h+edge*w*(jo?.9:1.26)+(jo?.5:0)+s*.63*falloff(x-32,21);
+      return [s*x*.001,y*.001,eyeDepth(x,y)+.0016,edge>0?1.22:.6,x*.001];
+    })));
+    const fold=[[.8,1.9,.82],[3.4,2.55,.87],[5.5,.94,.49],[6.7,.35,.81]];
+    p.panel(jo?skinJo:skinMax,fold.map(([dy,h,tint])=>samples(11,i=>{
+      const u=s*(i/5-1), x=33+16*u, span=1-.95*u*u;
+      const y=-5.6+.7*u+(4.9+dy)*span;
+      return [s*x*.001,y*.001,eyeDepth(x,y)+.0005+span*h*.001,tint];
+    })));
+  }
+  // Taper the hair into the temples and sweep it back to the nape.
+  p.panel(jo?umber:[0x493126,7],[0,.12,.36,.69,1].map(t=>samples(23,i=>{
+    const a=1.2+(tau-2.4)*i/22;
+    const y=lerp(-.064+.021*sin(a)**2+.048*max(0,cos(a))+.002*sin(a*13),.041,t);
+    const r=.071+.017*ease(-.065,.002,y)+.0016*sin(11*a+t);
+    const taper=ease(0,.19,t);
+    return [(r+.006*taper)*sin(a),y,-.012+cos(a)*(r+.013*taper),
+      (.68+.25*taper)*(1+.18*cos(12*a-2*t)),a*.084-.024*t*sin(a)];
+  })));
+}
+
+function eyePanel(p) {
+  for(const s of sides) {
+    const lid=(t,edge=0)=>samples(13,i=>{
+      const u=s*(i/6-1), span=1-.987*u*u, x=33+15*u;
+      const y=.7*u+span*lerp(-3.3+.54*u,4.7-.6*u,t)+edge;
+      const z=eyeDepth(x,y-5.6)+.0008+span*(.0021+.005*t*(1-t));
+      const tone=(.39+.53*span)*(1-.55*t*t);
+      const corner=.22*falloff(u+.89,.22);
+      const toLid=.7*u-1.47*span+edge-y;
+      return [s*x*.001,y*.001,z,[tone,tone*(.91+.09*span-corner),tone*(.94-corner)],.001*toLid];
+    });
+    p.panel([0xf6e7d6,8],[0,.35,.68,1].map(t=>lid(t)));
+    p.panel(umber,[lid(1),lid(1,1.5)]);
+    p.panel([0xaf664f,6],[lid(0,-.85),lid(0)]);
+  }
+}
+
+const lensEdge = [
+  [.005,.006,.005],[.007,.009,-.006],[.012,.01,-.017],[.019,.011,-.022],
+  [.032,.011,-.024],[.049,.01,-.022],[.062,.009,-.017],[.071,.008,-.007],[.075,.007,.006],
+];
+const lensAt = (s,x,y) => [s*x,y,.11-5.2*x*x+.12*y];
+
+function helmet(p) {
+  const blue = enamel(0x1767b8), rim = enamel(0x0d3d71), rib = enamel(0x237ad0);
+  p.shell(blue,[[.034,.117,.128,-.006],[.057,.114,.125,-.007],
+    [.091,.108,.12,-.009],[.122,.093,.106,-.011],[.145,.066,.082,-.013],
+    [.156,.039,.057,-.016],[.158,.013,.021,-.015]],24);
+  p.shell(rim,[[.024,.123,.146,.009],[.032,.126,.15,.012]],24);
+  p.shell(blue,[[.031,.126,.15,.012],[.036,.126,.15,.012],[.043,.119,.127,-.004]],24);
+  const random=seeded(215);
+  for(let i=0;i<35;i++){
+    const a=Math.floor(random()*24)*tau/24, b=a+tau/24;
+    const start=random()*.52, end=start+.09+random()*.36, y=.0315+random()*.003;
+    p.strip(i%3?0x5691b8:0x2e5b9f,[0,.001].flatMap(dy=>[start,end].map(t=>
+      [.1263*lerp(sin(a),sin(b),t),y+dy,.012+.1503*lerp(cos(a),cos(b),t)])));
+  }
+  for (const s of sides) {
+    p.wire(rib,.007,[[s*.034,.057,.112],[s*.034,.112,.093],[s*.03,.15,.046],
+      [s*.029,.157,-.013],[s*.031,.145,-.079],[s*.035,.106,-.115],[s*.035,.055,-.126]],16);
+    for (let j=0;j<3;j++) p.box(rim,s*(.108-j*.001),.081,.001+j*.013,.005,.019,.006,
+      0,rot(-.42,s*j*.12,-s*.25));
+    // Pivoting ear defenders, suspension clip and temple of safety glasses.
+    p.box(rim,s*.117,.051,-.019,.027,.035,.051,.005);
+    p.bar(rubber,.008,[s*.119,.07,-.019],[s*.128,.001,-.023]);
+    p.bar(alloy,.008,[s*.128,.053,-.018],[s*.137,.053,-.018]);
+    p.oval(rubber,s*.101,-.015,-.021,.028,.054,.043);
+    p.oval(enamel(0x384957),s*.124,-.014,-.021,.018,.046,.036);
+    p.bar(rubber,.026,[s*.13,-.013,-.021],[s*.144,-.013,-.021],12);
+    p.bar(steel(0x657985),.019,[s*.143,-.013,-.021],[s*.146,-.013,-.021],12);
+    p.box(amber,s*.147,-.013,-.021,.003,.003,.025);
+    p.wire(steel(0x76909d),.0012,lensEdge.map(([x,,y])=>lensAt(s,x,y)),11);
+  }
+  const temple=s=>[...lensEdge.slice(0,8).map(([x,y])=>lensAt(s,x,y)),
+    [s*.076,.007,.081],[s*.084,.006,.061],[s*.091,.004,-.008]];
+  p.wire(rubber,.0029,[...temple(-1).reverse(),[0,.006,.11],...temple(1)],27);
+  p.box(rubber,0,.018,-.128,.098,.026,.013,.004);
+  p.bar(0x425267,.018,[0,.016,-.128],[0,.016,-.142],12);
+  p.box(tape,0,.016,-.143,.022,.004,.002);
+  p.box(tape,0,.071,.116,.049,.023,.005,0,rot(-.16));
+  p.box(rim,0,.072,.12,.032,.006,.002);
+}
+
+function hair(p) {
+  const locks=[[-.27,.002,.003,-.112,.027],[-.253,.017,.014,-.107,.021],
+    [-.231,.029,.027,-.096,.01],[-.2,.04,.034,-.092,.003],
+    [-.158,.049,.043,-.102,-.004],[-.12,.052,.051,-.107,-.006],
+    [-.08,.052,.048,-.101,-.004],[-.047,.048,.046,-.085,0],
+    [-.023,.041,.04,-.066,0],[-.004,.034,.034,-.048,0],[.011,.026,.022,-.032,0]];
+  p.panel(umber,locks.map(([y,w,d,z,x])=>samples(33,i=>{
+    const a=tau*i/32, twist=a-.37*sin(y*23);
+    const curl=cos(7*a+y*6)+.58*sin(11*a);
+    const fringe=ease(.178,.26,-y);
+    const wave=1+(.075+.14*fringe)*curl;
+    return [x+w*wave*sin(twist),y+.012*fringe*cos(5*a),z+d*wave*cos(twist),
+      .96+.3*curl,.046*a];
+  })));
+  p.bar(umber,.033,[0,.009,.004],[0,0,-.049],12);
+  p.bar(amber,.034,[0,.005,-.016],[0,.002,-.034],12);
+}
+
+const visorSeat=v(0,.019,.048);
+
+function head(parent) {
+  const node = group(parent,'Head');
+  // Turn the visible head about the optical centre. Looking at a rack
+  // must not add a second camera movement to the operator's view.
+  const pivot=group(node,'Attention');
+  pivot.position.copy(visorSeat);
+  const frame=group(pivot,'Skull');
+  frame.position.copy(visorSeat).negate();
+  const faces = [false,true].map(jo => part(frame,jo?'Jo':'Max',p=>face(p,jo)));
+  const eyeSurface=surface.clone();
+  eyeSurface.onBeforeCompile=surface.onBeforeCompile;
+  const regard=v();
+  eyeSurface.userData.regard=regard;
+  const eyes = part(frame,'Eyes',eyePanel,false,eyeSurface);
+  eyes.position.y=-.0056;
+  part(frame,'Safety glasses',p=>{
+    for (const s of sides) {
+      const lens=s<0?lensEdge.slice().reverse():lensEdge;
+      p.panel(0x91cde3,[0,.5,1].map(t=>lens.map(([x,top,base])=>lensAt(s,x,lerp(base,top,t)))));
+    }
+  },false,new T.MeshStandardMaterial({vertexColors:true,transparent:true,
+    opacity:.19,roughness:.16,metalness:.27,depthWrite:false}));
+  part(frame,'Hard hat and hearing protection',helmet);
+  const tail = part(frame,'Ponytail',hair);
+  tail.position.set(0,-.033,-.09);
+  return {node,faces,tail,pivot,regard};
+}
+
+// The eyes acquire the callout before the chin follows. Keep both angles
+// small on a cross-aisle turn and let the existing watch check take priority.
+function attend(head,focus,beat,walk,progress,service,check,reduced,smooth) {
+  const range=hypot(focus.x,focus.z);
+  const glance=ease(.21,.46,beat)*(1-ease(1.98,2.34,beat))+
+    ease(4.56,4.91,beat)*(1-ease(6.47,7.16,beat));
+  const weight=service?.37:walk?.28+.72*ease(.49,.91,progress):glance;
+  const interest=reduced?0:weight*(1-check)*ease(-.78,.14,focus.z/max(range,.01));
+  const side=clamp(turn(atan2(focus.x,focus.z)-head.node.rotation.y),-.52,.52);
+  const dip=clamp(atan2(-focus.y,range)-head.node.rotation.x,-.21,.29);
+  const yaw=side*interest, pitch=dip*interest;
+  const turnTo=head.pivot.rotation;
+  turnTo.set(smooth(turnTo.x,pitch*.39,7),smooth(turnTo.y,yaw*.45,8),
+    smooth(turnTo.z,-yaw*.062,6),'YXZ');
+  const shift=clamp(yaw-turnTo.y,-.27,.27);
+  const lift=clamp(turnTo.x-pitch,-.13,.13);
+  const closing=beat-(beat<2?.78:beat<5.24?3.97:7.13);
+  const blink=reduced?0:1-ease(0,closing<0?.058:.114,Math.abs(closing));
+  head.regard.set(smooth(head.regard.x,shift*.0105,29),smooth(head.regard.y,lift*.008,27),
+    lerp(.063*interest,1,blink));
+}
+
+// The inner lip sits on the forearm, while the other end follows the palm.
+// Bend the intervening knit without copying the forearm's axial roll.
+function wristSeal(p,s) {
+  const rows=[
+    [-.029,.031,.02,0x161d20],[-.027,.037,.025,0x20252b],[-.024,.039,.027,0x555451],
+    [-.02,.039,.027,0x25262a],[-.018,.039,.028,0xe4a74b],[-.015,.039,.028,0xd58a35],
+    [-.013,.037,.028,0x211f1f],[-.009,.036,.027,0x43464a],[-.004,.035,.028,0x2e3339],
+    [.001,.036,.03,0x3b4044],[.008,.036,.031,0x414348],[.011,.035,.03,0x232526],
+    [.017,.034,.03,0x363b3c],[.021,.033,.03,0x1b2124],[.024,.034,.031,0x555456],
+    [.029,.033,.03,0x323439],[.03,.023,.019,0x121618],
+  ];
+  const n=16;
+  p.panel([0xffffff,4],rows.map(([y,w,d,rgb])=>{
+    const color=new T.Color(rgb).toArray();
+    return samples(n,i=>{
+      const a=i*tau/n, knit=falloff(y-.005,.021);
+      const pack=knit*(.65*sin(4*a+145*y)+.35*sin(3*a-95*y));
+      const tone=1+.18*pack+.07*sin(3*a+.4);
+      const height=y+.0036*s*sin(a+.8)+.0026*knit*cos(2*a+61*y);
+      return [(w+.0022*pack)*sin(a),height,(d+.002*pack)*cos(a),color.map(v=>v*tone),y-1];
+    });
+  }),true,true);
+  const {position:base,normal:direction}=p.pieces[0].attributes;
+  const point=v(),tilt=new T.Quaternion(),bend=new T.Quaternion();
+  const matrix=new T.Matrix4();
+  const weights=rows.map(([y])=>ease(-.019,.029,y));
+  const first=weights.findIndex(Boolean);
+  const last=v();
+  let longSleeve;
+  return (hand,lower,covered)=>{
+    const axis=point.subVectors(lower.position,hand.position).normalize();
+    axis.applyQuaternion(tilt.copy(hand.quaternion).invert());
+    if(covered===longSleeve && last.equals(axis))return;
+    longSleeve=covered;
+    last.copy(axis);
+    tilt.setFromUnitVectors(up,axis);
+    const {position,normal}=hand.geometry.attributes;
+    for(let j=first;j<rows.length;j++) {
+      const t=weights[j], fit=covered ? 1+.32*t : 1;
+      bend.identity().slerp(tilt,t);
+      const m=matrix.makeRotationFromQuaternion(bend).elements;
+      for(let i=3*n*j;i<3*n*(j+1);i+=3) {
+        const x=base.array[i]*fit, y=base.array[i+1], z=base.array[i+2]*fit;
+        const nx=direction.array[i], ny=direction.array[i+1], nz=direction.array[i+2];
+        position.array[i]=m[0]*x+m[4]*y+m[8]*z;
+        position.array[i+1]=m[1]*x+m[5]*y+m[9]*z;
+        position.array[i+2]=m[2]*x+m[6]*y+m[10]*z;
+        normal.array[i]=m[0]*nx+m[4]*ny+m[8]*nz;
+        normal.array[i+1]=m[1]*nx+m[5]*ny+m[9]*nz;
+        normal.array[i+2]=m[2]*nx+m[6]*ny+m[10]*nz;
+      }
+    }
+    for(const attr of [position,normal]) {
+      attr.clearUpdateRanges();
+      attr.addUpdateRange(n*first*3,(base.count-n*first)*3);
+      attr.needsUpdate=true;
+    }
+  };
+}
+
+const buckskin=leather(0xab7340), gripPad=leather(0x603d26), thread=0xc19761;
+function handBack(p,s) {
+  const palm=[[-.086,.034,.013,.73],[-.08,.042,.018,.88],[-.07,.044,.021,1.03],
+    [-.058,.044,.022,1],[-.047,.042,.023,.87],[-.043,.041,.022,1.04],
+    [-.039,.04,.021,.74],[-.033,.038,.023,1.11],[-.023,.035,.022,.68],[-.013,.032,.021,.52]];
+  p.panel(buckskin,palm.map(([y,w,d,t])=>samples(16,i=>{
+    const a=tau*i/16, curve=x=>Math.sign(x)*Math.abs(x)**.82;
+    const wear=falloff(y+.058,.032)*(.44+.57*sin(a)**2);
+    const drape=falloff(y+.039,.013);
+    const pinch=.0017*sin(4*a+s*y*206)*drape;
+    return [(w+pinch)*curve(sin(a)),y+.0015*sin(2*a)+s*.003*curve(sin(a))*drape,
+      (d+pinch)*curve(cos(a)),t*(1+.12*sin(3*a+y*50)),wear];
+  })),true,true);
+  const arch=(x,y,h,tint)=>[x,y+.0028*(x/.036)**2-s*x*.045,
+    .009*(x/.042)**2-.023-h,tint,.76];
+  const welt=[[-.083,.032,-.004,.59],[-.079,.037,.002,1.12],[-.072,.039,.003,.86],
+    [-.057,.038,.003,1.11],[-.05,.035,.002,.84],[-.047,.029,-.002,.62]];
+  p.panel(gripPad,welt.map(([y,w,h,t])=>samples(11,i=>arch((1-i/5)*w,y,h,t))));
+  // Four split guards on a curved leather welt, with polished shoulders.
+  const guard=[[-.079,.004,.001,.47],[-.075,.007,.005,1.13],[-.07,.0082,.006,1.34],
+    [-.067,.008,.005,.71],[-.064,.0079,.0054,1.17],[-.057,.007,.0046,.91],[-.053,.004,.002,.55]];
+  for(const x of [-.0267,-.0089,.0089,.0267]) {
+    const size=1-.11*(x/.028)**2+.034*s*x/.028;
+    p.panel([0x454544,4],guard.map(([y,w,h,t])=>samples(5,i=>{
+      const u=1-i/2;
+      return arch(x+w*u*size+s*.076*(y+.066),-.066+(y+.066)*size-.001*(1-u*u),
+        h-.003*u**4,t*(1-.29*u*u));
+    })));
+  }
+  for(let i=0;i<10;i++) {
+    const x=.029-i*.0061;
+    p.panel(thread,[-.0521,-.0509].map(y=>[x,x-.004].map(u=>arch(u,y,.0033))));
+  }
+  for(const side of sides) {
+    const welt=[[-.079,.042],[-.068,.044],[-.056,.044],[-.045,.042],[-.034,.04],[-.021,.035]];
+    p.panel(hide,welt.map(([y,w])=>[-.004,0,.004].map(z=>
+      [side*(w+.0008-.24*Math.abs(z)),y,.003-side*z,1,.55])));
+    for(let i=1;i<welt.length;i++) {
+      const [y,w]=welt[i-1], [end,r]=welt[i];
+      p.strip(thread,[.15,.77].flatMap(t=>sides.map(k=>
+        [side*(lerp(w,r,t)+.0011),lerp(y,end,t),.003-k*side*.00063])));
+    }
+  }
+  // Thumb gusset follows the fleshy heel of the palm, not a flat inset.
+  const gusset=[[-.062,.043,.014],[-.05,.044,.012],[-.036,.043,.009],[-.024,.038,.006]];
+  p.panel(gripPad,gusset.map(([y,w,d])=>samples(5,i=>{
+    const t=s>0?i/4:1-i/4, a=lerp(1.46,2.13,t);
+    return [s*w*sin(a),y+.006*t,d*cos(a)-.005*t,.82+.19*sin(t*PI),.6];
+  })));
+}
+
+function glove(parent,s) {
+  let seal;
+  const hand=part(parent,'Glove',p=>{
+    seal=wristSeal(p,s);
+    handBack(p,s);
+  });
+  hand.geometry.boundingSphere=new T.Sphere(v(0,-.013),.096);
+  for(const attr of ['position','normal'])hand.geometry.attributes[attr].setUsage(T.DynamicDrawUsage);
+  const groups = [[0],[1,2,3]].map(indices=>{
+    const links = [];
+    let joint = hand;
+    for (let k=0;k<2;k++) {
+      joint = part(joint,k?'Fingertips':'Knuckles',p=>{
+        for (const i of indices) {
+          const x=s*(.03-i*.02), length=[.039,.043,.04,.031][i];
+          if (k) {
+            p.shell(gripPad,[[-length,.004,.005,.007],[-length+.003,.008,.008,.006],
+              [-length+.009,.009,.009,.004],[-.013,.009,.01,.001],
+              [0,.0095,.01],[.006,.006,.007]],8,.84,x);
+          } else {
+            p.shell(buckskin,[[-.045,.006,.006],[-.038,.0095,.01],
+              [-.033,.009,.009],[-.028,.01,.011],[-.015,.01,.012],
+              [.005,.01,.013]],8,.88,x);
+            p.panel(hide,[-.036,-.032].map(y=>[[x+.006,y,-.008],[x,y,-.0115],[x-.006,y,-.008]]));
+          }
+        }
+      },false);
+      joint.position.y = k ? -.038 : -.08;
+      links.push(joint);
+    }
+    return links;
+  });
+  const thumb = part(hand,'Thumb',p=>{
+    p.shell(buckskin,[[-.047,.01,.01,.018],[-.036,.014,.014,.014],
+      [-.031,.013,.013,.011],[-.021,.016,.016,.007],[-.008,.017,.016,.002,-s*.005],
+      [.005,.014,.013,0,-s*.008]],10);
+    p.shell(gripPad,[[-.067,.006,.006,.032,-s*.012],[-.061,.011,.011,.026,-s*.008],
+      [-.049,.012,.013,.019,-s*.003],[-.041,.013,.013,.016],
+      [-.036,.012,.012,.014]],10);
+  },false);
+  thumb.position.set(s*.033,-.026,.01);
+  return {hand,groups,thumb,seal};
+}
+
+function watch(p) {
+  // Dial faces out from the wrist; positive Z is the glass.
+  const face=rot(PI/2);
+  p.shell(rubber,[[-.011,.024,.026],[-.006,.028,.029],[0,.028,.028],
+    [.004,.025,.026]],12,.58,0,0,0,face);
+  p.shell(steel(0x85909a),[[.003,.025,.025],[.006,.025,.025],
+    [.008,.023,.023]],20,1,0,0,0,face);
+  p.shell(enamel(0x112932),[[.008,.021,.021],[.0088,.021,.021]],20,1,0,0,0,face);
+  for(let i=0;i<12;i++) {
+    const a=i*PI/6;
+    p.strip(i%3?tape:amber,[i%3?.0155:.0135,.018].flatMap(r=>sides.map(t=>
+      [r*sin(a)+t*.0009*cos(a),r*cos(a)-t*.0009*sin(a),.009])));
+  }
+  p.box(tape,-.004,.002,.0094,.012,.002,.001,0,rot(0,0,-.56));
+  p.box(mint,.004,.005,.0097,.002,.016,.001,0,rot(0,0,-.64));
+  p.bar(brass,.002,[0,0,.009],[0,0,.011],8);
+  p.box(amber,.027,.005,-.003,.005,.009,.006);
+  for(const s of sides) {
+    p.box(steel(0x586573),0,s*.029,-.005,.032,.004,.007);
+    p.box(rubber,s*.018,s*.028,-.004,.006,.006,.008);
+  }
+}
+
+function watchband(p,r) {
+  p.shell(rubber,[[-.2,r-.002,r-.002],[-.198,r,r],[-.163,r+.003,r+.003],
+    [-.161,r+.001,r+.001]],16);
+  for(const y of [-.196,-.166]) {
+    const d=y<-.18?r+.0007:r+.0036;
+    p.panel(0x444b52,sides.map(s=>samples(16,i=>{
+      const a=tau*i/16;
+      return [d*sin(a),y+.001*s,d*cos(a)];
+    })),true);
+  }
+}
+
+function sleeve(parent,s) {
+  const upper = part(parent,'Sleeve',p=>{
+    const rings=tailored(p,navy,s,[[-.241,.061,.062,0,.003,.62],
+      [-.244,.065,.066,0,.003,.91],[-.238,.067,.068,0,.004,1.14],
+      [-.229,.067,.068,0,.005,1.28],[-.221,.068,.069,0,.005,1.18],
+      [-.217,.064,.065,0,.006,.62],[-.209,.067,.068,0,.006,1.01],
+      [-.19,.061,.061,-.001,-.007,.76],[-.173,.067,.068,0,-.011,1.04],
+      [-.148,.066,.069,0,.004,.87],[-.108,.074,.073,.002,.012],
+      [-.055,.076,.078,0,-.009],[-.006,.075,.077,0,.004,1,-.006],
+      [.027,.068,.071,-.002,.002,1,-.016],[.052,.056,.06,-.002,0,1,-.032],
+      [.068,.038,.044,-.003,0,1,-.046],[.075,.012,.018,-.004,0,.95,-.054]],6,-1);
+    topstitch(p,rings[3]);
+  });
+  const elbow = part(upper,'Long cuff',p=>{
+    tailored(p,navy,s,[[-.269,.054,.055,0,.003,.69],[-.256,.062,.063,.002,.007,1.03],
+      [-.231,.058,.059,0,-.004,.73],[-.216,.053,.054]],0,-1);
+  });
+  const lower = group(parent,'Forearm');
+  const fits=[];
+  const forearms = [
+    part(lower,'Long sleeve',p=>{
+      // Sew the bend into the forearm instead of intersecting two capped
+      // tubes. The diagonal gathers fan out from the inside of the elbow.
+      const rings=clothCut(s,[[-.235,.029,.028,0,0,.72],[-.224,.034,.033,0,-.001,1.17],
+        [-.216,.039,.038,0,-.001,1.25],[-.209,.044,.045,0,-.002,1.06],
+        [-.205,.041,.043,0,-.002,.63],[-.194,.049,.05,0,-.006],
+        [-.178,.047,.048,0,-.003,.76],[-.16,.05,.051,-.001,.008,1.08],
+        [-.145,.047,.049,-.002,.009,.73],[-.123,.055,.055,-.002,-.003,1.09],
+        [-.109,.052,.054,-.002,-.009,.86],[-.09,.056,.058,-.002,-.011,.98],
+        [-.076,.053,.054,0,-.009,.73],[-.058,.058,.059,0,.005,1.07],
+        [-.042,.054,.055,0,.008,.71],[-.026,.058,.06,0,-.003,1.08],
+        [-.011,.055,.056,0,-.004,.76],[.007,.058,.06,0,.006,1.01],
+        [.028,.056,.057,0,.006,.91],[.048,.056,.056,0,.005,.71],[.062,.053,.054,0,0,.72]]);
+      fits[0]=hingedPanel(p,navy,rings,[.068,.2,.39,.59,.84,1,1],true);
+      outseam(p,navy,s,rings.slice(5,14));
+      topstitch(p,rings[2]);
+      if(s>0)watchband(p,.052);
+    }),
+    part(lower,'Rolled sleeve',p=>{
+      if(s>0)watchband(p,.034);
+      const contour=[[-.238,.027,.024,0],[-.223,.029,.025,.001],[-.212,.029,.024,.001],
+        [-.202,.03,.025,.001],[-.188,.031,.027,.001],[-.161,.033,.03,0],
+        [-.15,.035,.032,-.001],[-.123,.04,.036,-.002],[-.097,.044,.039,-.003],
+        [-.073,.046,.041,-.003],[-.058,.046,.041,-.003],[-.044,.045,.042,-.002],
+        [-.023,.043,.042,-.002],[-.01,.041,.04,-.002],[.005,.042,.04,-.002],
+        [.022,.042,.042,0],[.042,.043,.045,.001],[.067,.047,.048,.003],[.086,.049,.05,.003]];
+      fits[1]=hingedPanel(p,skinJo,contour.map(([y,w,d,z])=>samples(20,i=>{
+        const a=i*tau/20, x=sin(a), front=cos(a);
+        const flex=falloff(y+.117,.066), wrist=falloff(y+.202,.039);
+        const belly=flex*falloff(turn(a+.88*s-5*y),.67);
+        const extensor=flex*falloff(turn(a-1.55*s+3*y),.58);
+        const cord=wrist*(falloff(turn(a-.28),.25)+.7*falloff(turn(a+.58),.29));
+        const fold=falloff(y+.012,.013)*max(0,front);
+        const r=.0043*belly+.0028*extensor+.0014*cord-.0017*fold;
+        const contact=.36*falloff(y+.231,.015)+.24*falloff(y-.062,.022)+
+          (s>0?.32*falloff(y+.18,.027):0);
+        const tone=.74+.092*belly+.081*extensor+.064*cord-.18*fold-contact;
+        const flush=.05*flex+.082*fold+.04*max(0,x);
+        return [(w+r)*x+s*.003*flex,y,z+(d+r)*front,
+          [tone,tone+.034-flush,tone+.047-flush*.84],-.28];
+      })),[.035,.18,.35,.56,.78,.96,1,1],true);
+    }),
+  ];
+  const scanner=s>0 && part(lower,'Wrist scanner',watch,false);
+  if(scanner)scanner.rotation.y=.16;
+  const bend=angle=>{
+    const i=forearms[1].visible ? 1 : 0;
+    fits[i](forearms[i],angle);
+    if(scanner) {
+      const r=i?.041:.059;
+      scanner.position.set(r*sin(.16),-.18,r*cos(.16));
+    }
+  };
+  return {s,upper,elbow,lower,forearms,bend,scanner,...glove(parent,s)};
+}
+
+const gripHeight = 1.025, gripZ = -.458, tyre = .057;
+const paint = enamel(0x506476), rail = steel(0x728898);
+function trolley(p) {
+  const dark = enamel(0x2b3c4a);
+  for (const y of [.176,.481,.921]) {
+    p.box(paint,0,y,0,.535,.061,.654,.008);
+    p.box(rubber,0,y+.031,0,.5,.014,.62,.005);
+    for (const s of sides) {
+      p.box(rail,s*.257,y+.031,0,.018,.036,.654);
+      p.box(rail,0,y+.031,s*.318,.505,.036,.016);
+      for (const z of [-.283,.283]) {
+        p.bar(alloy,.009,[s*.265,y,z],[s*.276,y,z]);
+      }
+    }
+  }
+  for (const s of sides) {
+    for (const t of sides) {
+      p.box(paint,s*.245,.558,t*.301,.057,.808,.052,.005);
+      p.box(rail,s*.257,.558,t*.328,.017,.787,.006);
+      p.box(rubber,s*.232,.147,t*.296,.097,.038,.088,.009);
+    }
+    p.wire(rail,.014,[[s*.233,.864,-.29],[s*.233,.968,-.34],[s*.233,gripHeight,-.415],
+      [s*.221,gripHeight,gripZ],[s*.176,gripHeight,gripZ]],10);
+  }
+  p.bar(rubber,.019,[-.214,gripHeight,gripZ],[.214,gripHeight,gripZ],14);
+  for (const x of [-.207,.207]) p.bar(amber,.02,[x-.005,gripHeight,gripZ],[x+.005,gripHeight,gripZ]);
+  p.box(dark,0,.738,0,.484,.317,.602,.007);
+  for (let i=0;i<3;i++) {
+    const y = .63+i*.103;
+    p.box(paint,-.244,y,0,.036,.095,.539,.005);
+    p.box(rubber,-.261,y+.014,0,.009,.032,.448);
+    p.box(alloy,-.274,y+.022,0,.021,.017,.466,.003);
+    p.box(i===1?amber:tape,-.263,y-.023,.176,.003,.016,.078);
+  }
+  for (const z of [-.306,.306]) {
+    p.box(paint,0,.734,z,.423,.31,.018);
+    for (let i=0;i<3;i++) p.box(dark,.091,.635+i*.022,z*1.033,.16,.008,.005);
+    p.box(amber,-.112,.803,z*1.033,.107,.039,.005);
+    for (let i=0;i<3;i++) p.box(rubber,-.139+i*.027,.803,z*1.043,.011,.036,.003,0,rot(0,0,-.48));
+  }
+  // Pump kit strapped into the open lower shelf.
+  p.box(enamel(0x167a80),0,.311,-.097,.41,.188,.35,.017);
+  p.box(rubber,0,.363,-.097,.421,.017,.358);
+  for (const x of [-.141,.141]) {
+    p.box(rubber,x,.313,-.097,.027,.201,.361,.005);
+    p.box(alloy,x,.338,.088,.042,.04,.011);
+  }
+  p.box(rubber,0,.286,.185,.408,.143,.153,.012);
+  p.box(rail,0,.287,.266,.392,.126,.011);
+  for (let i=0;i<10;i++) p.box(rubber,-.154+i*.021,.287,.273,.01,.07,.005);
+  p.box(mint,.121,.297,.273,.073,.037,.005);
+  // Coiled relief hose and quick coupling on the offside.
+  p.bar(rail,.021,[.222,.745,0],[.287,.745,0]);
+  for(let i=0;i<3;i++) p.loop(i===1?mint:rubber,.268+i*.021,.604,0,.123,.013,rot(0,PI/2));
+  p.wire(mint,.011,[[.292,.633,.118],[.292,.577,.146],[.291,.477,.168],[.288,.413,.119]]);
+  p.bar(brass,.017,[.288,.422,.128],[.287,.39,.092]);
+  p.box(0x182731,-.094,.965,0,.025,.041,.625);
+  p.box(rubber,-.178,.996,-.12,.129,.064,.262,.014);
+  p.box(coral,-.178,1.025,-.124,.112,.016,.236,.006);
+  p.box(rubber,-.178,1.035,-.16,.083,.006,.105);
+  p.box(mint,-.178,1.039,-.18,.065,.003,.039);
+  p.bar(rubber,.031,[-.178,1.029,-.069],[-.178,1.051,-.069],12);
+  for (let i=0;i<4;i++) {
+    const x = -.046+i*.075;
+    p.bar(alloy,.007,[x,.982,-.236],[x,.982,.073]);
+    p.bar([amber,mint,coral,alloy][i],.022,[x,.982,-.233],[x,.982,-.094],10);
+    p.bar(rubber,.019,[x,.982,-.122],[x,.982,-.083]);
+    p.box(steel(0x75869a),x,.982,.074,.017,.006,.031);
+  }
+  p.loop(rubber,-.168,.981,.147,.075,.01,rot(PI/2));
+  p.loop(mint,-.168,.993,.147,.075,.008,rot(PI/2));
+  for (const z of [.15,.238]) {
+    p.bar(alloy,.01,[-.027,.981,z],[.154,.981,z]);
+    p.loop(alloy,-.036,.981,z,.021,.008,rot(PI/2));
+    p.box(alloy,.157,.981,z,.056,.019,.067,.007);
+    p.box(rubber,.172,.989,z,.038,.01,.034);
+  }
+}
+
+function cart(scene) {
+  const frame = part(scene,'Field cart',trolley);
+  const wheels = [];
+  for (const x of [-.212,.212]) for (const z of [-.27,.27]) {
+    const fork = part(frame,'Caster',p=>{
+      p.bar(rail,.037,[0,.124,0],[0,.15,0],10);
+      for (const s of sides) p.box(alloy,s*.025,.096,-.01,.008,.082,.037,0,rot(.29));
+    },false);
+    fork.position.set(x,0,z);
+    const wheel = part(fork,'Tyre',p=>{
+      p.bar(rubber,tyre,[-.022,0,0],[.022,0,0],20);
+      for (const s of sides) {
+        p.bar(rail,.036,[s*.022,0,0],[s*.024,0,0],14);
+        p.bar(alloy,.014,[s*.024,0,0],[s*.033,0,0],8);
+        p.box(amber,s*.024,.026,0,.003,.016,.006);
+      }
+    },false);
+    wheel.position.set(0,tyre,-.021);
+    wheels.push({fork,wheel,last:v()});
+  }
+  return {frame,wheels};
+}
+
+function equipment(parent) {
+  // Each tool's origin is its business end, not the centre of the glove.
+  return {
+    'Close valve':part(parent,'Valve key',p=>{
+      p.bar(steel(0x606968),.034,[0,0,.009],[0,0,-.037],12);
+      p.bar(alloy,.035,[0,0,.008],[0,0,.001],12);
+      p.bar(amber,.0345,[0,0,-.022],[0,0,-.016],12);
+      p.bar(alloy,.022,[0,0,0],[0,0,-.092],8);
+      p.bar(rail,.014,[-.151,0,-.092],[.151,0,-.092]);
+      for (const s of sides) p.bar(coral,.018,[s*.071,0,-.092],[s*.158,0,-.092]);
+    }),
+    'Fit seal':part(parent,'Collar spanner',p=>{
+      p.loop(alloy,0,0,0,.045,.009,rot(PI/2));
+      p.bar(alloy,.012,[-.031,0,-.029],[-.155,0,-.107]);
+      p.bar(amber,.017,[-.091,0,-.066],[-.206,0,-.139]);
+      p.bar(rubber,.018,[-.19,0,-.13],[-.212,0,-.143]);
+    }),
+    'Clear vent':part(parent,'Filter brush',p=>{
+      p.box(mint,0,0,-.035,.154,.081,.029,.009);
+      for(let i=0;i<10;i++) p.box(0x9bd7c9,-.066+i*.0147,0,-.012,.012,.073,.029);
+      for(const x of [-.058,.058]) p.bar(rubber,.009,[x,0,-.043],[x,0,-.097]);
+      p.bar(rubber,.014,[-.059,0,-.097],[.059,0,-.097]);
+    }),
+    'Spin up fan':part(parent,'Socket driver',p=>{
+      p.bar(alloy,.013,[0,0,0],[0,0,-.068]);
+      p.bar(rubber,.025,[0,0,-.053],[0,0,-.101],12);
+      p.bar(amber,.039,[0,0,-.087],[0,0,-.191],12);
+      p.bar(rubber,.032,[0,0,-.187],[0,0,-.211],12);
+      p.bar(rubber,.018,[0,-.022,-.14],[0,-.154,-.174],12);
+      p.box(amber,0,-.153,-.172,.062,.043,.09,.008);
+      p.box(coral,0,-.053,-.109,.021,.024,.015);
+    }),
+  };
+}
+
+function shade(scene) {
+  const a = new Uint8Array(64*64*4);
+  for (let i=0;i<4096;i++) {
+    const r = hypot(i%64-31.5,Math.floor(i/64)-31.5)/32;
+    a.set([255,255,255,Math.round(154*(1-ease(.14,1,r)))],4*i);
+  }
+  const map = new T.DataTexture(a,64,64);
+  map.magFilter = T.LinearFilter;
+  map.needsUpdate = true;
+  const contacts = new T.InstancedMesh(new T.PlaneGeometry().rotateX(-PI/2),
+    new T.MeshBasicMaterial({map,color:0x112030,transparent:true,depthWrite:false}),8);
+  contacts.name = 'Sole and caster contacts';
+  contacts.frustumCulled = false;
+  scene.add(contacts);
+  const transform = new T.Matrix4();
+  return (i,x,z,width,depth,yaw) => {
+    transform.makeRotationY(yaw).scale(v(width,1,depth)).setPosition(x,.002,z);
+    contacts.setMatrixAt(i,transform);
+    contacts.instanceMatrix.needsUpdate = true;
+  };
+}
+
+function fieldKit(p) {
+  p.box(rubber,0,-.205,0,.197,.277,.431,.018);
+  p.box(enamel(0x187f8b),0,-.204,0,.205,.258,.403,.012);
+  p.box(rubber,0,-.191,0,.213,.021,.421);
+  for (const z of [-.153,.153]) {
+    p.box(rail,0,-.205,z,.215,.282,.032);
+    p.box(amber,-.113,-.19,z,.016,.052,.029);
+  }
+  p.wire(rubber,.014,[[0,-.088,-.099],[0,-.009,-.093],[0,0,-.064],
+    [0,0,.064],[0,-.009,.093],[0,-.088,.099]],14);
+  p.box(tape,-.105,-.119,0,.006,.052,.124);
+  p.box(navy,-.109,-.116,0,.005,.012,.089);
+}
+
+// Solve the elbow / knee in the plane given by the pole. The same plane
+// supplies roll, so cuffs and kneepads do not spin around a straight joint.
+const frame = new T.Matrix4(), hinge = new T.Quaternion();
+function bone(mesh,start,end,axis,length) {
+  const y = start.clone().sub(end);
+  mesh.scale.y = y.length()/length;
+  y.normalize();
+  const z = v().crossVectors(axis,y).normalize();
+  mesh.position.copy(start);
+  mesh.quaternion.setFromRotationMatrix(frame.makeBasis(v().crossVectors(y,z),y,z));
+}
+
+function jointAt(start,end,pole,a,b) {
+  const dir = end.clone().sub(start);
+  const d = clamp(dir.length(),Math.abs(a-b)+.001,a+b-.001);
+  dir.normalize();
+  const bend = pole.addScaledVector(dir,-dir.dot(pole)).normalize();
+  const axis = v().crossVectors(bend,dir);
+  if (axis.x<0) axis.negate();
+  const along = (a*a-b*b+d*d)/(2*d);
+  const joint = start.clone().lerp(end,along/d).addScaledVector(bend,sqrt(max(0,a*a-along*along)));
+  return {joint,axis};
+}
+
+function solve(chain,start,end,pole,a,b) {
+  const {joint,axis}=jointAt(start,end,pole,a,b);
+  bone(chain.upper,start,joint,axis,a);
+  bone(chain.lower,joint,end,axis,b);
+  hinge.copy(chain.lower.quaternion).invert().multiply(chain.upper.quaternion);
+  chain.bend(turn(2*atan2(hinge.x,hinge.w)));
+}
+
+function local(root,point) {
+  return point.clone().sub(root.position).applyAxisAngle(up,-root.rotation.y).divideScalar(root.scale.x);
+}
+
+function world(root,point) {
+  return point.clone().multiplyScalar(root.scale.x).applyAxisAngle(up,root.rotation.y).add(root.position);
+}
+
+function onBone(mesh,point) {
+  return point.multiply(mesh.scale).applyQuaternion(mesh.quaternion).add(mesh.position);
+}
+
+// motion.offset is in the original aisle projection (u-v, .63*(u+v)).
+const barAngle = ([u,w]) => atan2(u+w/.63,w/.63-u);
+const dockYaw = barAngle(dock);
+
+function steer(cart,p,state,walk,reset,contact) {
+  const yaw = p.push ? walk?.bar ?? barAngle(state.offset??dock) : dockYaw;
+  const frame = cart.frame;
+  const base = p.push ? walk?.center ?? v(state.player/60,0,state.lane/60)
+    : v((state.parked??state.player)/60,0,64/60);
+  const rotation = turn(yaw-frame.rotation.y);
+  frame.rotation.y = yaw;
+  frame.position.copy(base).add(v(.87*sin(yaw),0,.87*cos(yaw)));
+  contact(2,frame.position.x,frame.position.z,.97,1.09,yaw);
+  cart.wheels.forEach(({fork,wheel,last},i)=>{
+    const current = onBone(frame,fork.position.clone());
+    const dx = current.x-last.x, dz = current.z-last.z;
+    const distance = hypot(dx,dz);
+    if (!reset && distance>.00001) {
+      // A caster trails the swivel in world space and can roll in reverse.
+      // Integrate the change of heading over distance, not render frames.
+      fork.rotation.y -= rotation;
+      const error = turn(atan2(dx,dz)-yaw-fork.rotation.y);
+      const steering = .5*turn(2*error)*(1-Math.exp(-distance/.036));
+      const heading = yaw+fork.rotation.y+steering*.5;
+      fork.rotation.y += steering;
+      wheel.rotation.x += (dx*sin(heading)+dz*cos(heading))/tyre;
+    }
+    last.copy(current);
+    const hub = onBone(frame,onBone(fork,wheel.position.clone()));
+    contact(3+i,hub.x,hub.z,.125,.172,yaw+fork.rotation.y);
+  });
+  return yaw;
+}
+
+// Round the rig's centre of mass through the seams without moving any of
+// the route markers. A technician on the bypass steps around a parked cart.
+function centerline(path) {
+  const bends=[], passes=[];
+  for (const [i,leg] of path.legs.entries()) {
+    const previous=path.legs[i-1];
+    if (previous && leg.start!==path.pickup) {
+      const radius=min(25,previous.length*.5,leg.length*.5);
+      const x=leg.du/leg.length-previous.du/previous.length;
+      const z=leg.dv/leg.length-previous.dv/previous.length;
+      bends.push({at:leg.start,radius,x,z});
+    }
+    const shift=path.runs[i].dodge;
+    if (!shift) continue;
+    const sign=Math.sign(leg.dv), cross=path.legs[i+sign];
+    const room=cross && shift*sign*cross.du>0 ? min(124,cross.length+.8*leg.length) : 0;
+    const base=leg.start+(sign<0 ? leg.length : 0);
+    passes.push({base,sign,length:leg.length,shift,room});
+  }
+  for (const {base,sign,length,shift,room} of passes) {
+    const corner=bends.find(b=>b.at===base+sign*length);
+    if (corner && !room && Math.abs(shift)>.4) corner.radius=0;
+  }
+  return d=>{
+    const {player,lane}=travel(path,d/path.distance);
+    const center=v(player/60,0,lane/60);
+    for (const {at,radius,x,z} of bends) {
+      if (!radius) continue;
+      const bend=max(0,radius-Math.abs(d-at))**2/(4*radius*60);
+      center.x+=bend*x;
+      center.z+=bend*z;
+    }
+    for (const {base,sign,length,shift,room} of passes) {
+      const along=(d-base)*sign;
+      if (along<0 || along>length+room) continue;
+      if (along>length) center.x+=shift*(1-ease(length,length+room,along));
+      else {
+        const t=along/length;
+        center.x+=shift*sin(PI*(room ? min(.5,t) : t));
+        center.z+=(room ? -t*(1-t)**2 : ease(0,1,t)-t)*length/60*min(1,Math.abs(shift)/.5);
+      }
+    }
+    return center;
+  };
+}
+
+// Test the heel, instep and toe in the walking frame. Only adjust a
+// prospective landing or a swinging foot, never the one bearing weight.
+const sole=[-.034,.061,.156];
+function soleOffset(point,angle,planted,side,yaw,scale) {
+  const gap=point.clone().sub(planted.position).applyAxisAngle(up,-yaw).divideScalar(scale);
+  const a=angle-yaw, b=planted.angle-yaw;
+  let spread=0;
+  for (const p of sole) for (const q of sole) {
+    const x=gap.x+p*sin(a)-q*sin(b);
+    const z=gap.z+p*cos(a)-q*cos(b);
+    spread=max(spread,(.16-side*x)*Math.exp(-(z*z)/(.16*.16)));
+  }
+  return v(cos(yaw),0,-sin(yaw)).multiplyScalar(side*scale*min(.24,spread));
+}
+
+function planWalk(path,legs,scale,startYaw,reset) {
+  const {distance,pickup,cart,steps}=path;
+  const aisle=cart && path.legs.find(l=>l.start>=pickup && l.du);
+  const take=cart ? path.runs[path.legs.findIndex(l=>l.start===pickup)].time : 0;
+  const centerAt=centerline(path);
+  const forward=centerAt(min(distance,18)).sub(centerAt(0));
+  const start=cart && !pickup ? dockYaw : atan2(forward.x,forward.z);
+  const rotate=.5+.27*ease(1.5,2.7,Math.abs(turn(start-startYaw)));
+  function frame(time,d) {
+    const push=cart && d>=pickup;
+    const center=centerAt(d);
+    const before=centerAt(max(push ? pickup : 0,d-18));
+    const after=centerAt(min(cart && !push ? pickup : distance,d+18));
+    const heading=atan2(after.x-before.x,after.z-before.z);
+    let bar=dockYaw;
+    if (push && aisle) {
+      // Overlapping turns make a shallow sweep on a short cross-aisle.
+      const enter=aisle.start, exit=enter+aisle.length;
+      const arc=ease(enter-62,enter+62,d)*(1-ease(exit-62,exit+62,d));
+      bar=lerp(dockYaw,Math.sign(aisle.du)*1.49,arc);
+    }
+    let facing=push ? bar+.13*sin(2*(heading-bar))*ease(0,18,min(d-pickup,distance-d)) : heading;
+    if (cart && !push) facing+=turn(dockYaw-facing)*ease(take-.7,take-.16,time);
+    const yaw=startYaw+turn(facing-startYaw)*ease(0,rotate,time);
+    return {center,heading,yaw,bar,push};
+  }
+
+  // Plan both ends of a swing at the actual contact times. Sampling a
+  // future stance rather than extrapolating the current heading keeps the
+  // outside foot on the bend, even if a frame skips over heel strike.
+  const at=time=>frame(time,stride(path,time*1000/path.duration).gait.d);
+  // Step out, not across the planted foot, on the push-to-pull turn.
+  const exitTime=aisle && path.runs[path.legs.indexOf(aisle)].end;
+  const cross=steps.findIndex(({heel},i)=>!steps[i+1] || exitTime<(heel+steps[i+1].heel)*.5);
+  const first=aisle ? Math.sign(aisle.du)*(cross%2 ? -1 : 1) : 1;
+  const prints=[first,-first].map(s=>{
+    const f=legs[s<0?0:1];
+    const position=v(s*.121,0,s*.046).multiplyScalar(scale)
+      .applyAxisAngle(up,startYaw).add(centerAt(0));
+    return {position:reset ? position : f.plant.clone(),angle:reset ? startYaw+s*.125 : f.angle,
+      roll:s===first ? 0 : cos(at(steps[0].heel).heading-startYaw)};
+  });
+  for (const [i,{lift,heel}] of steps.entries()) {
+    const s=i%2 ? -first : first;
+    const next=steps[i+2];
+    const off=next ? lerp(next.lift,next.heel,.1) : path.duration/1000;
+    const mid=at((heel+off)*.5);
+    const relative=mid.heading-mid.yaw;
+    const angle=mid.yaw+.16*sin(2*relative)+s*.065;
+    const down=at(heel), upAt=at(off);
+    const position=v(s*.109*scale,0,mid.push ? -.075 : -.027)
+      .applyAxisAngle(up,mid.yaw).add(down.center.clone().lerp(upAt.center,.5));
+    // Keep the whole support interval on this side of the hips, with
+    // room for the toe and the rear casters as the bar sweeps past.
+    for (const foot of [down,upAt]) {
+      position.sub(foot.center).applyAxisAngle(up,-foot.yaw);
+      const narrow=1-ease(.14,.41,Math.abs(position.z));
+      position.x+=s*max(0,.094*scale-s*position.x)*narrow;
+      position.applyAxisAngle(up,foot.yaw).add(foot.center);
+    }
+    // Limit the footprint against both hip sockets in the support window,
+    // allowing more reach behind the body where the heel can come up.
+    for (const foot of [down,upAt,down]) {
+      const hip=v(s*.094,0,foot.push ? -.032 : 0).multiplyScalar(scale)
+        .applyAxisAngle(up,foot.yaw).add(foot.center);
+      position.sub(hip);
+      const back=-position.x*sin(foot.yaw)-position.z*cos(foot.yaw);
+      position.clampLength(0,scale*(.337+.14*ease(.06,.32,back))).add(hip);
+    }
+    position.add(soleOffset(position,angle,prints[i+1],s,down.yaw,scale));
+    for (const foot of [down,upAt]) if (foot.push) {
+      const axis=v(sin(foot.bar),0,cos(foot.bar));
+      const front=position.clone().sub(foot.center).dot(axis);
+      position.addScaledVector(axis,min(0,.274-front));
+    }
+    const pass=at(lerp(lift,heel,.55));
+    const from=prints[i];
+    const open=(i ? .045 : .13)*ease(.6,1.23,Math.abs(turn(down.yaw-from.angle)));
+    const through=v(s*(.119+open)*scale,0,pass.push ? -.075 : 0)
+      .applyAxisAngle(up,pass.yaw).add(pass.center);
+    const arc=through.sub(from.position.clone().lerp(position,.5));
+    // Shape one continuous swing arc, rather than pushing the ankle
+    // aside frame by frame as it passes the other boot.
+    for (const t of [.27,.44,.61,.8]) {
+      const u=ease(.1,1,t), weight=4*u*(1-u);
+      const point=from.position.clone().lerp(position,u).addScaledVector(arc,weight);
+      const toe=from.angle+u*turn(angle-from.angle);
+      const spread=soleOffset(point,toe,prints[i+1],s,at(lerp(lift,heel,t)).yaw,scale);
+      arc.addScaledVector(spread.clampLength(0,.095),1/weight);
+    }
+    prints.push({position,angle,arc,roll:cos(relative)});
+  }
+  return {path,frame,prints,first,take};
+}
+
+function startStep(f) {
+  f.from.copy(f.plant);
+  f.startAngle = f.angle;
+  f.startLift = f.lift;
+  f.startPitch = f.pitch;
+}
+
+// Ten percent double support. Roll heel-to-toe when pushing, toe-to-heel
+// when backing out. Only the airborne boot moves between world footprints.
+function walkFoot(f,root,{prints,first},beat,speed) {
+  const step=Math.floor(beat);
+  const i=step-(f.s===(step%2 ? first : -first) ? 0 : 1);
+  const phase=beat-i;
+  const from=prints[i+1], to=prints[i+3];
+  const strike=roll=>roll*(roll<0 ? -.44 : -.19);
+  const release=roll=>roll*(roll<0 ? .19 : .44);
+  f.plant.copy(from.position);
+  f.angle=from.angle;
+  f.lift=0;
+  f.pitch=strike(from.roll)*(1-ease(0,.2,phase))+release(from.roll)*ease(.77,1.1,phase);
+  if (phase>1.1 && to) {
+    const swing=ease(1.1,2,phase);
+    const arc=4*swing*(1-swing);
+    f.plant.lerp(to.position,swing).addScaledVector(to.arc,arc);
+    f.angle+=turn(to.angle-from.angle)*swing;
+    f.lift=min(.067,.015+.05*from.position.distanceTo(to.position))*arc;
+    f.pitch=lerp(release(from.roll),strike(to.roll),swing);
+  }
+  f.pitch*=speed;
+  // A trailing ankle unloads through the toe before the knee locks.
+  const trailing=-local(root,f.plant).z;
+  if (trailing>.21) f.pitch=lerp(f.pitch,max(f.pitch,.61*ease(.21,.48,trailing)),ease(.21,.29,trailing));
+}
+
+function restFoot(f,root,stance) {
+  const {target,angle,kneel,grid,elapsed,lead,pivot}=stance;
+  const back = kneel && f.s<0;
+  const position = v(f.s*(kneel?.138:.121),0,kneel?(back?-.546:.259):f.s*.046)
+    .multiplyScalar(root.scale.x).applyAxisAngle(up,angle).add(target);
+  const span=grid ? .31 : pivot ? .25 : .28;
+  let delay=grid ? (f.s<0 ? .16 : 0) : f.s===lead ? 0 : span;
+  let footAngle=angle+f.s*(back?.057:.125), pitch=back ? 1.37 : 0;
+  let {from,startAngle,startLift,startPitch}=f;
+  if (pivot && f.s===lead) {
+    // Open the turn on an intermediate footprint. The other boot can
+    // now step through before this one settles into the work stance.
+    const half=angle-stance.rotation*(stance.rotation>0 ? .38 : .68);
+    const via=v(f.s*.28*root.scale.x,0,0).applyAxisAngle(up,half)
+      .add(stance.origin.clone().lerp(target,kneel ? .27 : .56));
+    if (elapsed<span*2) {
+      position.copy(via);
+      footAngle=half;
+      pitch=0;
+    } else {
+      from=via;
+      startAngle=half;
+      startLift=startPitch=0;
+      delay=span*2;
+    }
+  }
+  const t=ease(delay,delay+span,elapsed);
+  f.plant.lerpVectors(from,position,t);
+  f.angle=t===1 ? footAngle : startAngle+turn(footAngle-startAngle)*t;
+  f.lift=t===1 ? 0 : startLift*(1-t)+.074*sin(t*PI);
+  f.pitch=lerp(startPitch,pitch,t);
+}
+
+function footContact(f,root,contact) {
+  const angle = f.angle-root.rotation.y;
+  const pivot = f.pitch<0 ? -.063 : .189+.006*ease(1.1,1.4,f.pitch);
+  const roll = pivot*(1-cos(f.pitch));
+  f.boot.rotation.set(f.pitch,angle,0,'YXZ');
+  f.boot.position.copy(local(root,f.plant)).add(v(roll*sin(angle),pivot*sin(f.pitch)+f.lift,roll*cos(angle)));
+  f.ankle = onBone(f.boot,v(0,ankle,0));
+  const reach = min(1,Math.abs(f.pitch)*1.8);
+  const shift = lerp(.059,pivot,reach)*root.scale.x;
+  const width = .233*(1-.75*ease(0,.1,f.lift));
+  contact(f.s<0?0:1,f.plant.x+shift*sin(f.angle),f.plant.z+shift*cos(f.angle),
+    width,width*(2.06-reach),f.angle);
+}
+
+const over = rot(PI/2,PI);
+const press = rot(.59,0,PI);
+const handle = v(0,-.076,.034);
+function grasp(center,q,anchor=handle,curl=.94,point=false) {
+  return {wrist:center.clone().sub(anchor.clone().applyQuaternion(q)),anchor,q,curl,point};
+}
+
+function station(job) {
+  if(job.control!=null)return v(-5.94+(job.control-1)*.218,1.148,.57);
+  if (job.type==='fire') return v(job.target/60-.23,1.12,.52);
+  const height = {coolant:.63,thermal:1.48,power:1.16}[job.type];
+  return v((job.bay*48+24)/60,height,.23);
+}
+
+function workHands(root,tools,p,state,target,pelvis,job) {
+  const t = state.progress;
+  const slide = job.solution==='Change filter';
+  const tool = slide ? null : tools[p.tool];
+  const tip = target.clone();
+  const board = rot(0,PI-root.rotation.y);
+  const q = board.clone();
+  const scale = 1/root.scale.x;
+  let grip = v(), palm = over, anchor, point = false, curl = .95;
+  let brace = v(.139,.056,0);
+  let paired = false;
+  // Offsets from the common service axes to the moving control faces.
+  switch (p.tool) {
+    case 'Close valve': {
+      const stroke = ease(.18,.74,t);
+      tip.z=.264;
+      q.multiply(rot(0,0,.68*sin(stroke*3*tau-.5)));
+      grip.set(-.111,0,-.092);
+      paired = true;
+      break;
+    }
+    case 'Fit seal':
+      tip.y -= .17;
+      tip.z = .181+(job.alternate?.023:.122)*(1-ease(.22,.74,t));
+      q.multiply(rot(0,.41*p.angle));
+      grip.set(-.144,0,-.1);
+      palm = rot(PI/2,PI-.56).multiply(rot(-.92));
+      brace.set(.148,.003,-.011);
+      break;
+    case 'Clear vent':
+      if(slide) {
+        const travel=ease(.17,.8,t);
+        tip.y-=.23+.39*travel;
+        tip.z=.288+.15*travel;
+        palm=rot(PI/2,PI);
+        brace.set(.271,.076,.066);
+        break;
+      }
+      tip.x += .122*cos(t*tau*2);
+      tip.y += .134*p.angle;
+      q.multiply(rot(0,0,-.22*p.angle));
+      grip.set(0,0,-.097);
+      brace.set(-.023,-.259,.009);
+      break;
+    case 'Spin up fan':
+      tip.z += .017;
+      q.multiply(rot(0,0,-.076*p.angle));
+      grip.set(0,-.083,-.155);
+      palm = rot(0,0,PI/2).multiply(over).multiply(rot(0,0,.25));
+      // Plant the free hand on the stationary guard, clear of the driver.
+      brace.set(-.023,-.259,.009);
+      break;
+    case 'Use backup': {
+      const a = (job.alternate?-1:1)*(-.85+1.76*ease(.31,.62,t));
+      tip.y += .05-.072*sin(a);
+      tip.z = .181+.072*cos(a);
+      q.multiply(rot(-.38*a));
+      brace.set(.18,.106,.044);
+      break;
+    }
+    case 'Boot switch':
+      tip.x += .187;
+      tip.y -= .199;
+      tip.z = .233-.014*(ease(.25,.43,t)-ease(.52,.67,t));
+      anchor = v(-.03,-.157,.007);
+      point = true;
+      brace.set(.175,.039,.047);
+      break;
+    case 'Isolate rack':
+      q.multiply(rot(0,0,PI*.5*ease(.24,.47,t)));
+      palm = rot(0,0,-1.45).multiply(press);
+      anchor = v(0,-.085,.036);
+      brace.set(.19,-.04,-.022);
+      break;
+    case 'Suppress':
+      tip.z = state.grid ? .59-.034*sin(t*PI)**2 : .537-.023*ease(.13,.25,t);
+      palm = press;
+      anchor = v(0,-.092,.025);
+      curl = .11;
+      brace.set(.19,-.04,-.022);
+      break;
+  }
+  const center = local(root,tip).addScaledVector(grip.clone().applyQuaternion(q),scale);
+  if (tool) {
+    const draw = ease(.12,.79,p.reach);
+    const stowed = pelvis.position.clone().add(v(-.262,.003,.094));
+    center.lerp(stowed,1-draw);
+    center.y += .087*sin(draw*PI);
+    q.slerp(rot(-.48,.09,-.46),1-draw);
+    tool.visible = p.reach>.115;
+    tool.quaternion.copy(q);
+    tool.scale.setScalar(scale);
+    tool.position.copy(center).addScaledVector(grip.applyQuaternion(q),-scale);
+  }
+  const main = grasp(center,q.clone().multiply(palm),anchor,curl,point);
+  const support = paired
+    ? grasp(onBone(tool,v(.111,0,-.092)),q.clone().multiply(over))
+    : grasp(local(root,target).addScaledVector(brace.applyQuaternion(board),scale),
+      board.multiply(rot(0,0,-.71)).multiply(press),v(0,-.143,.03),.18);
+  return [main,support];
+}
+
+function blendHand(hand,other,weight) {
+  hand.wrist.lerp(other.wrist,weight);
+  hand.q.slerp(other.q,weight);
+  hand.curl = lerp(hand.curl,other.curl,weight);
+  hand.point = lerp(hand.point,other.point?1:0,weight);
+  if(other.anchor)hand.anchor.lerp(other.anchor,weight);
+  hand.wrap=lerp(hand.wrap,other.anchor===handle?1:0,weight);
+}
+
+const down=v(0,-1);
+function articulate(limb,hand,shoulder,reach,board,service) {
+  const {s} = limb;
+  const pole=v(s*(.19+reach*.32),-.79,-.92);
+  if(board)pole.lerp(v(s*.18,-.64,-1).applyQuaternion(board),service);
+  // Extend the lower link to the grip to predict the elbow. Swing the palm
+  // around its anchor, not around the wrist: a moving finger or handle stays
+  // on its original world-space path as the arm lines up behind it.
+  const {anchor}=hand;
+  const center=anchor.clone().applyQuaternion(hand.q).add(hand.wrist);
+  const {joint}=jointAt(shoulder,center,pole.clone(),arm,forearm+.9*anchor.length());
+  const approach=center.clone().sub(joint).normalize();
+  const forward=down.clone().applyQuaternion(hand.q);
+  const angle=forward.angleTo(approach);
+  const limit=lerp(.71,.42,service);
+  let cant=0;
+  if(angle>limit) {
+    const swing=new T.Quaternion().setFromUnitVectors(forward,approach);
+    const wrap=ease(.32,.97,hand.wrap);
+    const across=wrap && v(1).applyQuaternion(hand.q);
+    hand.q.premultiply(swing.slerp(new T.Quaternion(),limit/angle));
+    if(across) {
+      // Keep the shaft across the palm. Let it lie diagonally, but not
+      // steeply enough to emerge through the side of the glove.
+      across.applyQuaternion(swing.copy(hand.q).invert());
+      const roll=-atan2(across.z,across.x);
+      const rake=Math.asin(clamp(across.y,-1,1));
+      cant=clamp(rake,-.61,.61);
+      hand.q.multiply(rot(0,roll*wrap,(rake-cant)*wrap));
+      cant*=wrap*.36;
+    }
+    hand.wrist.copy(center).sub(anchor.applyQuaternion(hand.q));
+  }
+  solve(limb,shoulder,hand.wrist,pole,arm,forearm);
+  limb.hand.position.copy(hand.wrist);
+  limb.hand.quaternion.copy(hand.q);
+  limb.seal(limb.hand,limb.lower,limb.elbow.visible);
+  limb.groups.forEach(([base,tip],i)=>{
+    const fold = hand.curl*(i===0 ? 1-hand.point : 1);
+    base.rotation.set(-1.01*fold,0,cant,'ZXY');
+    tip.rotation.x = -1.42*fold;
+  });
+  limb.thumb.rotation.set(-.35*hand.curl,-s*.57*hand.curl,-s*.31*hand.curl);
+}
+
+function technician(scene) {
+  const root = group(scene,'Technician');
+  const pelvis = part(root,'Utility belt',belt);
+  const torso = part(root,'High visibility vest',vest);
+  part(torso,'Neck',p=>{
+    const neck=[[.509,.069,.066,.009,.61],[.544,.056,.059,.012,.88],
+      [.565,.052,.056,.015,.83],[.591,.055,.057,.018,.69],[.628,.06,.059,.022,.6]];
+    p.panel([0xe19f74,6],neck.map(([y,w,d,z,shade])=>samples(16,i=>{
+      const a=i*tau/16;
+      const tendon=.004*falloff(Math.abs(turn(a))-.52-9*(y-.54),.32);
+      return [(w+tendon)*sin(a),y,z+(d+tendon)*cos(a),shade];
+    })),true);
+  },false);
+  return {root,pelvis,torso,head:head(root),legs:sides.map(s=>leg(root,s)),
+    arms:sides.map(s=>sleeve(root,s)),tools:equipment(root)};
+}
+
+export function createRig(scene) {
+  const {root,pelvis,torso,head,legs,arms,tools} = technician(scene);
+  const visor=v();
+  head.node.traverse(node=>node.layers.set(5));
+  torso.getObjectByName('Neck').layers.set(5);
+  const trolley = cart(scene);
+  const kit = part(root,'Service case',fieldKit);
+  const contact = shade(scene);
+  let previousTime, approach = 0, lowering = 0, speed = 0, load = 0, check = 0;
+  let yaw = 0, grip = 0, sway = 0, pendulum = 0;
+  let plan, stance;
+
+  function update(state,job,time,dt) {
+    const p = pose(state,job);
+    const jo = !!p.ponytail;
+    const service = state.phase==='repair' || !!p.tool;
+    const coolant = job.type==='coolant';
+    const heavy = state.route==='foot' && ['power','thermal'].includes(job.type);
+    const x = state.player/60, z = state.lane/60;
+    const target = station(job);
+    const reduced = state.reduced;
+    const reset = previousTime==null || time<previousTime || reduced ||
+      hypot(x-root.position.x,z-root.position.z)>1.25;
+    dt = previousTime===time ? 0 : clamp(dt,0,state.grid?.067:.1);
+    previousTime = time;
+    if (reduced) time = 0;
+    const smooth = (old,value,rate) => reset ? value : lerp(old,value,1-Math.exp(-dt*rate));
+    const move = (old,value,rate) => reset ? value : old+clamp(value-old,-rate*dt,rate*dt);
+    root.scale.setScalar(jo?1:1.066);
+    const gait = p.walk && state.gait;
+    if (!gait) plan=null;
+    else if (reset || plan?.path!==gait.path) {
+      const idle=job.target<gait.path.legs[0].u ? -.91 : 1.19;
+      plan=planWalk(gait.path,legs,root.scale.x,reset ? idle : yaw,reset);
+    }
+    const walk = plan?.frame(gait.time,gait.d);
+    const cartYaw = steer(trolley,p,state,walk,reset,contact);
+    const heading = walk?.heading ?? state.heading ?? (state.away?-PI/2:PI/2);
+    const workZ = job.type==='fire' ? 1.01 : .58;
+    const idleYaw = job.target<state.player ? -.91 : 1.19;
+    const stanceYaw = state.grid? -2.78 : atan2(target.x-x,target.z-workZ)+.12;
+    const facing = walk?.yaw ?? (p.push ? cartYaw : p.walk ? heading : service ? stanceYaw : idleYaw);
+    const reach = ease(0,1,p.reach);
+    const arriving = p.tool ? ease(0,.18,state.progress) : 0;
+    const delta = turn(facing-yaw);
+    const key = walk ? null : [x,service,jo,facing].join(':');
+    if (walk) stance=null;
+    else if (reset || key!==stance?.key) {
+      legs.forEach(startStep);
+      const pivot=!state.grid && !reset && Math.abs(delta)>1.7;
+      stance={key,angle:yaw+delta,rotation:reset ? 0 : delta,lead:pivot || delta>=0 ? 1 : -1,
+        origin:root.position.clone(),target:v(x,0,service?workZ:z),kneel:service&&coolant,
+        pivot,grid:!!state.grid,elapsed:reset || p.walk ? 1 : 0};
+    }
+    const settle=stance?.pivot ? .75 : .56;
+    if (stance) stance.elapsed=max(stance.elapsed+dt,state.grid ? 0 : arriving*settle);
+    approach = max(arriving,move(approach,+service,state.grid ? 2.27 : 1/settle));
+    lowering = max(coolant?arriving:0,move(lowering,+(service&&coolant),state.grid ? 1.72 : 1/(settle+.1)));
+    const kneel = ease(.1,1,lowering);
+    const oldYaw=yaw;
+    if (walk || reset) yaw+=delta;
+    else if (state.grid || p.walk) yaw+=delta*(1-(1-arriving)*Math.exp(-dt*12));
+    else yaw=stance.angle-stance.rotation*(1-max(arriving,ease(0,settle,stance.elapsed)));
+    const steering=state.grid ? delta : dt && !reset ? (yaw-oldYaw)/(4*dt) : 0;
+    const velocity = p.walk ? state.speed??1 : 0;
+    const acceleration = gait ? clamp(gait.acceleration/3,-1,1) : velocity-speed;
+    const forward = walk ? cos(heading-yaw) : 1;
+    speed = gait ? velocity : smooth(speed,velocity,9);
+    grip = gait && p.push ? (plan.take ? ease(-.16,.1,gait.time-plan.take) : ease(.04,.4,gait.time))
+      : move(grip,+p.push,p.push?5:7);
+    load = gait && heavy ? ease(0,.36,gait.time) : move(load,+(heavy&&p.walk),3.8);
+    const idle = !p.walk && !p.tool && state.phase!=='lost';
+    const beat = time%8.7;
+    const look = ease(2.4,3,beat)*(1-ease(4.08,4.69,beat));
+    check = move(check,idle ? (state.scan?1:look) : 0,5);
+    const breathing = sin(3.05*time)+.22*sin(6.1*time-.32);
+    const swing = sin(p.cycle)*velocity*(plan?.first??1);
+    const shock = reduced ? 0 : (state.shock??0)*sin((state.shock??0)*PI*2);
+    const shift = .012*sin(time*1.46)*(1-kneel)*(1-velocity);
+    if (walk) root.position.copy(walk.center);
+    else root.position.set(x,0,lerp(z,workZ,ease(0,1,approach)));
+    root.rotation.y = yaw;
+
+    for (const f of legs) {
+      if (walk) walkFoot(f,root,plan,gait.beat,velocity);
+      else restFoot(f,root,stance);
+      footContact(f,root,contact);
+    }
+    const bob = velocity*(.015+.018*(1-cos(2*p.cycle))+.017*(1-forward*forward));
+    const transfer = cos(p.cycle)*velocity*(plan?.first??1);
+    const support = walk || state.grid ? 0 : .27*(legs[0].lift-legs[1].lift);
+    const swayX = shift-.033*transfer+.016*load+support;
+    pelvis.position.set(swayX,lerp(.905-bob,.481,kneel),-.065*kneel-.019*load-.032*grip);
+    pelvis.rotation.set(0,-.098*swing*forward,.022*transfer);
+    const sockets = legs.map(({s})=>onBone(pelvis,v(s*.094,0,0)));
+    // Lower the pelvis before extending a leg beyond its real length.
+    let drop = walk ? -.035 : 0;
+    legs.forEach(({ankle},i)=>{
+      const d = sockets[i].clone().sub(ankle);
+      const span = (thigh+shin-.004)**2-d.x*d.x-d.z*d.z;
+      drop = max(drop,d.y-sqrt(max(.01,span)));
+    });
+    // Round off the extension limit while retaining enough knee flexion.
+    if (walk && drop<.035) drop=(drop+.035)**2/.14;
+    drop = min(.12,drop);
+    pelvis.position.y -= drop;
+    legs.forEach((f,i)=>{
+      sockets[i].y -= drop;
+      const open=walk ? .14*Math.abs(sin(f.angle-yaw)) : 0;
+      solve(f,sockets[i],f.ankle,v(f.s*(.086+open),0,1),thigh,shin);
+    });
+    const knee = world(root,legs[0].lower.position);
+    const pressure = 1-ease(.09,.24,knee.y);
+    contact(7,knee.x,knee.z,.274*pressure,.304*pressure,yaw);
+
+    const effort = reach*(state.precision?.009:.021)*p.angle;
+    const lean = .024+(.055*velocity+.081*acceleration)*forward+.038*load+.18*kneel+.107*grip+
+      (p.push ? 0 : p.lean*PI/180*.82)+check*.066+effort-.093*shock+(state.phase==='lost'?.21:0);
+    torso.position.copy(pelvis.position);
+    torso.scale.set(jo?1:1.093,1+.006*breathing,1+.012*breathing);
+    torso.rotation.set(lean,.126*swing*(1-grip)-.13*reach+.14*check,
+      .014*sin(time*1.46)+.055*load+.021*swing+effort,'YXZ');
+    head.node.position.copy(onBone(torso,v(0,.64,.034)));
+    head.node.scale.x = jo ? 1 : 1.049;
+    const focus = local(root,target).sub(head.node.position);
+    const attention = service && !state.grid ? ease(0,.24,stance.elapsed) : 1;
+    const gaze = service ? attention*clamp(atan2(focus.x,focus.z),-.61,.61)
+      : p.walk ? .73*sin(heading-yaw)*velocity : .13*sin(time*1.4);
+    const dip = service ? lerp(.053+grip*.103,clamp(atan2(-focus.y,hypot(focus.x,focus.z))*.63,-.32,.55),attention)
+      : p.walk ? .053+grip*.103 : state.phase==='lost' ? .48 : .026;
+    head.node.rotation.set(lerp(dip,.54,check)+.016*breathing-.06*shock,
+      lerp(gaze,.17,check)+.021*sin(2.2*time),-.036*load+.017*swing,'YXZ');
+    attend(head,focus,beat,p.walk,state.progress??0,service,check,reduced,smooth);
+    head.faces[0].visible = !jo;
+    head.faces[1].visible = head.tail.visible = jo;
+    // Low-pass the braid separately from the skull, including braking and turns.
+    pendulum = smooth(pendulum,.13*velocity+.22*acceleration-.68*head.node.rotation.x
+      +.043*cos(2*p.cycle-.82)*velocity,10);
+    sway = smooth(sway,.19*swing-.24*clamp(steering,-1,1)+.028*sin(2.7*time),8);
+    head.tail.rotation.set(pendulum,0,sway);
+    visor.copy(world(root,onBone(head.node,visorSeat.clone())));
+
+    for (const tool of Object.values(tools)) tool.visible = false;
+    const work = p.tool && workHands(root,tools,p,state,target,pelvis,job);
+    const board = work && rot(0,PI-root.rotation.y);
+    kit.visible = heavy && (p.walk || service || state.phase==='clear');
+    // Place the watch arm first so the pointing finger can find its dial.
+    for(let i=arms.length-1;i>=0;i--) {
+      const limb=arms[i];
+      const {s} = limb;
+      limb.elbow.visible = limb.forearms[0].visible = !jo;
+      limb.forearms[1].visible = jo;
+      const shoulder = onBone(torso,v(s*.187,.447,.006));
+      const wave = -s*.196*swing;
+      const hand = {
+        wrist:pelvis.position.clone().add(v(s*(jo?.267:.282),
+          -.049+.074*Math.abs(swing)+.109*kneel,.098+wave+.184*kneel)),
+        q:rot(-.08-.6*wave,-s*1.36,s*.092),curl:.26+.06*sin(time*1.32+s),point:0,anchor:v(),wrap:0,
+      };
+      if (check) {
+        const scan = s>0 ? {wrist:pelvis.position.clone().add(v(.033,.314,.297)),
+          q:rot(PI/2,PI/2),curl:.29}
+          : grasp(onBone(arms[1].lower,onBone(arms[1].scanner,v(0,0,.014))),rot(PI*.46,-PI/2),
+            v(-.03,-.157,.007),.71,true);
+        blendHand(hand,scan,ease(0,1,check));
+      }
+      if (kit.visible && s<0) {
+        kit.position.copy(pelvis.position).add(v(-.368,-.116,.038+wave*.24));
+        kit.position.lerp(v(-.49,.346,-.13),1-ease(0,1,load));
+        kit.rotation.set(.11*wave*load,.09*load,-.05*load);
+        blendHand(hand,grasp(kit.position,kit.quaternion.clone().multiply(rot(0,PI/2))),load);
+        if (load<1) hand.wrist.sub(shoulder).clampLength(0,arm+forearm-.004).add(shoulder);
+      }
+      if (grip) {
+        const center = onBone(trolley.frame,v(s*.155,gripHeight,gripZ));
+        const q = rot(0,cartYaw-yaw).multiply(over);
+        blendHand(hand,grasp(local(root,center),q),ease(0,1,grip));
+      }
+      if (work) blendHand(hand,work[i],i===0&&tools[p.tool] ? ease(0,.33,p.reach) : reach);
+      articulate(limb,hand,shoulder,max(reach,grip,check),board,reach);
+    }
+  }
+  return {update,visor};
+}

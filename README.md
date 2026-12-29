@@ -1,13 +1,19 @@
 # Midcreek Hero 2: Cel Shift
 
-Dispatch Jo or Max through an isometric data hall. Inspect racks, pick a route and restore four systems in practice. In the six-call challenge, plan around two cart charges and 32 energy.
+[Play Cel Shift](https://ridermw.github.io/midcreek-hero-2/) · [Field guide](game/README.md) · [Illustrated version](https://ridermw.github.io/midcreek-hero-2/?classic)
+
+Dispatch Jo or Max through a data hall, walk the aisles or switch to the technician's helmet camera. Repair four systems in Practice, budget two cart charges across six Challenge calls, or hunt for a hidden fault with an infrared probe. The shift menu also includes Black start, Grid drill and Storm watch.
+
+![The B07 coolant call before and after the 3D rebuild, followed by the live helmet camera and Storm watch](artwork/after-hours.webp)
+
+These are in-game captures. Top: the original illustrated hall and the new 3D dispatch view. Bottom: working the valve in Visor and keeping the hall online during a storm.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open the local `/midcreek-hero-2/` URL printed by the dev server. See [the field guide](game/README.md) for controls and a static-server option. Run `npm test` for both game and renderer comparison tests.
+Open the local `/midcreek-hero-2/` URL printed by Vite. WebGL2 enables the 3D hall. Add `?classic` for Canvas, also used automatically if WebGL fails. Run `npm test` for game and renderer comparison tests.
 
 For an offline copy run `npm run build:offline` and open `dist/Cel-Shift.html` directly. The **Validate Cel Shift** workflow also attaches `cel-shift-offline` to successful PR and main builds for seven days. Unzip it before opening the game.
 
@@ -25,6 +31,8 @@ VITE_ENABLE_SHOOTOUT=true npm run dev -- --host 0.0.0.0
 The Pixi renderer is loaded only after selecting it. The game has touch controls for starting a shift, choosing the short foot route or longer cart ramp, advancing to the rack, sealing the leak, restarting and selecting a renderer. Keyboard input is not required.
 
 ## Static build
+
+`npm run build && npm run preview` serves the regular production build locally. Use the printed `/midcreek-hero-2/` path. No separate asset server is needed.
 
 `npm run build` writes the game to `dist/` for `/midcreek-hero-2/`. `npm run build:preview` writes the opt-in renderer comparison instead. Both replace the contents of `dist/`, so build the offline copy last. Pull requests validate both builds without publishing either. The repository owner can run **Validate Cel Shift** with `enable_preview` checked to create a downloadable comparison artifact that expires after seven days.
 
@@ -70,7 +78,7 @@ select **Copilot verdict**, and select **Run workflow**.
 To publish the regular site, run **Publish GitHub Pages from gh-pages**
 (`.github/workflows/pages-release.yml`) by hand. Pushes do not publish.
 
-1. Commit the site files, including `index.html`, to `gh-pages`.
+1. Run `npm run build` and commit the resulting `dist/index.html` and `dist/assets/` at the root of `gh-pages`. Include the worker and 3D scene chunks, not the opt-in shootout.
 2. Open **Actions**, select **Publish GitHub Pages from gh-pages**, and select
    **Run workflow**.
 

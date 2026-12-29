@@ -1,0 +1,165 @@
+import { CylinderGeometry, DoubleSide, Mesh, ShaderMaterial, Vector2 } from 'three';
+
+// Fifty 1/120 s sections cover the longest flight from the coupling.
+// Pressure at *launch* controls each parcel, including the tail that falls
+// after the technician shuts the valve.
+const count=51,hz=120;
+const launchHistory=()=>({head:new Float32Array(count),hz});
+function advance(flow,t,pressure,reset) {
+  const {head,last,previous,tick}=flow;
+  const frame=Math.floor(t*hz);
+  if(reset||last==null||t<last||frame-tick>=count)head.fill(pressure);
+  else if(frame>tick) {
+    const steps=frame-tick;
+    head.copyWithin(steps,0,count-steps);
+    for(let j=0;j<steps;j++) {
+      const mix=((frame-j)/hz-last)/(t-last);
+      head[j]=previous+(pressure-previous)*Math.min(1,Math.max(0,mix));
+    }
+  }
+  flow.last=t;flow.tick=frame;flow.previous=pressure;
+}
+
+export function createFlow() {
+  const live=launchHistory();
+  let head=live.head;
+  function at(age) {
+    const t=Math.min(count-1,Math.max(0,age*hz));
+    const i=Math.floor(t);
+    return head[i]+(t-i)*((head[i+1]??head[i])-head[i]);
+  }
+  function update(t,pressure,reset,state,bay) {
+    if(state?.replaying) {
+      head=state.jetFlows?.[bay]?.head??new Float32Array(count).fill(pressure);
+    } else {
+      // Meshes are pooled; keep the live integrator with its shift and bay.
+      const bays=state && (state.jetFlows??={});
+      const flow=bays?(bays[bay]??=launchHistory()):live;
+      advance(flow,t,pressure,reset||flow.held);
+      flow.held=state?.reduced;
+      head=flow.head;
+    }
+    // Locate the crossing of the film, rather than redirecting the entire
+    // jet in the frame the head changes.
+    let y=.46;
+    for(let i=1;i<count;i++) {
+      const age=i/hz;
+      const next=.46+age*(.44*head[i]-4.905*age);
+      if(next<=0) {
+        const end=(i-1+y/(y-next))/hz;
+        const speed=at(end);
+        return {speed,range:speed*end,age:end};
+      }
+      y=next;
+    }
+    return {speed:0,range:0,age:0};
+  }
+  return {get head(){return head},at,update};
+}
+
+const shape=`
+  uniform float head[${count}],clock;
+  varying vec3 site,n;
+  varying float age,fraction;
+  vec3 path(int i) {
+    float t=float(i)/${hz}.;
+    float travel=t*head[i];
+    return vec3(-.35*travel+.013*t*sin(72.*(clock-t)),.46+.44*travel-4.905*t*t,.21+1.7*travel);
+  }
+  void main() {
+    int i=int(uv.y*${count-1}.+.5);
+    age=float(i)/${hz}.;
+    fraction=head[i];
+    vec3 tangent=normalize(path(min(${count-1},i+1))-path(max(0,i-1)));
+    vec3 across=normalize(cross(tangent,vec3(.98,0.,.2)));
+    vec3 normalDir=position.x*across+position.z*cross(across,tangent);
+    float speed=length(vec2(1.736*fraction,.44*fraction-9.81*age));
+    // Q = A v. Constriction and the moving surface waves are independent
+    // of the segment count and the display frame rate.
+    float phase=clock-age;
+    float wave=sin(98.*phase+2.*normalDir.x)+.54*cos(161.*phase+normalDir.y);
+    float radius=.012*sqrt(1.79*fraction/max(.08,speed))*(1.+(.05+.29*age)*wave);
+    site=(modelMatrix*vec4(path(i)+radius*normalDir,1.)).xyz;
+    n=normalDir+tangent*(.14+.26*age)*wave;
+    gl_Position=projectionMatrix*viewMatrix*vec4(site,1.);
+  }
+`;
+
+const liquid=`
+  uniform sampler2D sceneColor,solid;
+  uniform vec2 pixel;
+  uniform bool composite;
+  varying vec3 site,n;
+  varying float age,fraction;
+  void main() {
+    if(site.y<.009||fraction<.028)discard;
+    vec3 normal=normalize(n);
+    vec3 eye=normalize(cameraPosition-site);
+    float cosine=dot(normal,eye);
+    if(cosine<=.0)discard;
+    vec2 uv=gl_FragCoord.xy*pixel;
+    vec3 through=vec3(.09,.24,.27);
+    if(composite) {
+      if(gl_FragCoord.z>texture2D(solid,uv).r)discard;
+      vec3 ray=refract(-eye,normal,1./1.333);
+      vec2 bend=(mat3(viewMatrix)*(ray+eye)).xy;
+      vec2 to=clamp(uv+bend*.042,.001,.999);
+      if(texture2D(solid,to).r<gl_FragCoord.z)to=uv;
+      through=texture2D(sceneColor,to).rgb*vec3(.8,.94,.99);
+    }
+    vec3 r=reflect(-eye,normal);
+    float f=.02+.98*pow(1.-cosine,5.);
+    float top=site.z+r.z*(3.934-site.y)/max(.025,r.y);
+    float strip=abs(mod(top+1.16,2.32)-1.16);
+    float lum=smoothstep(.12,.4,r.y)*(1.-smoothstep(.07,.225,strip));
+    vec3 reflected=vec3(.18,.26,.3)+vec3(2.5,3.21,3.64)*lum;
+    vec3 c=mix(through,reflected,.18+.76*f);
+    c+=vec3(.11,.21,.25)*(.34+age+f);
+    gl_FragColor=vec4(c,composite?.93:.59);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+export function createJet(parent,clock,separate) {
+  const flow=createFlow();
+  const uniforms={
+    clock,head:{value:flow.head},composite:{value:false},
+    sceneColor:{value:null},solid:{value:null},pixel:{value:new Vector2()},
+  };
+  const material=new ShaderMaterial({
+    uniforms,vertexShader:shape,fragmentShader:liquid,side:DoubleSide,
+    depthWrite:false,transparent:true,forceSinglePass:true,
+  });
+  const jet=new Mesh(new CylinderGeometry(1,1,1,12,count-1,true),material);
+  jet.frustumCulled=false;
+  jet.renderOrder=4;
+  if(separate)jet.layers.set(6);
+  parent.add(jet);
+  function update(t,pressure,state,bay) {
+    const landing=flow.update(t,pressure,state.reduced,state,bay);
+    uniforms.head.value=flow.head;
+    jet.visible=pressure>.02||landing.speed>.02;
+    return landing;
+  }
+  // Reuse the resolved scene texture. Only fragments covered by the stream
+  // are shaded again, without a second draw of the entire hall.
+  function composite(renderer,camera,color,depth){
+    if(!jet.visible)return;
+    const mask=camera.layers.mask,clear=renderer.autoClear;
+    uniforms.composite.value=true;
+    uniforms.sceneColor.value=color;
+    uniforms.solid.value=depth;
+    uniforms.pixel.value.set(1/renderer.domElement.width,1/renderer.domElement.height);
+    camera.layers.set(6);
+    renderer.autoClear=false;
+    try { renderer.render(jet,camera); }
+    finally {
+      camera.layers.mask=mask;
+      renderer.autoClear=clear;
+      uniforms.composite.value=false;
+      uniforms.sceneColor.value=uniforms.solid.value=null;
+    }
+  }
+  return {update,composite,at:flow.at};
+}
