@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { seeded } from './fabrication.mjs';
 import { finishes, pressureAngle, stampUV } from './faceplates.mjs';
+import { instrumentGlass } from './crystal.mjs';
 import { createPlume, fireOutput } from './plume.mjs';
 import { bank, createRippleReader, createRipples } from './ripples.mjs';
 import { createJet } from './jet.mjs';
@@ -489,24 +490,47 @@ function coolant(parent, kit) {
   body.cylinder(copper, 0, 0, .184, .081, .042, 8);
   body.cylinder(copper, 0, 0, .207, .062, .012, 16);
   body.cylinder(steel, 0, 0, .208, .042, .049, 6);
-  for (const dy of [-.125, -.214]) body.cylinder(steel, 0, dy, .181, .052, .048, 8, true);
+  const nut = [
+    [.036,-.024],[.047,-.024],[.051,-.022],[.052,-.018],
+    [.052,.018],[.051,.022],[.047,.024],[.036,.024],
+  ].map(([r,y]) => new THREE.Vector2(r,y));
+  for (const dy of [-.125, -.214]) {
+    const flats = new THREE.LatheGeometry(nut,8).rotateY(tau/16);
+    const { position, uv } = flats.attributes;
+    for (let i=0; i<position.count; i++) {
+      uv.setXY(i,.5+position.getX(i)/.104,.5+position.getY(i)/.048);
+    }
+    if (dy<-.17) flats.rotateY(tau/2);
+    body.add(flats, steel, 0, dy, .181, 'union');
+  }
   body.cylinder(black, 0, -.17, .181, .045, .042, 16, true);
+  for (const y of [-.153,-.187]) {
+    body.add(new THREE.TorusGeometry(.045,.0024,5,24).rotateX(tau/4),0x56706c,0,y,.181);
+  }
+  for (const [x,y,r] of [[-.014,-.201,.0017],[-.011,-.207,.0027],[.015,-.222,.0015],[.009,-.204,.0011]]) {
+    const bead = new THREE.SphereGeometry(r,8,5).scale(1,1.38,.77);
+    stampUV(bead,'alloy',4);
+    body.add(bead,0x93cbd0,x,y,.229);
+  }
   body.cylinder(rubber, .182, .101, .157, .081, .012, 32);
-  body.turned(nickel, .182, .101, .18, [[.076,-.02],[.076,.018]],40);
+  body.turned(nickel, .182, .101, .18, [[.076,-.02],[.076,.018]],44);
   body.turned(steel, .182, .101, .19, [
-    [.076,.005],[.078,.009],[.077,.015],[.072,.019],[.069,.018],[.067,.013],
-  ],40);
-  body.turned(black, .182, .101, .202, [[.068,.003],[.065,.0005]],40);
-  body.disc('dial', .182, .101, .203, .066, 40);
+    [.076,.005],[.078,.008],[.0786,.011],[.0781,.014],[.0766,.017],[.0745,.019],
+    [.072,.0197],[.070,.0194],[.068,.018],[.067,.016],[.067,.013],
+  ],44);
+  body.turned(black, .182, .101, .19, [
+    [.068,.015],[.066,.016],[.065,.015],[.065,.006],[.064,.005],
+  ],44);
+  body.disc('dial', .182, .101, .197, .066, 44);
   const needle = new Assembly();
-  const tip = new THREE.BoxGeometry(.057,.006,.0015);
+  const tip = new RoundedBoxGeometry(.057,.006,.0015,1,.0006);
   const p = tip.attributes.position;
   for (let i=0; i<p.count; i++) if (p.getX(i)>0) p.setY(i,p.getY(i)*.23);
   needle.add(tip, red, .0285, 0, 0);
   needle.box(black, -.009, 0, 0, .014, .007, .002);
-  needle.cylinder(black, 0, 0, 0, .007, .006, 12);
-  needle.cylinder(steel, 0, 0, .003, .0037, .002, 10);
-  const gauge = needle.build(valve, kit.finish, .182, .101, .207);
+  needle.turned(black, 0, 0, 0, [[.007,-.003],[.007,.001],[.0065,.0025],[.005,.003],[.003,.003]],24);
+  needle.cylinder(steel, 0, 0, .003, .0037, .002, 20);
+  const gauge = needle.build(valve, kit.finish, .182, .101, .201);
   body.box(nickel, .17, -.098, .156, .151, .059, .009, .004);
   body.box(black, .17, -.098, .161, .134, .044, .008);
   const status = lamp(valve, kit, .17, -.098, .167, .114, .026);
@@ -514,8 +538,8 @@ function coolant(parent, kit) {
 
   const grip = new Assembly();
   const arc = tau/48;
-  grip.add(new THREE.TorusGeometry(.109,.016,8,46,46*arc).rotateZ(13*arc), red, 0, 0, 0);
-  grip.add(new THREE.TorusGeometry(.109,.016,8,2,2*arc).rotateZ(11*arc), white, 0, 0, 0);
+  grip.add(new THREE.TorusGeometry(.109,.016,10,51,46*arc).rotateZ(13*arc), red, 0, 0, 0, 'wheel');
+  grip.add(new THREE.TorusGeometry(.109,.016,10,3,2*arc).rotateZ(11*arc), white, 0, 0, 0);
   for (let i = 0; i < 5; i++) {
     const a = tau * i / 5;
     const spoke = new RoundedBoxGeometry(.024,.087,.018,1,.004);
@@ -523,7 +547,9 @@ function coolant(parent, kit) {
     for (let j=0; j<v.count; ++j) v.setX(j,v.getX(j)*(1-v.getY(j)*6));
     grip.add(spoke.rotateZ(a),red,-.064*sin(a),.064*cos(a),0);
   }
-  grip.cylinder(red, 0, 0, 0, .038, .034, 20);
+  grip.turned(red, 0, 0, 0, [
+    [.038,-.017],[.038,.011],[.037,.014],[.035,.016],[.032,.017],[.027,.017],
+  ]);
   grip.cylinder(black, 0, 0, .017, .028, .004, 16);
   grip.cylinder(steel, 0, 0, .021, .024, .009, 6);
   grip.cylinder(rubber, 0, 0, .026, .011, .002, 6);
@@ -537,6 +563,9 @@ function coolant(parent, kit) {
   collar.box(steel, 0, 0, 0, .155, .046, .021, .005);
   const seal = collar.build(valve, kit.finish, 0, -.17, .181);
   const park = parkable(valve, kit.finish);
+  // The transparent cover must not be flattened into the parked opaque batch.
+  const { geometry, material } = kit.crystal ??= instrumentGlass();
+  mount(valve, new THREE.Mesh(geometry,material), .182, .101, .204);
   const slick = film(parent, kit, 2.16, 1.4, -.115, .007, .715, spill, true);
   const water = slick.material.uniforms;
   const reflection = kit.reflection;
@@ -959,8 +988,13 @@ function remote(parent, kit) {
   body.box(black, .079, 1.22, .481, .09, .048, .006);
   body.label('CUT', -.115, 1.113, .481, .083, .038);
   body.label('GAS', .115, 1.113, .481, .083, .038);
-  body.turned(nickel, 0, 1.113, .481, [[.074,-.002],[.074,.006],[.069,.011],[.053,.012]]);
-  body.turned(yellow, 0, 1.113, .49, [[.067,-.001],[.066,.006],[.061,.009],[.051,.008],[.05,.003]]);
+  body.turned(steel, 0, 1.113, .481, [
+    [.074,-.002],[.074,.004],[.073,.007],[.071,.0095],[.068,.011],[.053,.012],
+  ],38);
+  body.turned(yellow, 0, 1.113, .49, [
+    [.067,-.001],[.067,.003],[.066,.006],[.064,.008],[.061,.009],
+    [.054,.009],[.052,.008],[.0505,.006],[.05,.003],
+  ],38);
   body.cylinder(black, 0, 1.113, .489, .053, .018, 24);
   for (let i=0; i<=4; ++i) {
     const a = tau*i/16;
@@ -977,14 +1011,15 @@ function remote(parent, kit) {
   const plunger = new Assembly();
   plunger.cylinder(black, 0, 0, -.017, .033, .04);
   plunger.turned(red, 0, 0, 0, [
-    [.038,-.014],[.047,-.014],[.05,-.009],[.05,.01],[.047,.016],[.041,.017],[.037,.014],
-  ]);
-  plunger.cylinder(0xd42614, 0, 0, 0, .039, .029, 28);
+    [.038,-.014],[.045,-.014],[.048,-.013],[.0495,-.011],[.05,-.008],[.05,.01],
+    [.049,.013],[.0475,.015],[.045,.0165],[.042,.017],[.039,.016],[.037,.014],
+  ],38);
+  plunger.add(new THREE.CylinderGeometry(.038,.038,.029,48).rotateX(tau/4),0xe6301c,0,0,0,'thumb');
   for (let i=0; i<12; ++i) {
     const a = i*tau/12;
-    plunger.box(0xa3281c, -.05*sin(a), .05*cos(a), 0, .005, .002, .017, 0, a);
+    plunger.cylinder(0xa3281c, -.049*sin(a), .049*cos(a), 0, .002, .017, 8);
   }
-  plunger.box(0xa3281c, 0, 0, .014, .024, .062, .006, 0, 0, 'grip');
+  plunger.box(0xa3281c, 0, 0, .014, .024, .062, .006, .002, 0, 'grip');
   plunger.box(white, 0, 0, .017, .006, .053, .004);
   for (const sign of [-1,1]) plunger.box(white, .005*sign, .022, .017, .004, .015, .003, 0, .75*sign);
   const button = plunger.build(stand, kit.finish, 0, 1.113, .521);

@@ -1,12 +1,12 @@
 import { BufferAttribute, DataTexture, LinearFilter, LinearMipmapLinearFilter, MeshStandardMaterial } from 'three';
 import { painted, seeded } from './fabrication.mjs';
+import { thumbprint } from './crystal.mjs';
 
 // Use the same sweep for the pad printing and the moving pointer.
 export const pressureAngle = bar => 3.85 - .81 * bar;
 
-// Two-pixel gutters. The stamp sheet and the finish swatches together fit
-// in the old 256 x 576 legend sheet's texel budget.
-const width = 384, height = 368;
+// Two-pixel gutters. Only the handled surfaces use the last strip.
+const width = 384, height = 448;
 const tiles = {
   dial:[0,0,192,192], paint:[192,0,192,152],
   grip:[192,152,96,40], lens:[288,152,96,40],
@@ -15,6 +15,7 @@ const tiles = {
   alloy:[0,264,124,104], voltage:[124,264,72,104], LINK:[196,264,72,32],
   boot:[196,296,72,72], hub:[268,264,72,72], screw:[340,264,44,44],
   jack:[340,308,44,32], vent:[268,340,116,28],
+  wheel:[0,368,196,80], thumb:[196,368,80,80], union:[276,368,108,80],
 };
 const ink = '#11212b', bone = '#f1f2e7', gold = '#ffbd2d', red = '#ce351e';
 const tau = 2 * Math.PI;
@@ -88,12 +89,13 @@ function draw(c) {
   }
   stamp('dial',bone,() => {
     c.translate(96,96);
-    const glass = c.createRadialGradient(-6,8,17,0,0,94);
-    glass.addColorStop(0,'#fcfcf2');
-    glass.addColorStop(.82,'#e9eeea');
-    glass.addColorStop(.95,'#b3bec0');
-    glass.addColorStop(1,'#44515a');
-    c.fillStyle = glass;
+    const paper = c.createRadialGradient(-4,8,9,0,0,94);
+    paper.addColorStop(0,'#adafa3');
+    paper.addColorStop(.14,'#d8d6c8');
+    paper.addColorStop(.72,'#d1d1c5');
+    paper.addColorStop(.9,'#b3b7ac');
+    paper.addColorStop(1,'#545856');
+    c.fillStyle = paper;
     c.fillRect(-96,-96,192,192);
     arc(ink,1.8,82,-pressureAngle(0),-pressureAngle(6));
     arc(red,7,82,-pressureAngle(4.8),-pressureAngle(6));
@@ -107,7 +109,7 @@ function draw(c) {
     }
     type('bar',-4,47,20,35);
     line('#62777d',1.5,[-21,61],[13,61]);
-    arc('#ffffffa0',2.5,87,3.48,4.86);
+    arc('#60574470',1,87);
   });
   function tag(key, label, color=bone, band) {
     stamp(key,ink,(w,h) => {
@@ -201,6 +203,35 @@ function draw(c) {
       line('#050e13',4.5,[x,6],[x,21]);
     }
   });
+  const wear = seeded(621);
+  stamp('wheel','#ece7e2',(w,h) => {
+    // Unroll the handwheel: the crown toward the operator is at v=.25.
+    for (const x of [21,62,128,164]) for (let i=0; i<16; i++) {
+      const u=x+wear()*25-13, v=.75*h+(wear()-.5)*26;
+      const length=.6+wear()**2*6.5;
+      line('#fffdfac0',1.3,[u,v+.7],[u+length,v]);
+      line(i%4 ? '#5a413334' : '#302a2499',.4+wear()*.8,[u,v],[u+length,v-.7]);
+    }
+  });
+  stamp('thumb','#f7f0e9',() => {
+    thumbprint(c,60,36,14,.36,'#58413268');
+    for (let i=0; i<26; ++i) {
+      const x=14+wear()*17, y=25+wear()*42;
+      line(i%3 ? '#68433563' : '#ffffffda',.5,[x,y],[x-1-wear()*4,y-4-wear()*9]);
+    }
+  });
+  stamp('union','#cbc9be',(w,h) => {
+    for (let j=0; j<370; j++) {
+      const x=wear()*w, y=wear()*h;
+      line(j%3 ? '#443b372d' : '#ffffff96',.35+wear()*.6,[x,y],[x+wear()*31,y]);
+    }
+    // Dry chalk above the darker run from the packing.
+    for (let i=0; i<112; i++) {
+      const x=wear()*w, y=14+wear()*6+1.4*Math.sin(x*.43);
+      line(i%4 ? '#8a573c39' : '#566d6151',.6+wear()*1.3,[x,y],[x+.6,y+1+wear()**5*18]);
+      line('#ece1be90',.8,[x,y],[x+wear()*6,y-1]);
+    }
+  });
   const grain = c.getImageData(0,0,width,height);
   for (let i=0; i<grain.data.length; i+=4) {
     const noise = (random()+random()-1)*18;
@@ -209,16 +240,21 @@ function draw(c) {
   c.putImageData(grain,0,0);
 }
 
-// Roughness and metalness: rubber, enamel, brushed metal, ink, bright steel.
-const swatches = [[190,5],[107,36],[87,185],[139,8],[70,212]];
+// Rubber, enamel, brushed metal, ink, bright steel, hand polish, damp alloy.
+const swatches = [[190,5],[107,36],[87,185],[139,8],[70,212],[68,42],[73,163]];
+const localFinish = {wheel:5,thumb:5,union:6};
 const size = 32;
 export function finishes() {
   const map = typeof document === 'undefined' ? null : painted(width,height,draw);
-  const random = seeded(8647);
+  const random = seeded(8647), wear = seeded(379);
   const data = new Uint8Array(swatches.length * size * size * 4);
   for (let i=0; i<data.length; i+=4) {
-    const [rough,metal] = swatches[Math.floor(i/(4*size)) % swatches.length];
-    data[i+1] = rough + (random()+random()-1)*(metal>160 ? 17 : 12);
+    const layer = Math.floor(i/(4*size)) % swatches.length;
+    const [rough,metal] = swatches[layer];
+    const source = layer < 5 ? random : wear;
+    const y = Math.floor(i/(4*size*swatches.length))/size;
+    const scale = layer===6 ? Math.max(0,58-435*Math.abs(y-.78)) : 0;
+    data[i+1] = rough + scale + (source()+source()-1)*(metal>160 ? 17 : 12);
     data[i+2] = metal;
   }
   const surface = new DataTexture(data,swatches.length*size,size);
@@ -234,6 +270,7 @@ export function finishes() {
 
 export function stampUV(geometry, key, layer) {
   const [x,y,w,h] = tiles[key];
+  layer = localFinish[key] ?? layer;
   const uv = geometry.attributes.uv;
   const surface = new BufferAttribute(new Float32Array(uv.count*2),2);
   for (let i=0; i<uv.count; ++i) {

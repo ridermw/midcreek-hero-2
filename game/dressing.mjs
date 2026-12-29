@@ -1,15 +1,15 @@
 import {
-  BoxGeometry, CatmullRomCurve3, Color, Matrix4, Mesh, MeshStandardMaterial,
+  CatmullRomCurve3, Color, Matrix4, Mesh, MeshStandardMaterial,
   Quaternion, TubeGeometry, Uint8BufferAttribute, Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { painted } from './fabrication.mjs';
+import { createLoom, liveBays } from './loom.mjs';
 
 const black = 0x15232c, slate = 0x415460, steel = 0xaab8b9;
 const blue = 0x247ab4, aqua = 0x52c2cc, green = 0x248e85, gold = 0xf4ae23, cream = 0xdedfcc;
 
-// Bundle one removable harness per patch cabinet, not one draw per jacket
-// colour or termination. Rigid casings still use the row's shared instances.
+// Keep the overhead drops in one batch, separate from the removable fronts.
 function harness(material, compact) {
   const parts = [], tint = new Color();
   function add(part, color) {
@@ -25,9 +25,6 @@ function harness(material, compact) {
     const curve = new CatmullRomCurve3(path.map(p => new Vector3(...p)));
     add(new TubeGeometry(curve, compact ? Math.ceil(steps*.72) : steps, r, compact ? 4 : 5), color);
   }
-  function box(x, y, z, w, h, d, color) {
-    add(new BoxGeometry(w,h,d).translate(x,y,z), color);
-  }
   function mount(group) {
     const mesh = new Mesh(mergeGeometries(parts), material);
     mesh.receiveShadow = true;
@@ -35,7 +32,7 @@ function harness(material, compact) {
     parts.length = 0;
     return mesh;
   }
-  return { cable, box, mount };
+  return { cable, mount };
 }
 
 function bolt(c, x, y, r) {
@@ -185,69 +182,40 @@ function roof(f, loom, marks, onFloor, x, bay, kind, compact) {
   }
 }
 
-function patch(loom, x, bay, compact) {
-  const cool = [aqua,blue,green], warm = [gold,0xdc7529,cream];
-  const flip = patchSide(bay);
-  for (const side of [-1,1]) {
-    const rail = x+side*.286;
-    loom.box(rail,1.108,.033,.055,1.851,.045,black);
-    loom.box(x+side*.316,1.108,.052,.009,1.851,.086,slate);
-    for (let i=-1;i<=1;i++) {
-      const u = rail+i*.014;
-      loom.cable([[u,.191,.066],[u,2.026,.066]],.0064,[slate,side===flip ? blue : green,black][i+1],1);
-    }
-    for (const y of [.199,2.018]) loom.box(rail,y,.055,.063,.037,.069,slate);
+function patch({ fan, jumper }, bay, compact) {
+  const lead = patchSide(bay), high = bay>0;
+  const cool = [aqua,blue,0x384b75,green], warm = [gold,0xd87529,0xb9513d,cream];
+  const returnPair = [blue,green,aqua,gold];
+  function route(side, bank, top, to, colors, tag) {
+    const group = g => side<0 ? g : 5-g;
+    const ends = to.map(([g,n])=>[group(g),n]);
+    if (ends.length>1) ends[0].push(compact ? 1 : 2);
+    fan(side,[group(bank),top],ends,compact ? colors.slice(0,3) : colors,tag);
   }
 
-  // The insert has six 75 mm banks; every third row uses duplex fibre.
-  const height = row=>2.04345 - row*.0889 - (row%2 ? .0185 : .0615);
-  function socket(row, group, k, color) {
-    const offset = row%3 ? .0095+k*.018 : .012+(k%2)*.014+Math.floor(k/2)*.035;
-    const u = x-.3135+.084+group*.075+offset, y = height(row);
-    loom.box(u,y,.022,.015,.018,.029,steel);
-    loom.box(u,y,.046,.014,.015,.026,color);
-    return u;
-  }
-  function bank(side, row, group, colors, rise=false) {
-    const y = height(row), rail = x+side*.286;
-    const n = compact ? 2 : 3;
-    const down = rise ? -1 : 1;
-    for (let i=0;i<n;i++) {
-      const k = side>0 ? i : 3-i, lane = i-(n-1)*.5;
-      const u = socket(row,group,k,colors[i]), v = rail+side*lane*.014;
-      const sag = down*(.047-lane*.014);
-      loom.cable([[u,y,.049],[u,y,.078],[u+(v-u)*.2,y-sag*.64,.111],
-        [u+(v-u)*.72,y-sag,.123],[v,y-.085*down,.109],
-        [v,y-.135*down,.084],[v,y-.155*down,.075]],.006,colors[i],9);
-    }
-    const clip = y-.148*down;
-    loom.box(rail,clip,.083,.065,.041,.054,slate);
-    loom.box(rail+.026*side,clip,.113,.011,.024,.007,steel);
-    if (row===5 || row===16) {
-      loom.box(rail-.016*side,clip,.114,.069,.029,.005,cream);
-      for (let i=-2;i<=2;i++) loom.box(rail-.016*side+.012*i,clip,.118,i===1?.009:.004,.019,.003,black);
-    }
-  }
-  function jumper(row, drop, colors) {
-    const y = height(row);
-    for (let i=0;i<2;i++) {
-      const u = socket(row,1,i,colors[i]), v = socket(row,4,3-i,colors[i]);
-      const low = y-drop+i*.022;
-      loom.cable([[u,y,.049],[u,y,.091],[u+.019,y-.039,.131],
-        [u+.047,low+.024,.151],[x+.034*flip,low,.156],
-        [v-.029,low+.046,.143],[v,y,.093],[v,y,.049]],.006,colors[i],13);
-    }
-  }
-  bank(-1,0,1,cool);
-  bank(1,1,4,warm);
-  bank(-1,3,flip>0 ? 2 : 0,warm);
-  bank(1,5,5,cool);
-  bank(-1,8,1,cool);
-  bank(1,12,3,flip>0 ? warm : cool);
-  bank(-1,16,0,warm,true);
-  bank(1,20,4,cool,true);
-  jumper(2,flip>0 ? .129 : .087,[cream,blue]);
-  if (!compact) jumper(16,flip>0 ? .099 : .172,[green,gold]);
+  route(lead,high ? 2 : 1,20,[[0,18],[2,16]],high ? warm : cool,true);
+  route(lead,1,15,[[0,13],[1,12]],returnPair);
+  route(lead,high ? 0 : 1,8,[[1,4],[0,0]],high ? cool : warm,true);
+  route(-lead,2,19,[[1,17],[0,15]],high ? cool : warm);
+  route(-lead,high ? 1 : 2,14,[[0,12],[1,8]],high ? warm : returnPair,true);
+  route(-lead,0,4,[[1,0]],cool);
+  jumper(1,18,4,18,high ? .119 : .051,[cream,blue]);
+  jumper(lead>0 ? 1 : 2,12,lead>0 ? 3 : 4,12,high ? .043 : .108,[gold,green]);
+  if (!compact) jumper(lead>0 ? 1 : 2,4,lead>0 ? 3 : 4,4,high ? .127 : .055,[blue,aqua,cream]);
+}
+
+function compute(loom, bay, compact) {
+  const dir = bay<0 ? -1 : 1;
+  const data = compact ? [blue,aqua,green] : [blue,aqua,slate,blue,green];
+  const feed = compact ? [gold,black,cream] : [gold,black,cream,0xd87529];
+  loom.fan(dir,[dir*.056,20],[[dir*.149,17,2],[dir*.097,13]],data,true);
+  loom.fan(-dir,[-dir*.127,19],[[-dir*.061,16,2],[-dir*.153,11]],feed);
+  loom.jumper(-.138,15,.075,15,.045,[blue,green]);
+  const upper = loom.indexCount();
+  loom.fan(dir,[dir*.146,9],[[dir*.037,7,2],[dir*.143,3]],feed);
+  loom.fan(-dir,[-dir*.065,8],[[-dir*.153,5,2],[-dir*.093,1]],data,true);
+  if (!compact) loom.jumper(-.136,4,.073,4,.099,[cream,blue,gold]);
+  return upper;
 }
 
 export function createDressing(group, f, compact, onFloor) {
@@ -264,10 +232,15 @@ export function createDressing(group, f, compact, onFloor) {
         f.panel(rail,y,.060,.036,.077,marks.hinge);
       }
     }
-    if (kind!==1) return;
-    const loom = harness(material,compact);
-    patch(loom,x,bay,compact);
-    patches.set(bay,loom.mount(group));
+    if (liveBays.has(bay) || kind===2) return;
+    const loom = createLoom(bay,{compact,network:kind===1});
+    let upper = 0;
+    if (kind===1) patch(loom,bay,compact);
+    else upper = compute(loom,bay,compact);
+    const mesh = new Mesh(loom.build().translate(x,0,0),material);
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    patches.set(bay,{mesh,upper});
   }
   function finish() {
     drops.mount(group);
@@ -276,7 +249,13 @@ export function createDressing(group, f, compact, onFloor) {
     return jobs=>{
       if (jobs===previous) return;
       previous=jobs;
-      for (const [bay,mesh] of patches) mesh.visible=!jobs?.some(([,target])=>target===bay);
+      for (const [bay,{mesh,upper}] of patches) {
+        const job = jobs?.find(([,target])=>target===bay)?.[0];
+        // Only the upper compute circuits clear a valve or suppression head.
+        const count = !job ? Infinity : job==='fire'||job==='coolant' ? upper : 0;
+        mesh.visible = count>0;
+        mesh.geometry.setDrawRange(0,count);
+      }
     };
   }
   return { fit, finish };

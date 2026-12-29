@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dock, pose, stride, travel } from './motion.mjs';
 import { createFooting, soleOffset } from './footing.mjs';
 import { seeded } from './fabrication.mjs';
+import { readChronograph } from './chronograph.mjs';
 
 // All lengths are metres. Bones point down -Y; the technician looks along +Z.
 const { sin, cos, PI, atan2, sqrt, hypot, min, max } = Math;
@@ -887,22 +888,202 @@ function helmet(p) {
   p.box(rim,0,.072,.12,.032,.006,.002);
 }
 
-function hair(p) {
-  const locks=[[-.27,.002,.003,-.112,.027],[-.253,.017,.014,-.107,.021],
-    [-.231,.029,.027,-.096,.01],[-.2,.04,.034,-.092,.003],
-    [-.158,.049,.043,-.102,-.004],[-.12,.052,.051,-.107,-.006],
-    [-.08,.052,.048,-.101,-.004],[-.047,.048,.046,-.085,0],
-    [-.023,.041,.04,-.066,0],[-.004,.034,.034,-.048,0],[.011,.026,.022,-.032,0]];
-  p.panel(umber,locks.map(([y,w,d,z,x])=>samples(33,i=>{
-    const a=tau*i/32, twist=a-.37*sin(y*23);
-    const curl=cos(7*a+y*6)+.58*sin(11*a);
-    const fringe=ease(.178,.26,-y);
-    const wave=1+(.075+.14*fringe)*curl;
-    return [x+w*wave*sin(twist),y+.012*fringe*cos(5*a),z+d*wave*cos(twist),
-      .96+.3*curl,.046*a];
-  })));
-  p.bar(umber,.033,[0,.009,.004],[0,0,-.049],12);
-  p.bar(amber,.034,[0,.005,-.016],[0,.002,-.034],12);
+// Back of the collar, sloping yoke and rounded shoulder caps in vest space.
+// Slide each lock along the cloth, not along a plane attached to the head.
+function shoulderLimit(x,y,radius) {
+  y-=radius*.82*ease(.404,.51,y)*ease(.03,.11,x);
+  const neck=ease(.505,.555,y);
+  const back=max(.046,min(.14,.137+.25*(.388-y),.118+.52*(.457-y),.078+.83*(.53-y)));
+  const shoulder=.094+.53*max(0,.44-y)-8*max(0,y-.44)**2-6*(x-.187)**2;
+  const depth=max(shoulder,back-(1.35+5.5*neck)*max(0,x-.7*radius)**2);
+  return -depth-radius*(1.11+.12*neck);
+}
+
+function clearShoulders(point,from,radius) {
+  const x=Math.abs(point.x);
+  if(point.z<=shoulderLimit(x,point.y,radius))return;
+  // Rotate the link out of the cloth rather than stretching its length.
+  const span=hypot(point.y-from.y,point.z-from.z);
+  let safe=-span, blocked=point.z-from.z;
+  for(let i=0;i<6;i++) {
+    const dz=(safe+blocked)*.5, y=from.y-sqrt(max(0,span*span-dz*dz));
+    if(from.z+dz<=shoulderLimit(x,y,radius))safe=dz;
+    else blocked=dz;
+  }
+  point.y=from.y-sqrt(max(0,span*span-safe*safe));
+  point.z=min(from.z+safe,shoulderLimit(x,point.y,radius));
+}
+
+function hair(frame,node,pivot,regard) {
+  const along=[0,.055,.115,.18,.25,.34,.44,.55,.66,.76,.85,.925,.977,1];
+  const n=10;
+  // Offset in the gathered bundle, cut length, fullness, bend frequency.
+  const locks=[[0,-.11,.304,.024,8.3],[-.88,.08,.275,.017,9.7],
+    [.93,-.19,.252,.017,11],[-.36,.87,.292,.018,7.6],
+    [.53,.73,.273,.017,9.1],[-.26,-.86,.244,.016,11.8]];
+  const rings=[], bends=[];
+  const tail=part(frame,'Ponytail',p=>{
+    locks.forEach(([u,w,length,width,rate],strand)=>{
+      const phase=strand*2.4;
+      for(const omega of [1.9*rate,rate]) bends.push({omega,dir:v(),speed:v()});
+      const path=[];
+      rings.push(path);
+      p.panel(umber,along.map((t,j)=>{
+        const bloom=ease(0,.31,t), ends=ease(.51,1,t);
+        const fan=(.23+.77*bloom)*(1-.42*ends);
+        const twist=.32*sin(5*t-.6);
+        const x=.034*fan*(u*cos(twist)-w*sin(twist))-.03*ease(.03,.9,t)+
+          bloom*(.008*sin(6*t+3.5)+.01*ends*sin(12*t+phase));
+        const y=.026*fan*(w*cos(twist)+u*sin(twist))+.006*ends*cos(11*t+phase);
+        const radius=width*(.37+.63*bloom)*(1-.96*ends);
+        const span=j?length*(t-along[j-1]):0;
+        path.push({center:v(),x,y,span,radius});
+        return samples(n,i=>{
+          const a=PI+tau*i/(n-1), turn=a+twist+.19*sin(9*t+phase);
+          const fluting=cos(3*a+phase)+.54*sin(5*a-2*t);
+          const r=radius*(1+.089*fluting);
+          const shade=(.78+.28*fluting+.2*bloom+.21*ends)*(1+.17*sin(phase));
+          const fiber=.0086*a+.011*phase+.0006*sin(8*t+phase);
+          return [r*sin(turn),.86*r*cos(turn),-length*t,shade,fiber];
+        });
+      }));
+    });
+    // Static gathered roots and two rolled edges of the amber elastic.
+    p.panel(umber,[[.048,.043,.022],[.032,.034,.022],[.021,.026,.019],
+      [.015,.018,.017],[-.004,.016,.014]].map(([z,w,h])=>samples(21,i=>{
+      const a=tau*i/20, fold=cos(8*a+z*15);
+      return [w*sin(a)*(1+.06*fold)-.5*z,h*cos(a)-.1*z,z,.87+.26*fold,.031*a];
+    })));
+    p.panel(amber,[[.016,.016,.54],[.014,.019,1],[.01,.019,.86],[.008,.017,.44],
+      [.006,.019,1.1],[.002,.019,.92],[0,.017,.52],[0,.013,.46]].map(([z,r,tint])=>
+      samples(16,i=>[r*sin(tau*i/16),r*cos(tau*i/16),z,tint])),true);
+  });
+  tail.position.set(.056,-.01,-.113);
+  const {position,normal}=tail.geometry.attributes;
+  const count=locks.length*along.length*n;
+  const offsets=position.array.slice(0,3*count), normals=normal.array.slice(0,3*count);
+  for(const attr of [position,normal])attr.setUsage(T.DynamicDrawUsage);
+  tail.geometry.boundingSphere=new T.Sphere(v(),.42);
+
+  const last=v(), drift=v(), velocity=v(), wind=v(), target=v(), error=v(), slip=v();
+  const back=v(), anchor=v(), inverse=new T.Quaternion();
+  let active=false;
+  function advance(time,dt,reset) {
+    const a=node.rotation, b=pivot.rotation;
+    const pose=[time,a.x,a.y,a.z,b.x,b.y,b.z,...regard.toArray()];
+    anchor.setFromMatrixPosition(tail.matrixWorld);
+    if(reset) {
+      drift.setScalar(0);
+      wind.setScalar(0);
+    } else {
+      // Differentiate the filtered tie velocity, including head turns and
+      // getting up off one knee. A small drag remains at cruising speed.
+      const k=1-Math.exp(-12*dt);
+      velocity.subVectors(anchor,last).divideScalar(dt);
+      wind.subVectors(drift,velocity);
+      // On a fast about-face the pin can move a handspan in one sample.
+      // Let the tips keep their momentum rather than jumping with the pin.
+      slip.copy(wind).setY(0);
+      slip.setLength(clamp((slip.length()-2.4)*dt,0,.11));
+      wind.multiplyScalar(k/dt).addScaledVector(drift,-.86).clampLength(0,8.5);
+      drift.lerp(velocity,k);
+    }
+    last.copy(anchor);
+    for(let i=0;i<bends.length;i++) {
+      const {omega,dir,speed}=bends[i], tip=i%2;
+      target.copy(wind).multiplyScalar((tip?.86:.49)/9.81).addScaledVector(back,tip?0:.18);
+      target.y-=1;
+      if(reset) {
+        dir.copy(target);
+        speed.setScalar(0);
+      } else {
+        // Exact damped spring over this frame (damping ratio .6).
+        const decay=Math.exp(-.6*omega*dt);
+        const c=decay*cos(.8*omega*dt), s=decay*sin(.8*omega*dt)/(.8*omega);
+        dir.addScaledVector(slip,tip?4.2:3.5);
+        error.subVectors(dir,target);
+        dir.copy(target).addScaledVector(error,c+.6*omega*s).addScaledVector(speed,s);
+        speed.multiplyScalar(c-.6*omega*s).addScaledVector(error,-omega*omega*s);
+      }
+      dir.toArray(pose,pose.length);
+      speed.toArray(pose,pose.length);
+    }
+    return Object.freeze(pose);
+  }
+
+  const toVest=new T.Matrix4(), toTie=new T.Matrix4(), basis=new T.Matrix4();
+  const upper=v(), tip=v(), direction=v(), across=v(), out=v(), offset=v(), previous=v(), point=v();
+  function drape(torso,state,time,dt,reset) {
+    // Grid operators use a transient pose, not the captured shift object.
+    const still=state.reduced||state.grid||!tail.visible;
+    if(!state.replaying && still) {
+      active=false;
+      if(state.hairPose)state.hairPose=null;
+    }
+    if(!tail.visible)return;
+    let pose=!still && state.hairPose;
+    if(pose && state.replaying && !state.hero?.free) {
+      node.rotation.set(pose[1],pose[2],pose[3],'YXZ');
+      pivot.rotation.set(pose[4],pose[5],pose[6],'YXZ');
+      regard.fromArray(pose,7);
+    }
+    tail.updateWorldMatrix(true,false);
+    torso.updateWorldMatrix(false,false);
+    toVest.copy(torso.matrixWorld).invert().multiply(tail.matrixWorld);
+    toTie.copy(toVest).invert();
+    back.setFromMatrixColumn(tail.matrixWorld,2).negate();
+    inverse.setFromRotationMatrix(tail.matrixWorld).invert();
+    if(!state.replaying && !still && (dt || !active || reset)) {
+      state.hairPose=pose=advance(time,dt,reset||!active);
+      active=true;
+    }
+    // The recorder retains this immutable sample. Reconstruct short
+    // between-sample arcs without stepping, or overwriting, the live springs.
+    const age=pose?clamp(time-pose[0],0,1/30):0;
+    let k=10, index=0;
+    for(const path of rings) {
+      for(const axis of [upper,tip]) {
+        if(pose)axis.fromArray(pose,k).addScaledVector(point.fromArray(pose,k+3),age);
+        else axis.set(0,-1,0).addScaledVector(back,axis===upper?.18:0);
+        axis.applyQuaternion(inverse);
+        k+=6;
+      }
+      for(let j=0;j<path.length;j++) {
+        const {center,x,y,span,radius}=path[j];
+        const t=j?(along[j-1]+along[j])*.5:0, fall=ease(0,.245,t);
+        direction.copy(upper).lerp(tip,ease(.17,.82,t)).multiplyScalar(fall);
+        direction.z-=1-fall;
+        direction.normalize();
+        across.set(1,0,0).addScaledVector(direction,-direction.x).normalize();
+        out.crossVectors(across,direction);
+        offset.copy(across).multiplyScalar(x).addScaledVector(out,y);
+        if(!j)center.copy(offset).setZ(.003);
+        else {
+          center.copy(direction).multiplyScalar(span).add(offset).sub(previous)
+            .setLength(span).add(path[j-1].center);
+          clearShoulders(center.applyMatrix4(toVest),point.copy(path[j-1].center).applyMatrix4(toVest),radius);
+          center.applyMatrix4(toTie);
+        }
+        previous.copy(offset);
+      }
+      for(let j=0;j<path.length;j++) {
+        direction.subVectors(path[max(0,j-1)].center,path[min(j+1,path.length-1)].center).normalize();
+        out.set(0,direction.z,-direction.y).normalize();
+        across.crossVectors(out,direction);
+        basis.makeBasis(across,out,direction);
+        for(let i=0;i<n;i++,index+=3) {
+          point.fromArray(offsets,index).setZ(0).applyMatrix4(basis).add(path[j].center).toArray(position.array,index);
+          point.fromArray(normals,index).applyMatrix4(basis).toArray(normal.array,index);
+        }
+      }
+    }
+    for(const attr of [position,normal]) {
+      attr.clearUpdateRanges();
+      attr.addUpdateRange(0,index);
+      attr.needsUpdate=true;
+    }
+  }
+  return {tail,drape};
 }
 
 const visorSeat=v(0,.019,.048);
@@ -930,9 +1111,7 @@ function head(parent) {
   },false,new T.MeshStandardMaterial({vertexColors:true,transparent:true,
     opacity:.19,roughness:.16,metalness:.27,depthWrite:false}));
   part(frame,'Hard hat and hearing protection',helmet);
-  const tail = part(frame,'Ponytail',hair);
-  tail.position.set(0,-.033,-.09);
-  return {node,faces,tail,pivot,regard};
+  return {node,faces,...hair(frame,node,pivot,regard),pivot,regard};
 }
 
 // The eyes acquire the callout before the chin follows. Keep both angles
@@ -1146,27 +1325,99 @@ function glove(parent,s) {
   return {hand,groups,thumb,seal};
 }
 
-function watch(p) {
-  // Dial faces out from the wrist; positive Z is the glass.
+function watch(parent) {
+  // The case straddles the band. Clock the dial for the lifted forearm,
+  // not the camera: a change of replay lens must not turn the instrument.
+  const cant=-.26, roll=-2.71, pivot=.0048, windowY=-.0129;
   const face=rot(PI/2);
-  p.shell(rubber,[[-.011,.024,.026],[-.006,.028,.029],[0,.028,.028],
-    [.004,.025,.026]],12,.58,0,0,0,face);
-  p.shell(steel(0x85909a),[[.003,.025,.025],[.006,.025,.025],
-    [.008,.023,.023]],20,1,0,0,0,face);
-  p.shell(enamel(0x112932),[[.008,.021,.021],[.0088,.021,.021]],20,1,0,0,0,face);
-  for(let i=0;i<12;i++) {
-    const a=i*PI/6;
-    p.strip(i%3?tape:amber,[i%3?.0155:.0135,.018].flatMap(r=>sides.map(t=>
-      [r*sin(a)+t*.0009*cos(a),r*cos(a)-t*.0009*sin(a),.009])));
+  const node=part(parent,'Wrist scanner',p=>{
+    p.shell(rubber,[[-.011,.024,.026],[-.006,.028,.029],[0,.028,.028],
+      [.004,.025,.026]],16,.58,0,0,0,face);
+    for(const s of sides) {
+      p.box(steel(0x586573),s*.023,0,-.01,.006,.033,.015);
+      p.bar(rubber,.003,[s*.023,-.017,-.014],[s*.023,.017,-.014]);
+      p.box(rubber,-.027,s*.008,.001,.006,.005,.009);
+    }
+    p.bar(alloy,.005,[-.026,0,.003],[-.031,0,.003],12);
+    p.bar(amber,.0044,[-.031,0,.003],[-.032,0,.003],12);
+    p.panel(alloy,[[.0255,.002,.46],[.026,.005,.75],[.025,.008,.87],
+      [.0242,.0095,1.3],[.022,.0095,.72],[.021,.009,.94],[.0208,.006,.25]]
+      .map(([r,z,t])=>samples(40,i=>[r*cos(i*tau/40),r*sin(i*tau/40),z,t])),true);
+    p.add(enamel(0x122c36),new T.CircleGeometry(.021,40),0,0,.0062);
+
+    const start=p.pieces.length;
+    p.add(enamel(0x081a23),new T.CircleGeometry(.014,40),0,pivot,.00645);
+    p.add(steel(0x98afba),new T.RingGeometry(.01375,.0141,40),0,pivot,.0065);
+    for(let i=0;i<60;i++) {
+      const a=i*tau/60, x=sin(a), y=cos(a);
+      if(i%5) {
+        p.panel([0x9bbec7,5],[.01245,.01345].map(r=>[-1,0,1].map(k=>
+          [r*x+k*.00029*y,pivot+r*y-k*.00029*x,k?.00646:.00685])));
+      } else {
+        const cardinal=i%15===0, h=cardinal?.003:.0022, r=.01345-h/2;
+        p.box(cardinal?[0xffb237,5]:tape,r*x,pivot+r*y,.0068,
+          cardinal?.00145:.001,h,.00083,0,rot(0,0,-a));
+      }
+    }
+    p.box(alloy,0,windowY,.0065,.0216,.0074,.0005);
+    p.box(enamel(0x061215),0,windowY,.0068,.0207,.0067,.00025);
+    for(const piece of p.pieces.slice(start))piece.rotateZ(roll);
+  },false);
+  node.rotation.y=cant;
+  const dial=group(node,'Chronograph');
+  dial.rotation.z=roll;
+  const hand=part(dial,'Seconds hand',p=>{
+    p.shell([0xff6326,5],[[-.004,.0012,.00036],[-.002,.0012,.0004],
+      [.002,.00087,.00045],[.009,.00061,.0004],[.011,.0011,.00038],
+      [.0134,.00008,.00019]],6,.65);
+    p.box(tape,0,.0056,.00041,.0006,.007,.00018);
+    p.bar(brass,.0017,[0,0,-.0017],[0,0,.00071],12);
+    p.bar(rubber,.0009,[0,0,.0007],[0,0,.001],10);
+  },false);
+  hand.position.set(0,pivot,.0082);
+
+  // One batch of seven-segment quads, reserve bars and a fixed colon.
+  const display=part(dial,'Elapsed display',p=>{
+    const led=(x,y,w,h)=>p.add(0xffffff,new T.PlaneGeometry(w,h),x,y,.0071);
+    for(const x of [-.0077,-.0031,.0031,.0077]) {
+      for(const [u,w] of [[0,2],[1,1],[1,-1],[0,-2],[-1,-1],[-1,1],[0,0]])
+        led(x+.00139*u,windowY+.00128*w,u?.00081:.0028,u?.0023:.00078);
+    }
+    for(let i=-2;i<=2;i++)led(i*.00215,.0102,.00163,.00186);
+    for(const s of sides)led(0,windowY+s*.00116,.00087,.00087);
+  },false,new T.MeshBasicMaterial({vertexColors:true}));
+  const mask=[0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f];
+  const {color}=display.geometry.attributes;
+  const reading={};
+  function update(state,job,time) {
+    const {whole:last,bars:level,tint:old}=reading;
+    const {whole,angle,bars,tint}=readChronograph(state,job,time,reading);
+    hand.rotation.z=angle;
+    if(old!==tint)display.material.color.setHex(tint);
+    if(last===whole&&bars===level)return;
+    let offset=0;
+    function light(on) {
+      color.array.fill(on?1:.018,offset,offset+12);
+      offset+=12;
+    }
+    for(const digit of [Math.floor(whole/600)%10,Math.floor(whole/60)%10,Math.floor(whole/10)%6,whole%10])
+      for(let i=0;i<7;i++)light(mask[digit]&(1<<i));
+    for(let i=0;i<5;i++)light(i<bars);
+    color.needsUpdate=true;
   }
-  p.box(tape,-.004,.002,.0094,.012,.002,.001,0,rot(0,0,-.56));
-  p.box(mint,.004,.005,.0097,.002,.016,.001,0,rot(0,0,-.64));
-  p.bar(brass,.002,[0,0,.009],[0,0,.011],8);
-  p.box(amber,.027,.005,-.003,.005,.009,.006);
-  for(const s of sides) {
-    p.box(steel(0x586573),0,s*.029,-.005,.032,.004,.007);
-    p.box(rubber,s*.018,s*.028,-.004,.006,.006,.008);
+
+  // A shallow spherical cap reflects the hall strips without a transmission pass.
+  const radius=.075;
+  part(node,'Domed crystal',p=>p.add(0x91d5ef,
+    new T.SphereGeometry(radius,40,5,0,tau,0,Math.asin(.021/radius)),0,0,.0123-radius,face),
+    false,new T.MeshStandardMaterial({vertexColors:true,transparent:true,depthWrite:false,
+      opacity:.18,roughness:.075,metalness:.26}));
+  function mount(rolled) {
+    const r=rolled?.041:.059;
+    node.position.set(r*sin(cant),-.18,r*cos(cant));
   }
+  const button=()=>onBone(parent,onBone(node,v(-.029,0,.012)));
+  return {mount,button,update};
 }
 
 function watchband(p,r) {
@@ -1258,15 +1509,11 @@ function sleeve(parent,s) {
       })),[.035,.16,.27,.38,.56,.78,.96,1,1],true);
     }),
   ];
-  const scanner=s>0 && part(lower,'Wrist scanner',watch,false);
-  if(scanner)scanner.rotation.y=.16;
+  const scanner=s>0 ? watch(lower) : null;
   const bend=angle=>{
     const i=forearms[1].visible ? 1 : 0;
     fits[i](forearms[i],angle);
-    if(scanner) {
-      const r=i?.041:.059;
-      scanner.position.set(r*sin(.16),-.18,r*cos(.16));
-    }
+    scanner?.mount(i);
   };
   return {s,upper,elbow,lower,forearms,bend,scanner,...glove(parent,s)};
 }
@@ -2059,22 +2306,23 @@ export function createRig(scene) {
   const contact = shade(scene);
   const footing = createFooting();
   let previousTime, approach = 0, lowering = 0, speed = 0, load = 0, check = 0;
-  let yaw = 0, grip = 0, sway = 0, pendulum = 0;
+  let yaw = 0, grip = 0;
   let plan, stance, rising, resume;
 
   // Replay drives this same skeleton. Keep the live solver, including
   // the starting footprint of a half-finished pivot, outside the scrub.
   function suspend() {
-    const saved={previousTime,approach,lowering,speed,load,check,yaw,grip,sway,pendulum,plan,
+    const saved={previousTime,approach,lowering,speed,load,check,yaw,grip,plan,
       stance:stance&&{...stance}};
-    const position=root.position.clone(), eyes=head.regard.clone();
+    const position=root.position.clone(), eyes=head.regard.clone(), pivot=head.pivot.rotation.clone();
     const boots=legs.map(({plant,from,angle,lift,pitch,startAngle,startLift,startPitch})=>
       ({plant:plant.clone(),from:from.clone(),angle,lift,pitch,startAngle,startLift,startPitch}));
     const wheels=trolley.wheels.map(({fork,wheel})=>[fork.rotation.y,wheel.rotation.x]);
     return ()=>{
-      ({previousTime,approach,lowering,speed,load,check,yaw,grip,sway,pendulum,plan,stance}=saved);
+      ({previousTime,approach,lowering,speed,load,check,yaw,grip,plan,stance}=saved);
       root.position.copy(position);
       head.regard.copy(eyes);
+      head.pivot.rotation.copy(pivot);
       legs.forEach((leg,i)=>Object.assign(leg,boots[i]));
       trolley.wheels.forEach(({fork,wheel},i)=>{
         [fork.rotation.y,wheel.rotation.x]=wheels[i];
@@ -2270,11 +2518,7 @@ export function createRig(scene) {
     attend(head,focus,beat,p.walk,state.progress??0,service,check,reduced,response);
     head.faces[0].visible = !jo;
     head.faces[1].visible = head.tail.visible = jo;
-    // Low-pass the braid separately from the skull, including braking and turns.
-    pendulum = response(pendulum,.13*velocity+.22*acceleration-.68*head.node.rotation.x
-      +.043*cos(2*cycle-.82)*velocity,10);
-    sway = response(sway,.19*swing-.24*clamp(steering,-1,1)+.028*sin(2.7*time),8);
-    head.tail.rotation.set(pendulum,0,sway);
+    head.drape(torso,state,time,dt,reset);
     visor.copy(world(root,onBone(head.node,visorSeat.clone())));
 
     for (const tool of Object.values(tools)) tool.visible = false;
@@ -2297,12 +2541,20 @@ export function createRig(scene) {
         q:rot(-.08-.6*wave,-s*1.36,s*.092),curl:.26+.06*sin(time*1.32+s),point:0,anchor:v(),wrap:0,
       };
       if (free) hand.wrist.sub(shoulder).clampLength(0,arm+forearm-.012).add(shoulder);
-      if (check) {
-        const scan = s>0 ? {wrist:pelvis.position.clone().add(v(.033,.314,.297)),
+      let glance=check;
+      if(limb.scanner) {
+        limb.scanner.update(state,job,time);
+        // With the case occupying the other hand, only this wrist can rise.
+        if(free&&reduced)glance=Number(state.scan&&!free.grip&&free.pace<.01);
+        else if(free&&free.load&&!free.grip)
+          glance=max(check,free.load*(state.scan?1:look)*(1-ease(.01,.35,free.pace)));
+      }
+      if (glance) {
+        const scan = s>0 ? {wrist:pelvis.position.clone().add(free?v(.018,.48,.458):v(.033,.314,.297)),
           q:rot(PI/2,PI/2),curl:.29}
-          : grasp(onBone(arms[1].lower,onBone(arms[1].scanner,v(0,0,.014))),rot(PI*.46,-PI/2),
+          : grasp(arms[1].scanner.button(),rot(PI*.46,-PI/2),
             v(-.03,-.157,.007),.71,true);
-        blendHand(hand,scan,ease(0,1,check));
+        blendHand(hand,scan,ease(0,1,glance));
       }
       if (kit.visible && s<0) {
         kit.position.copy(pelvis.position).add(v(-.368,-.116,.038+wave*.24));
@@ -2329,7 +2581,7 @@ export function createRig(scene) {
         }
       }
       const pole=work&&workPole(s,tool,state.progress,force,job.alternate).applyQuaternion(board);
-      articulate(limb,hand,shoulder,max(reach,grip,check),pole,reach);
+      articulate(limb,hand,shoulder,max(reach,grip,glance),pole,reach);
     }
   }
   return {update,visor};

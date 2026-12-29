@@ -1,182 +1,23 @@
 import {
-  Box3, BoxGeometry, BufferGeometry, CatmullRomCurve3, Color, DynamicDrawUsage,
-  Float32BufferAttribute, MathUtils, Matrix4, Mesh, MeshStandardMaterial, Raycaster, Vector3,
+  Box3, DynamicDrawUsage, MathUtils, Matrix4, Mesh, MeshStandardMaterial, Raycaster, Vector3,
 } from 'three';
+import { createLoom, freeRing, liveBays, row, spans, sweep } from './loom.mjs';
 import { dock } from './motion.mjs';
 
 const { smoothstep } = MathUtils;
-const row = n => .206 + n * .0889;
-const socketPitch = .0175, tiePitch = .0088, spans = 30;
-const black = 0x14212b, nickel = 0x83969c, paper = 0xd7d7c3;
 const blue = 0x227caf, aqua = 0x59bfd0, teal = 0x259b87;
 const gold = 0xf7b927, amber = 0xd87529, indigo = 0x485788;
-const cube = new BoxGeometry();
-const section = n => Array.from({ length: n }, (_, i) => [Math.cos(2*i*Math.PI/n), Math.sin(2*i*Math.PI/n)]);
-const fixedRing = section(5), freeRing = section(6);
-const tangent = new Vector3(), up = new Vector3(), side = new Vector3();
-
-// Keep the anchor positions and sample elbows more closely than straight
-// runs. An intermediate ring within 1.5 mm of the chord can be dropped.
-function fixedSpine(curve) {
-  const samples = curve.getPoints(4*(curve.points.length-1));
-  const points = [samples[0]];
-  for (let i = 1; i < samples.length; ++i) {
-    if (i%4) {
-      const start = points.at(-1);
-      tangent.subVectors(samples[i+1], start);
-      side.subVectors(samples[i], start);
-      if (up.crossVectors(tangent, side).lengthSq() < .0015**2*tangent.lengthSq()) continue;
-    }
-    points.push(samples[i]);
-  }
-  return points;
-}
-
-// Transport a round jacket along the spine. The same sweep writes directly
-// into the moving tail of the GPU buffers, without rebuilding the loom.
-function sweep(position, normal, offset, points, radius, ring, guides) {
-  up.set(0, 1, 0);
-  for (let i = 0; i < points.length; ++i) {
-    const p = points[i];
-    tangent.subVectors(points[i+1] ?? p, points[i-1] ?? p).normalize();
-    if (guides) up.fromArray(guides, i*ring.length*3);
-    side.crossVectors(tangent, up).normalize();
-    up.crossVectors(side, tangent);
-    for (const [c, s] of ring) {
-      const x = up.x*c + side.x*s, y = up.y*c + side.y*s, z = up.z*c + side.z*s;
-      normal[offset] = x;
-      normal[offset+1] = y;
-      normal[offset+2] = z;
-      position[offset++] = p.x + radius*x;
-      position[offset++] = p.y + radius*y;
-      position[offset++] = p.z + radius*z;
-    }
-  }
-}
+const paper = 0xd7d7c3, navy = 0x203a51, rose = 0xb9513d;
 
 function makeLoom(plan, bay) {
-  const positions = [], normals = [], colors = [], faces = [];
-  const paint = new Color();
+  const { ports, cable, fan, jumper, build } = createLoom(bay,{bridge:plan==='manifold'});
   let pendant;
-
-  function box(x, y, z, w, h, d, color, roll = 0) {
-    const base = positions.length/3;
-    const { position, normal } = cube.attributes;
-    const c = Math.cos(roll), s = Math.sin(roll);
-    paint.setHex(color);
-    for (let i = 0; i < position.count; i++) {
-      const u = position.getX(i)*w, v = position.getY(i)*h;
-      const a = normal.getX(i), b = normal.getY(i);
-      positions.push(x + c*u - s*v, y + s*u + c*v, z + position.getZ(i)*d);
-      normals.push(c*a - s*b, s*a + c*b, normal.getZ(i));
-      colors.push(paint.r, paint.g, paint.b);
-    }
-    for (const i of cube.index.array) faces.push(base + i);
-  }
-
-  function cable(path, color, live = false) {
-    const curve = new CatmullRomCurve3(path.map(p => new Vector3(...p)));
-    const points = live ? curve.getSpacedPoints(spans) : fixedSpine(curve);
-    const ring = live ? freeRing : fixedRing;
-    const offset = positions.length, radius = live ? .0048 : color === paper ? .0032 : .0038;
-    sweep(positions, normals, offset, points, radius, ring);
-    if (live) pendant = new Pendant(points, offset, radius, normals.slice(offset));
-    paint.setHex(color);
-    const n = ring.length;
-    for (let i = 0; i < points.length; i++) {
-      const light = .51 + (live ? .65 : .36)*smoothstep(points[i].z, .04, .106);
-      for (let j = 0; j < n; j++) {
-        colors.push(paint.r*light, paint.g*light, paint.b*light);
-        if (i === 0) continue;
-        const a = offset/3 + (i-1)*n + j, b = a + (j+1 === n ? 1-n : 1);
-        faces.push(a, b, a+n, b, b+n, a+n);
-      }
-    }
-  }
-
-  function ports(x, y, jackets, sign = 1) {
-    const width = socketPitch*jackets.length;
-    box(x, y, .016, width+.008, .025, .015, nickel);
-    box(x, y, .024, width+.002, .019, .006, black);
-    return jackets.map((color, i) => {
-      const u = x + sign*(i-(jackets.length-1)/2)*socketPitch;
-      box(u, y, .033, .0135, .013, .016, color);
-      box(u, y, .046, .0105, .0105, .012, black);
-      box(u, y+.007, .033, .006, .003, .014, nickel);
-      return u;
-    });
-  }
-
-  function clasp(x, y, z, w, tag, roll = 0) {
-    const dir = Math.sign(x);
-    const jaw = x + dir*(w/2+.005), rise = (jaw-x)*roll;
-    box(jaw, y+rise, (z+.016)/2, .009, .017, z-.003, nickel);
-    box(x, y, z-.007, w+.011, .014, .006, black, roll);
-    box(x, y, z+.007, w+.014, .012, .005, black, roll);
-    box(jaw, y+rise, z+.01, .008, .008, .005, nickel, roll+.22);
-    if (!tag) return;
-    const u = x - dir*w*.37, v = y-.006, tilt = dir*.17 + roll;
-    box(u, v, z+.01, .047, .018, .004, paper, tilt);
-    box(u-.017, v-.017*tilt, z+.013, .008, .013, .002, tag, tilt);
-    for (const k of [-.007,0,.009,.016]) {
-      box(u+k, v+k*tilt, z+.013, k === 0 ? .005 : .003, .01, .002, black, tilt);
-    }
-  }
-
-  // Reverse the return bank so outer runs can wrap under the inner ones.
-  // At the straps the loose fan-out compresses to a single layer of jackets.
-  function train(dir, from, top, to, bottom, jackets, tag = false, spur) {
-    const a = row(top), b = row(bottom), height = a-b;
-    const first = ports(from, a, jackets, dir);
-    const last = ports(to, b, spur ? jackets.slice(0,-1) : jackets, -dir);
-    if (spur) last.push(...ports(spur[0], row(spur[1]), jackets.slice(-1)));
-    const bridge = plan === 'manifold';
-    const rail = dir*(bridge ? .293 : .257 + .005*Math.sin(top+bay));
-    const z = bridge ? .134 : .078;
-    const upper = a - Math.min(.133, height*.43);
-    const lower = b + Math.min(.102, height*.32);
-    const width = jackets.length*tiePitch;
-    const tie = upper - (upper-lower)*(.49+.095*dir);
-    clasp(rail, upper, z, width, tag && jackets[0], dir*.072);
-    if (height > .3) clasp(rail, lower, z, width);
-    if (height > .65) clasp(rail+dir*.006, tie, z+.008, width, false, -dir*.15);
-    jackets.forEach((color, i) => {
-      const lane = i-(jackets.length-1)/2;
-      const u = first[i], v = last[i], x = rail + dir*tiePitch*lane;
-      const y = spur && i === jackets.length-1 ? row(spur[1]) : b;
-      const arc = z+.026-.005*lane;
-      const slack = .039 + i*.009 + .008*Math.sin(bottom+bay);
-      cable([
-        [u,a,.045], [u,a,.067], [u+(x-u)*.18,a-.014+.005*lane,arc],
-        [u+(x-u)*.74,a-.039+.008*lane,arc+.004], [x,upper,z],
-        ...(height > .3 ? [[x+dir*.006,tie,z+.008],[x,lower,z]] : []),
-        ...(y < b ? [[x+dir*.012,b-.02,z+.014],[x-dir*.006,y+.06,z+.024]] : []),
-        [x-dir*.014,y-slack*.41,arc], [v+(x-v)*.41,y-slack,arc+.012],
-        [v,y-.021,.085], [v,y,.059], [v,y,.045],
-      ], color);
-    });
-  }
-
-  // Short cross-patches ride behind the free loop, never across a service panel.
-  function jumper(from, top, to, bottom, sag, colors) {
-    const a = row(top), b = row(bottom);
-    const first = ports(from,a,colors), last = ports(to,b,colors,-1);
-    colors.forEach((color, i) => {
-      const u = first[i], v = last[i], z = .104-i*.007;
-      const low = Math.min(a,b)-sag+i*.011;
-      cable([
-        [u,a,.045], [u,a,.066], [u+.028,a-.02+i*.006,z],
-        [u+(v-u)*.36,low+.006,z+.011], [u+(v-u)*.57,low,z+.01], [v-.035,b-.031+i*.009,z+.005],
-        [v,b,.064], [v,b,.045],
-      ], color);
-    });
-  }
 
   function loop(x, top, end, back, low, lean, color, pair) {
     const a = row(top), b = row(back);
     const jackets = pair ? [color, pair] : [color];
-    const [left, inner] = ports(x, a, jackets);
-    const [right, outer] = ports(end, b, jackets, -1);
+    const [left, inner] = ports(x, top, jackets);
+    const [right, outer] = ports(end, back, jackets, -1);
     const mid = (x+end)*.5 + lean + .009*Math.sin(bay), r = Math.min(.093, (end-x)*.49);
     const bend = Math.min(.079, (Math.min(a,b)-low)*.32);
     if (pair) cable([
@@ -184,60 +25,64 @@ function makeLoom(plan, bay) {
       [mid-r*.58,low+.17,.12], [mid,low+.118,.127],
       [mid+r*.78,low+.145,.122], [outer,b-.058,.103], [outer,b,.065], [outer,b,.045],
     ], pair);
-    cable([
+    pendant = new Pendant(...cable([
       [left,a,.045], [left,a,.078], [left-.011,a-.035,.13],
       [(left+mid-r)/2-.014,(a+low)/2,.164], [mid-r,low+bend,.177],
       [mid-r*.66,low+.21*bend,.185], [mid,low,.19], [mid+r*.66,low+.27*bend,.184],
       [mid+r,low+bend,.173], [(right+mid+r)/2+.007,(b+low)/2,.156],
       [right+.006,b-.034,.125], [right,b,.075], [right,b,.045],
-    ], color, true);
+    ], color, true));
   }
 
   switch (plan) {
     case 'trunk':
-      train(-1, .018, 19, -.112, 9, [blue,blue,aqua,teal,teal,blue,aqua], true, [-.124,5]);
-      train(1, .146, 17, .07, 12, [gold,gold,amber,paper,amber]);
-      train(1, .03, 8, .123, 3, [indigo,blue,blue,teal,blue], true);
-      jumper(-.164,16,.109,15,.049,[amber,gold,paper]);
+      fan(-1,[-.022,20],[[-.143,17,2],[-.048,14,2],[-.116,9]], [blue,blue,aqua,teal,navy,blue,aqua],true);
+      fan(1,[.124,19],[[.162,17,2],[.061,14,2],[.129,11]], [gold,gold,amber,paper,rose,amber]);
+      fan(1,[.046,9],[[.148,6,2],[.092,3]], [indigo,blue,blue,teal,blue],true);
+      fan(-1,[-.094,6],[[-.154,3]], [navy,teal,gold]);
+      jumper(-.164,18,.109,18,.052,[amber,gold,paper]);
+      jumper(-.094,12,.062,12,.116,[navy,aqua]);
       loop(-.162, 7, -.004, 6, .374, -.055, gold);
       break;
     case 'thermal':
-      train(-1, -.119, 8, -.052, 4, [amber,gold,gold,amber,indigo,paper], true, [-.149,3]);
-      train(1, .056, 9, .165, 5, [blue,blue,teal,aqua]);
-      jumper(-.18,20,.074,19,.048,[teal,blue,aqua]);
+      fan(-1,[-.119,9],[[-.151,6,2],[-.052,4,2],[-.149,2]], [amber,gold,gold,rose,indigo,paper],true);
+      fan(1,[.056,9],[[.147,7,2],[.105,5,2],[.06,3]], [blue,blue,teal,aqua,navy,blue]);
+      jumper(-.18,20,.074,19,.048,[teal,blue,aqua,navy]);
       loop(-.086, 7, .128, 8, .391, .045, aqua, blue);
       break;
     case 'power':
-      train(1, .048, 19, .13, 17, [teal,aqua,blue,blue,indigo,aqua], true);
-      train(-1, -.087, 19, -.155, 17, [paper,indigo,blue,teal]);
-      train(-1, -.121, 5, -.06, 3, [gold,amber,amber,gold,amber], true);
-      jumper(-.176,2,.022,1,.053,[blue,indigo,aqua]);
+      fan(1,[.048,20],[[.13,17]], [teal,aqua,blue,blue,indigo,aqua],true);
+      fan(-1,[-.087,19],[[-.155,17]], [paper,indigo,blue,teal]);
+      fan(-1,[-.121,6],[[-.071,4,2],[-.139,2]], [gold,amber,rose,gold,amber],true);
+      fan(1,[.132,7],[[.072,4]], [navy,teal,aqua]);
+      jumper(-.156,1,.022,1,.042,[blue,indigo,aqua]);
       loop(.004, 5, .165, 4, .38, .036, teal);
       break;
     case 'switch':
-      train(1, .069, 18, .105, 7, [gold,gold,paper,amber,gold,amber,teal], true, [.025,4]);
-      train(-1, -.126, 19, -.039, 14, [teal,teal,aqua,blue,teal]);
-      train(-1, -.032, 11, -.154, 3, [blue,indigo,blue,aqua], true);
+      fan(1,[.069,19],[[.156,16,2],[.054,12,2],[.142,8,2],[.033,5]], [gold,gold,paper,amber,gold,rose,teal],true);
+      fan(-1,[-.126,20],[[-.143,17,2],[-.039,15]], [teal,teal,aqua,blue,teal]);
+      fan(-1,[-.052,11],[[-.154,8,2],[-.109,5,2],[-.161,3]], [blue,indigo,blue,aqua,navy],true);
       jumper(-.139,9,.126,10,.062,[teal,blue,gold]);
+      jumper(-.127,14,.061,14,.043,[blue,navy]);
       loop(-.132, 12, .067, 13, .681, .069, paper);
       break;
     case 'manifold':
-      train(-1, -.139, 19, -.113, 15, [gold,amber,paper], true);
-      train(1, .096, 7, .089, 3, [teal,blue,aqua]);
+      fan(-1,[-.139,20],[[-.113,16,2],[-.142,12]], [gold,amber,paper,navy],true);
+      fan(1,[.132,18],[[.119,14,2],[.141,10]], [aqua,blue,navy,teal]);
+      fan(1,[.096,7],[[.089,3]], [teal,blue,aqua]);
       loop(-.048, 19, .107, 19, 1.739, .008, blue);
       break;
     case 'coolant':
-      train(-1, -.083, 19, -.132, 12, [aqua,blue,teal,blue,aqua,aqua,teal], true, [-.15,10]);
-      train(1, .151, 18, .136, 14, [gold,gold,paper,amber,amber], false, [.115,11]);
-      jumper(-.143,17,.076,17,.062,[indigo,blue,aqua]);
+      fan(-1,[-.083,20],[[-.151,18,2],[-.04,15,2],[-.143,12,2],[-.139,10]], [aqua,blue,teal,blue,navy,aqua,teal],true);
+      fan(1,[.118,19],[[.071,17,2],[.154,14,2],[.115,11]], [gold,gold,paper,amber,rose,amber]);
+      jumper(-.143,16,.076,16,.052,[indigo,blue,aqua]);
+      jumper(-.117,17,.009,17,.042,[navy,teal]);
       loop(-.107, 15, .045, 14, 1.041, .062, gold, paper);
   }
 
-  const geometry = new BufferGeometry();
-  geometry.setIndex(faces);
-  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3).setUsage(DynamicDrawUsage));
-  geometry.setAttribute('normal', new Float32BufferAttribute(normals, 3).setUsage(DynamicDrawUsage));
-  geometry.setAttribute('color', new Float32BufferAttribute(colors, 3));
+  const geometry = build(true);
+  geometry.attributes.position.setUsage(DynamicDrawUsage);
+  geometry.attributes.normal.setUsage(DynamicDrawUsage);
   geometry.computeBoundingSphere();
   geometry.boundingSphere.radius += .09;
   geometry.computeBoundingBox();
@@ -349,7 +194,7 @@ function fixturePlan(bay, original, state, job) {
 export function createUmbilicals(parent) {
   const material = new MeshStandardMaterial({ vertexColors: true, roughness: .54, metalness: .07 });
   const racks = new Map();
-  for (const [bay, plan] of [[-6,'trunk'],[-3,'thermal'],[0,'coolant'],[1,'power'],[5,'switch'],[9,'manifold']]) {
+  for (const [bay, plan] of liveBays) {
     const live = makeLoom(plan, bay);
     const mesh = new Mesh(live.geometry, material);
     mesh.position.x = bay*.8 + .4;
