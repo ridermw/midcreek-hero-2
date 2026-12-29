@@ -67,3 +67,30 @@ export function stroke(drive,dx=0,dy=0,rotation=0) {
     Math.max(0,drive.kind==='lift'?-dy:dy);
   drive.effort=Math.min(stop-seat,drive.effort+distance*drive.gain);
 }
+
+// A brush works on both strokes. A lever or key only advances past the
+// furthest point in this grip, not every time a finger crosses it.
+export function dragStroke(drive,grip,dx,dy,angle) {
+  if(drive.kind==='sweep'){
+    grip.sweep=(grip.sweep??0)+dx;
+    // Take up slack only at the start and on reversal. Once engaged, keep
+    // every small sample of a slow sweep without ratcheting on touch jitter.
+    const direction=Math.sign(grip.sweep);
+    if(direction!==grip.direction&&Math.abs(grip.sweep)<.03)return;
+    grip.direction=direction;
+    stroke(drive,grip.sweep);
+    grip.sweep=0;
+  }else{
+    const turn=drive.kind==='turn';
+    grip.travel=(grip.travel??0)+(turn?angle:drive.kind==='lift'?-dy:dy);
+    const distance=turn?Math.abs(grip.travel):grip.travel;
+    const movement=distance-(grip.peak??0);
+    if(movement<=0)return;
+    grip.peak=distance;
+    stroke(drive,0,drive.kind==='lift'?-movement:movement,movement);
+  }
+  // Slip before a flick stores enough travel to hit the end stop after
+  // an early release. Include the displacement already in the shaft.
+  const lead=drive.shaft-Math.max(seat,drive.travel);
+  drive.effort=Math.min(drive.effort,Math.max(0,.24-lead));
+}

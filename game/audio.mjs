@@ -2,6 +2,11 @@ const db = level => 10 ** (level/20);
 const clamp = (x,min,max) => Math.max(min,Math.min(max,x));
 let scene, enabled=false, paused=false;
 
+function ramp(start,end,value) {
+  const t=clamp((value-start)/(end-start),0,1);
+  return t*t*(3-2*t);
+}
+
 // Match the alternating 600 mm vents in surfaces.tileMap. The slotted
 // panel also flexes under a boot on the lip of the neighbouring tile.
 function grille(x,z) {
@@ -77,7 +82,7 @@ export function cue(event,state,job) {
   if (enabled && !paused) scene.play(event,state,job);
 }
 
-function createScene(ctx) {
+export function createScene(ctx,output=ctx.destination) {
   const rate=ctx.sampleRate;
   // Sound variation must not consume the challenge shuffle's random stream.
   let seed=391;
@@ -106,7 +111,7 @@ function createScene(ctx) {
     return node;
   }
 
-  const master=gain(ctx.destination,0);
+  const master=gain(output,0);
   // Linear below -3 dBFS; leave headroom even for overlapping transients.
   const guard=ctx.createWaveShaper();
   guard.curve=Float32Array.from({length:1025},(_,i)=>{
@@ -160,6 +165,22 @@ function createScene(ctx) {
     set(faces.gain,.25-.19*width,.14);
     set(diffuse.gain,.21+.43*width,.22);
     set(damping.frequency,hz,.18);
+  }
+
+  // A wall image carries the machine's own transients before the direct
+  // path is muffled. Fixed taps avoid pitching a return as the head turns.
+  function reflection(source,out,seconds) {
+    const image=pan(out), surface=filter(image,'lowpass',2600,0);
+    const path=ctx.createDelay(.08);
+    path.delayTime.value=seconds;
+    path.connect(surface);
+    const send=gain(path,0);
+    source.connect(send);
+    return (side,level,hz)=>{
+      set(image.pan,side,.072);
+      set(send.gain,level,.105);
+      set(surface.frequency,hz,.13);
+    };
   }
 
   const noise=ctx.createBuffer(1,rate*4,rate);
@@ -229,11 +250,15 @@ function createScene(ctx) {
 
   // Service wall coordinates in metres (service.mjs). The tank and P-02
   // sit on opposite sides of the cooling bay, not at the listener's head.
+  const westWall=-7.62, eastWall=9.59;
   const units=[];
   function unit(station,x,z) {
     const stereo=pan(air), cover=filter(stereo,'lowpass',1500,0);
     const out=gain(cover,0);
-    units.push({station,x,z,stereo,cover,out});
+    const wall=x<1 ? westWall : eastWall;
+    const image=2*wall-x;
+    const bounce=reflection(out,air,2*Math.abs(wall-x)/343);
+    units.push({station,x,z,stereo,cover,out,image,bounce});
     return out;
   }
   const door=unit(0,-6.27,-4.98), tank=unit(1,-1.28,-4.41);
@@ -250,23 +275,30 @@ function createScene(ctx) {
   voice(board,529,-36,0,{q:3.2});
   voice(board,2050,-42,0,{q:.88});
   let lastStation, nextRattle=0;
-  function serviceWall(state,flow,standby,time) {
+  function serviceWall(state,flow,standby,time,x,z,yaw) {
     const {patrol,station}=state;
     const tour=station!=null, back=patrol?.occluded;
-    const x=tour ? (station-1)*5 : patrol?.x ?? state.player/60;
-    const z=tour ? -2.2 : patrol?.z ?? state.lane/60;
-    const yaw=patrol?.yaw ?? (tour ? -.24 : 0);
+    if (tour) {
+      x=(station-1)*5;
+      z=-2.2;
+    }
     const sin=Math.sin(yaw), cos=Math.cos(yaw);
     for (const u of units) {
       const dx=u.x-x, dz=u.z-z, distance=Math.max(.5,Math.hypot(dx,dz));
       const behind=dx*sin-dz*cos<0;
+      // Intersect the sightline with row B. The pump remains screened
+      // longer than the door as the listener rounds the west end.
+      const cross=x+dx*clamp((z+.61)/-dz,0,1);
+      const screen=ramp(-1.31,-.37,z)*ramp(-5.11,-4.45,cross)*(1-ramp(7.65,8.32,cross));
+      const image=u.image-x, span=Math.hypot(image,dz);
       const level=tour ? u.station===station ? 1.05 : .115 :
         1.18/Math.hypot(1,distance/(back ? 2.45 : 1.78));
       const load=u.out===door ? .81+.17*Math.sin(time*.63) :
         (1-.65*standby)*(u.station===1 ? .24+.86*flow : 1);
       set(u.stereo.pan,.9*(dx*cos+dz*sin)/distance,.095);
-      set(u.cover.frequency,(tour || back ? 7900 : 1240)*(behind ? .52 : 1),.12);
-      set(u.out.gain,level*load,.18);
+      set(u.cover.frequency,(7900-6930*screen)*(behind ? .53 : 1),.105);
+      set(u.out.gain,level*load*(1-.17*screen),.15);
+      u.bounce(.87*(image*cos+dz*sin)/span,.105+.19*distance/span,3150-1510*screen);
     }
     set(vibration,12.4*flow,.26);
     set(motor,65+62*flow,.28);
@@ -303,10 +335,11 @@ function createScene(ctx) {
       binaural=panner;
     }
   } catch { /* Leave the stereo path live on partial Web Audio implementations. */ }
-  const rack=gain(occlusion);
+  const rack=gain(occlusion,0);
+  const westImage=reflection(rack,hall,.032), eastImage=reflection(rack,hall,.052);
   const fan=gain(rack), spill=gain(rack,0), flame=gain(rack,0), stall=gain(rack,0);
-  voice(fan,685,-42,0,{q:2.5});
-  voice(fan,1690,-42,0,{q:.55});
+  const blade=voice(fan,685,-42,0,{q:2.5});
+  const exhaust=voice(fan,1690,-42,0,{q:.55});
   voice(fan,3680,-48,0,{q:.81});
   voice(spill,370,-37,0,{q:1});
   voice(spill,3940,-41,0,{q:.8});
@@ -651,13 +684,17 @@ function createScene(ctx) {
     layer(utility,815,-42,.91);
     const inverter=layer(cell,588,-36,5.4);
     layer(cell,1740,-42,.92);
-    const wheel=gain(pan(bus,-.19),0), casing=gain(wheel);
+    const skid=pan(bus,-.6), shroud=filter(skid,'lowpass',2080,0);
+    const wheel=gain(shroud,0), casing=gain(wheel);
+    const wheelReturn=reflection(wheel,bus,.026);
     const shaft=layer(casing.gain,32,-14);
     const bearing=layer(casing,158,-33,2.3);
     const rim=layer(wheel,612,-32,19);
     const mesh=layer(wheel,1331,-39,15);
-    const cooling=gain(pan(bus,-.57),0);
-    layer(cooling,226,-35,1.27);
+    const cooling=gain(pan(bus,.61),0), impeller=gain(cooling);
+    const pipeReturn=reflection(cooling,bus,.034);
+    const vane=layer(impeller.gain,11.7,-16);
+    const pump=layer(impeller,226,-35,1.27);
     const intake=layer(cooling,1170,-38,.69);
     const sectors=[-.72,0,.72].map(x=>pan(bus,x));
     const fans=sectors.map((out,i)=>{
@@ -688,7 +725,8 @@ function createScene(ctx) {
           break;
         case 'recovery':
           breaker(true,0,panel);
-          sectors.forEach((out,i)=>energize(out,i,true,.22+i*.29,i===2));
+          // The return wave in rack-row.mjs covers one bay every 174 ms.
+          sectors.forEach((out,i)=>energize(out,i,true,.18+5*i*.174,i===2));
           break;
         case 'won':
           clack(panel,287,-24);
@@ -707,7 +745,7 @@ function createScene(ctx) {
     }
 
     let phase, onCell;
-    function drive(s,action) {
+    function drive({storm:s,rotorTurns=0,visor,reduced},action) {
       const cut=s.phase==='outage', battery=cut && !s.flywheel;
       const ended=s.phase==='won' || s.phase==='lost';
       // Commands and the next frame see the same mutable simulation. Compare
@@ -721,11 +759,21 @@ function createScene(ctx) {
       const tau=phase ? .21 : .009;
       phase=s.phase;
       onCell=battery;
-      weather(s.rain*(ended?.5:1));
+      // The middle front takes the lens right up to the kinetic reserve.
+      // Follow its three web arms on the visual clock, even between orders.
+      const age=s.origin ? s.time-s.origin.time : 0;
+      const close=s.stage!==2 || reduced || visor ? 0 : cut ? 1-ramp(2.36,4.61,age) :
+        phase==='decision' ? 1 : phase==='warning' ? ramp(1.24,3.92,age) : 0;
+      space(.76-.46*close,4660-1270*close);
+      weather(s.rain*(ended ? .5 : 1-.17*close));
       const live=ended ? s.power*.61 : 1;
       const speed=Math.sqrt(s.flywheel/100);
       set(utility.gain,live*s.power**3,.042);
-      set(wheel.gain,live*Math.sqrt(speed)*(cut ? 1.24 : s.phase==='recovery' ? .82 : .23),.079);
+      set(skid.pan,-.62+.59*close,.16);
+      set(shroud.frequency,1950+6890*close,.13);
+      set(casing.gain,1+.27*close*speed*Math.cos(6*Math.PI*rotorTurns),.035);
+      wheelReturn(.83-.22*close,.22-.11*close,1760+1250*close);
+      set(wheel.gain,live*Math.sqrt(speed)*(cut ? 1.13+.21*close : phase==='recovery' ? .78 : .23+.3*close),.079);
       set(shaft,5+27*speed,.086);
       set(bearing,51+107*speed,.086);
       set(rim,85+527*speed,.056);
@@ -736,6 +784,9 @@ function createScene(ctx) {
       const flow=cut ? cool ? 1.27 : .14 : s.phase==='recovery' ? 1 : .58;
       const rpm=(cut ? cool ? 1.16 : .69 : .82)+heat*.54;
       set(cooling.gain,live*flow,tau);
+      set(vane,cut && !cool ? 2 : 11.7,.26);
+      set(pump,126+103*flow,.26);
+      pipeReturn(-.72,.17+.07*close,2380-680*close);
       set(intake,630+790*flow,tau);
       fans.forEach(({fan,air},i)=>{
         set(fan.gain,s.live[i]*live*rpm,tau);
@@ -761,7 +812,6 @@ function createScene(ctx) {
     if (storm) {
       watch??=createWatch();
       watch.reset();
-      space(.76,4660);
     }
     fade(hall.gain,!active && !storm);
     if (island) fade(island.bus.gain,active && !restart);
@@ -777,7 +827,7 @@ function createScene(ctx) {
     if (restart) (active?island:watch).bus.gain.linearRampToValueAtTime(1,ctx.currentTime+.061);
     currentStorm=storm;
     onGrid=active;
-    for (const channel of [spill,flame,stall,tyres]) set(channel.gain,0,.01);
+    for (const channel of [spill,flame,stall,tyres,contact]) set(channel.gain,0,.01);
     lastGridEvent=nextMix=0;
     previousFault=previousBeat=restoredAt=undefined;
     pushing=false;
@@ -785,41 +835,92 @@ function createScene(ctx) {
     sole.fill(0);
   }
 
-  // Contact, load, release. Drive the material sounds from the same work
-  // progress as the hands, not an assumed animation duration.
-  function tool(job,beat,delay=0) {
-    const reverse=beat===1;
+  // Contact, load and release on the same travel intervals as the moving
+  // control faces in incidents.mjs. A parked hand cannot finish a stroke.
+  const contacts={
+    'Close valve':[.18,.46,.74], 'Fit seal':[.22,.5,.74],
+    'Clear vent':[.17,.5,.8], 'Spin up fan':[.23,.52,.84],
+    'Use backup':[.31,.53,.62], 'Boot switch':[.25,.43,.67],
+    'Isolate rack':[.24,.45,.52], 'Suppress':[.17,.26,.87],
+  };
+  const contact=gain(rack,0);
+  const grain=voice(contact,620,-29,0,{q:2.3});
+  const edge=voice(contact,2150,-32,0,{q:.72});
+  let sliding=false;
+  function friction(job,t,speed,marks) {
+    let load=0, body, tip;
+    if (marks && speed>.025 && t>=marks[0] && t<marks[2]) {
+      const angle=t*6*Math.PI;
+      switch (job.solution) {
+        case 'Close valve': {
+          const rotation=ramp(.18,.74,t)*6*Math.PI-.5;
+          load=.29+.49*Math.abs(Math.cos(rotation));
+          body=409+126*Math.sin(rotation); tip=1290;
+          break;
+        }
+        case 'Fit seal':
+          load=.66+.24*Math.sin(angle);
+          body=job.alternate ? 448 : 1110-690*t;
+          tip=job.alternate ? 2490 : 1330;
+          break;
+        case 'Clear vent':
+          load=job.alternate ? .69 : .47+.65*Math.abs(Math.cos(angle));
+          body=job.alternate ? 520 : 790;
+          tip=job.alternate ? 1670 : 2410+840*Math.sin(angle);
+          break;
+        case 'Spin up fan':
+          load=.93;
+          body=189+520*t; tip=520+1370*t;
+          break;
+        case 'Use backup':
+          load=.77;
+          body=256; tip=950+820*t;
+          break;
+        case 'Suppress':
+          load=2*ramp(.21,.34,t)*(1-ramp(.68,.87,t));
+          body=521-294*t; tip=3350-2230*t;
+          break;
+      }
+    }
+    if (load) {
+      set(grain,body,.018);
+      set(edge,tip,.018);
+    }
+    if (load || sliding) set(contact.gain,load*clamp(1.8*(speed-.025),0,1.16),.016);
+    sliding=load>0;
+  }
+  function tool(job,beat,delay=0,reduced=false) {
     if (beat===2) fabric(delay+.057,-33);
     switch (job.solution) {
       case 'Close valve':
-        voice(rack,random(307,424),-25,.32,{q:7,attack:.043,to:reverse?540:177,delay});
-        for (const t of [0,.034,.066]) voice(rack,random(960,1370),-27,.065,{q:4,delay:delay+t});
-        clack(rack,460,reverse?-25:-22,delay+.085);
-        if (beat===2) clack(rack,143,-18,delay+.14);
+        clack(rack,beat===2 ? 143 : 460,beat===2 ? -19 : -24,delay);
+        if (beat===2) {
+          // The pressure pulse returns along the header to P-02 and the tank.
+          voice(pump,196,-18,.36,{q:1.7,to:83,delay:delay+.037});
+          voice(tank,274,-21,.51,{q:2.3,to:148,delay:delay+.096});
+        }
         break;
       case 'Fit seal':
         if (job.alternate && beat<2) {
           clack(rack,384,-23,delay);
-          voice(rack,960,-29,.23,{q:4.6,to:543,shape:folds,delay:delay+.023});
         } else if (!beat) {
-          voice(rack,1150,-24,.43,{q:6,to:408,attack:.085,delay});
-          voice(rack,247,-26,.126,{q:1.6,delay:delay+.139});
-        } else if (beat===1) voice(rack,760,-27,.31,{q:2.4,to:1420,shape:folds,delay});
+          voice(rack,1150,-25,.147,{q:6,to:408,attack:.026,delay});
+          voice(rack,247,-26,.126,{q:1.6,delay:delay+.047});
+        } else if (beat===1) voice(rack,760,-29,.119,{q:2.4,to:1420,shape:folds,delay});
         else {
           clack(rack,215,-17,delay);
           voice(rack,3690,-29,.25,{q:.75,to:1750,delay});
         }
         break;
       case 'Clear vent':
-        voice(rack,reverse?3220:1180,-24,.265,{q:.82,shape:folds,to:reverse?1080:3050,delay});
-        if (job.alternate && !reverse) clack(rack,374,-23,delay+.18);
-        for (let j=0;j<4;j++) voice(rack,random(528,802),-25,.066,{q:2.6,delay:delay+j*.038});
+        if (job.alternate && beat!==1) clack(rack,374,-23,delay);
+        else voice(rack,beat===1?3220:1180,-25,.126,{q:.82,shape:folds,to:beat===1?1080:3050,delay});
+        voice(rack,random(528,802),-26,.066,{q:2.6,delay});
         break;
       case 'Spin up fan':
         if (beat) break;
-        clack(rack,292,-19,delay);
-        voice(rack,113,-32,1.16,{q:10,to:536,attack:.55,delay});
-        voice(rack,245,-30,1.3,{q:.7,to:1230,attack:.56,delay});
+        clack(rack,292,-21,delay);
+        if (reduced) voice(rack,145,-32,.58,{q:5,to:536,attack:.21,delay});
         break;
       case 'Use backup':
         if (!beat) clack(rack,256,-25,delay);
@@ -829,11 +930,8 @@ function createScene(ctx) {
         }
         break;
       case 'Boot switch':
-        if (!beat) {
-          clack(rack,624,-23,delay);
-          clack(rack,405,-26,delay+.095);
-        } else if (beat===1) voice(rack,3100,-31,.25,{q:4,delay});
-        else clack(rack,574,-29,delay);
+        if (!beat) voice(crew,960,-29,.083,{q:1.8,delay});
+        else clack(rack,beat===1 ? 624 : 405,beat===1 ? -23 : -27,delay);
         break;
       case 'Isolate rack':
         if (!beat) clack(crew,582,-25,delay);
@@ -843,9 +941,8 @@ function createScene(ctx) {
         if (!beat) clack(crew,460,-22,delay);
         if (beat!==1) break;
         clack(rack,162,-17,delay);
-        voice(rack,3160,-19,1.26,{q:.6,to:760,attack:.05,hold:.39,delay:delay+.02});
-        voice(rack,425,-21,1.1,{q:.85,to:167,attack:.095,delay:delay+.02});
-        voice(crew,1860,-31,.72,{q:1.7,to:773,delay:delay+.29,shape:release});
+        voice(rack,3160,-21,reduced ? .71 : .29,{q:.6,to:760,attack:.033,delay:delay+.02});
+        voice(rack,425,-23,.32,{q:.85,to:167,attack:.049,delay:delay+.02});
         break;
     }
   }
@@ -854,7 +951,7 @@ function createScene(ctx) {
   function play(event,state={},job={}) {
     if (state.phase) selectMode(state,event==='storm:skip');
     if (event.startsWith('storm:')) {
-      if (currentStorm) watch.drive(currentStorm,event.slice(6));
+      if (currentStorm) watch.drive(state,event.slice(6));
       nextMix=0;
       return;
     }
@@ -874,10 +971,15 @@ function createScene(ctx) {
         pip(659,.025); pip(988,.112); break;
       case 'menu': clack(ui,485,-26); break;
       case 'detent':
-        clack(crew,random(298,347),-31);
-        voice(crew,random(1400,1980),-35,.048,{q:3,to:2310,delay:.018});
+        if (job.solution==='Clear vent') {
+          voice(crew,job.alternate?835:2320,-29,.106,{q:.93,shape:folds});
+        } else {
+          clack(crew,job.type==='coolant' ? random(440,503) : random(286,348),-30);
+          voice(crew,random(1400,1980),-35,.048,{q:3,to:2310,delay:.018});
+        }
         break;
       case 'splash':
+        if (state.phase==='hunt') break;
         voice(rack,random(1400,2400),-24,.16,{q:.64,to:3600,attack:.007});
         bead(rack,random(650,970),-25,.013);
         bead(rack,random(1330,1610),-31,.088);
@@ -893,8 +995,8 @@ function createScene(ctx) {
         break;
       case 'work':
         fabric();
-        stroke=0;
-        if (state.reduced) for (let i=0;i<3;i++) tool(job,i,.02+.1*i);
+        previousProgress=stroke=0;
+        if (state.reduced) for (let i=0;i<3;i++) tool(job,i,.02+.1*i,true);
         break;
       case 'scan':
         voice(ui,state.scan?510:1320,-27,.34,{to:state.scan?1320:510,attack:.05,hold:.05});
@@ -902,8 +1004,9 @@ function createScene(ctx) {
         break;
       case 'sample':
         voice(ui,1670,-27,.09,{to:906,hold:.018});
-        voice(rack,3120,-30,.11,{q:3.7,to:1470,delay:.054});
-        voice(ui,698,-25,.17,{attack:.009,hold:.024,delay:.1+.01*Math.min(5,state.soundDistance??1)});
+        voice(state.phase==='hunt' ? ui : rack,3120,-30,.11,{q:3.7,to:1470,delay:.054});
+        voice(ui,698,-25,.17,{attack:.009,hold:.024,
+          delay:state.phase==='hunt' ? .11 : .1+.01*Math.min(5,state.soundDistance??1)});
         break;
       case 'precision': pip(831); pip(1108,.072); break;
       case 'wrong': case 'miss': pip(311); pip(event==='miss'?207:247,.092); break;
@@ -929,7 +1032,7 @@ function createScene(ctx) {
       if (random(0,1)<.3) voice(flame,260,-22,.083,{q:2,delay:.018});
       return random(.038,.26);
     }
-    if (type==='thermal') {
+    if (type==='thermal' && !step) {
       voice(stall,427,-27,.33,{q:12,to:227,attack:.06});
       return random(.72,1.5);
     }
@@ -942,13 +1045,13 @@ function createScene(ctx) {
 
   const serviceRooms=[[.09,1750],[.92,5900],[.56,3750]];
   let nextDetail=0, nextMix=0, previousTime=0;
-  let previousFault, previousBeat, previousTurn=0, previousProgress=0, pushing=false;
+  let previousFault, previousBeat, previousTurn=0, previousProgress, pushing=false, lastDrip;
   function update(state,job,time,dt) {
     const {phase,step,cycle=0,progress=0}=state;
     selectMode(state);
     if (currentStorm) {
       if (time>=nextMix || time<previousTime) {
-        watch.drive(currentStorm);
+        watch.drive(state);
         nextMix=time+1/30;
       }
       previousTime=time;
@@ -963,15 +1066,16 @@ function createScene(ctx) {
       lastGridEvent=state.grid?.event??0;
       return;
     }
-    const fixed=phase==='clear' || phase==='done' || state.survey && state.history?.at(-1)?.bay===job.bay;
-    const type=fixed ? null : job.type;
+    const hunt=phase==='hunt';
+    const fixed=!hunt && (phase==='clear' || phase==='done' || state.survey && state.history?.at(-1)?.bay===job.bay);
+    const type=hunt || fixed ? null : job.type;
     const walking=phase==='walk' && (!state.reduced || !!state.patrol);
     const rolling=walking && state.route==='cart' && !state.collecting;
     const wet=state.patrol ? 0 : clamp(state.wet??0,0,1);
     const weight=(state.patrol ? !state.ponytail : state.ponytail) ? 1.04 : .93;
     if (time<previousTime) {
       nextDetail=effort=breathEnd=nextBreath=nextMix=0;
-      previousBeat=undefined;
+      previousBeat=previousProgress=undefined;
       sole.fill(0);
     }
     if (!state.patrol && (sole[0]||sole[1])) sole.fill(0);
@@ -989,18 +1093,22 @@ function createScene(ctx) {
       previousFault=type;
     }
     if (type && time>=nextDetail) nextDetail=time+detail(type,step);
-    if (phase==='work' && !state.reduced) {
-      const reached=progress>=.7 ? 3 : progress>=.45 ? 2 : progress>=.2 ? 1 : 0;
-      if (reached>stroke) tool(job,reached-1);
+    const working=phase==='work' && !state.reduced;
+    const travel=working && dt>0 ? clamp((progress-(previousProgress??progress))/dt,0,2.1) : 0;
+    const marks=working && contacts[job.solution];
+    if (marks) {
+      const reached=progress>=marks[2] ? 3 : progress>=marks[1] ? 2 : progress>=marks[0] ? 1 : 0;
+      if (travel>0) for (let i=stroke;i<reached;i++) tool(job,i,.016*(i-stroke));
       stroke=reached;
     } else stroke=0;
+    friction(job,progress,travel,marks);
 
     // Match rig.walkFoot's .26 cycle offset. Compensate for the fraction
     // of the frame since heel contact when placing toe and fabric sounds.
     const beat=cycle/Math.PI+2*.26;
     const advance=beat-(previousBeat??beat);
     const pace=clamp(state.speed ?? advance*Math.PI/(7.5*dt || 1),0,1);
-    const exertion=walking ? .51+.49*pace : phase==='work' && progress>previousProgress ? .91 : 0;
+    const exertion=walking ? .51+.49*pace : .91*ramp(.025,.33,travel);
     effort+=(exertion-effort)*(1-Math.exp(-dt*(exertion>effort ? 3.2 : .53)));
     previousProgress=progress;
     if (state.station==null) breathe(time,weight);
@@ -1026,32 +1134,48 @@ function createScene(ctx) {
 
     if (time<nextMix) return;
     nextMix=time+1/30;
-    const dx=job.bay*.8+.4-(state.patrol?.x ?? state.player/60), dz=state.patrol?.z ?? state.lane/60;
-    const distance=state.soundDistance ?? Math.hypot(dx,dz);
-    const direction=clamp(state.soundPan ?? (dx+dz)/4,-1,1);
-    const blocked=state.patrol?.occluded || state.station!=null || (state.inspect!=null && state.inspect!==job.bay);
+    const visor=state.visor && !hunt && !state.patrol && state.station==null && state.inspect==null;
+    const atTool=visor && (working || phase==='repair');
+    const earX=state.patrol?.x ?? (state.player??0)/60;
+    const dz=atTool ? job.type==='fire' ? 1.01 : .58 : state.patrol?.z ?? (state.lane??64)/60;
+    const sourceX=hunt ? earX : job.bay*.8+.4, dx=sourceX-earX;
+    const distance=hunt ? 0 : state.soundDistance ?? Math.hypot(dx,dz);
+    const direction=hunt ? 0 : clamp(state.soundPan ?? (dx+dz)/4,-1,1);
+    const yaw=state.patrol?.yaw ?? (visor ? Math.atan2(dx,dz)-Math.asin(direction) : state.station!=null ? -.24 : 0);
+    const blocked=state.station!=null || (!hunt && state.inspect!=null && state.inspect!==job.bay);
+    const shadow=blocked ? 1 : state.patrol ? 1-ramp(-.48,.43,dz) : 0;
     const rear=state.patrol?.front<0;
     set(rackPan.pan,direction*(1-.25*direction*direction));
     if(binaural) {
-      const height={coolant:.46,thermal:1.48,power:1.18,fire:.94}[job.type]??1;
-      const depth=state.patrol?.front??.93;
+      const height={coolant:step ? .46 : .63,thermal:1.48,power:step ? .96 : 1.21,fire:.94}[hunt ? null : job.type]??1;
+      const kneeling=atTool && job.type==='coolant';
+      const depth=state.patrol?.front ?? Math.sqrt(Math.max(0,1-direction*direction));
       set(binaural.positionX,direction*distance,.039);
-      set(binaural.positionY,height-1.605,.039);
+      set(binaural.positionY,height-(kneeling ? 1.11 : 1.605),.105);
       set(binaural.positionZ,-depth*distance,.039);
-      set(planar.gain,state.patrol ? .31 : 1);
-      set(direct.gain,state.patrol ? .98 : 0);
+      set(planar.gain,state.patrol || visor ? .31 : 1);
+      set(direct.gain,state.patrol ? .98 : visor ? .78 : 0);
     }
-    set(occlusion.frequency,blocked?940:(rear?7220:15000)/(1+.18*distance));
-    const presence=state.station!=null ? .065 : blocked ? .33 : state.patrol && type ? 1.11 : 1;
-    set(rack.gain,presence/Math.hypot(1,distance/3.7));
-    set(crew.pan,state.patrol ? 0 : -.24*direction);
+    const clearHz=(rear?7220:15000)/(1+.18*distance);
+    set(occlusion.frequency,clearHz+(920-clearHz)*shadow);
+    const presence=state.station!=null ? .065 : (1-.69*shadow)*(state.patrol && type ? 1.11 : 1);
+    set(rack.gain,hunt ? 0 : presence/Math.hypot(1,distance/3.7),hunt ? .006 : .055);
+    const west=2*westWall-sourceX-earX, east=2*eastWall-sourceX-earX;
+    const wetRoom=hunt ? 0 : .08+.1*ramp(.48,5,distance)+.09*shadow;
+    const cos=Math.cos(yaw), lateral=dz*Math.sin(yaw);
+    westImage(.86*(west*cos-lateral)/Math.hypot(west,dz),wetRoom,3440-1910*shadow);
+    eastImage(.86*(east*cos-lateral)/Math.hypot(east,dz),.81*wetRoom,2710-1430*shadow);
+    set(crew.pan,state.patrol || visor ? 0 : -.24*direction);
     set(breath.gain,state.station==null ? db(15*(effort-1)-(fixed&&!walking ? 5 : 0)) : 0,.085);
     set(cart.pan,clamp((state.offset?.[0] ?? -42)/180,-.42,.42));
     set(tyres.gain,rolling?pace*(.92+.16*Math.cos(axle)):0,.026);
     set(spray.gain,wet,.05);
 
-    const work=phase==='work' ? clamp((progress-.3)*2.1,0,1) : 0;
-    const isolated=step ? 1 : work, repaired=step ? work : 0;
+    const work=working ? progress : 0;
+    const a=step ? 1 : work, b=step ? work : 0;
+    const isolated=type==='coolant' ? ramp(.26,.83,a) : type==='thermal' ? ramp(.17,.8,a) :
+      type==='fire' ? ramp(.34,.52,a) : ramp(.31,.62,a);
+    const repaired=type==='fire' ? ramp(.33,.71,b) : ramp(.23,.84,b);
     const strain=1+.24*(state.pressure??0)+.18*(state.shock??0);
     const standby=type==='power' ? 1-.48*isolated : type==='fire' ? .16+.36*isolated : .52*coast;
     const speed=1-.64*standby;
@@ -1061,7 +1185,7 @@ function createScene(ctx) {
     else if (phase==='work'||state.inspect!=null) space(.12,2840);
     else space(clamp(.14+.11*dz+.38*coast,.14,.85),5240);
     const flow=type==='coolant' ? step ? .68 : .4-.21*(state.pressure??0) : .87;
-    serviceWall(state,flow,standby,time);
+    serviceWall(state,flow,standby,time,earX,dz,yaw);
     set(air.gain,focus ? .57 : phase==='work' ? .72 : 1-.13*effort,.12);
     // On Floor the exhaust washes over the listener, then gives way to
     // the localised fault as they close in on a cabinet.
@@ -1071,26 +1195,42 @@ function createScene(ctx) {
     set(bladeR,speed*(510+14*Math.sin(.71*time)),.32);
     set(ductL,speed*(1140+146*Math.sin(1.23*time)),.31);
     set(ductR,speed*(1560+178*Math.sin(1.56*time)),.33);
-    set(fan.gain,type==='thermal' ? repaired : type==='fire' ? 0 : 1-standby,.23);
+    const spin=type==='thermal' ? repaired : 1;
+    set(blade,130+555*spin,.065);
+    set(exhaust,412+1278*spin,.079);
+    set(fan.gain,hunt || type==='fire' ? 0 : spin*(1-standby),type==='thermal' ? .079 : .23);
     set(spill.gain,type==='coolant' ? strain*(1-isolated) : 0);
-    set(stall.gain,type==='thermal' ? strain*(1-.6*isolated)*(1-repaired) : 0);
+    // The shut joint drips until the O-ring seats. Match the fall from
+    // the 450 mm outlet instead of continuing the pressurised spray.
+    const drip=Math.floor((time-.18-Math.sqrt(.9/9.81))/1.14);
+    if (!state.reduced && type==='coolant' && isolated===1 && ramp(.22,.74,b)<.64 && drip!==lastDrip)
+      bead(rack,random(614,795),-31,0);
+    lastDrip=drip;
+    set(stall.gain,type==='thermal' ? strain*(1-isolated)*(1+.24*Math.sin(6*time)) : 0);
     const flicker=1+.21*Math.sin(time*7.7)+.17*Math.sin(time*13.2);
-    set(flame.gain,type==='fire' ? strain*flicker*(1-.45*isolated)*(1-repaired) : 0);
+    set(flame.gain,type==='fire' ? strain*flicker*(1-.32*isolated)*(1-repaired) : 0);
   }
 
   let suspend;
   function gate(open,discard) {
     clearTimeout(suspend);
-    const waiting=ctx.sinkId?.type==='none';
+    const waiting=output===ctx.destination && ctx.sinkId?.type==='none';
     if (open && waiting) return;
     const now=ctx.currentTime;
     fade(master.gain,open);
+    if (!open) {
+      // The menu can resume into Hunt. Keep the previous rack quiet until
+      // the first listener update, even if the new view is slow to draw.
+      set(rack.gain,0,.009);
+      set(contact.gain,0,.01);
+      nextMix=0;
+    }
     if (discard) {
       island?.reset();
       watch?.reset();
       for (const source of playing) source.stop(waiting ? now : now+.027);
       stroke=3;
-      previousBeat=undefined;
+      previousBeat=previousProgress=undefined;
       pushing=false;
       effort=nextBreath=breathEnd=0;
       sole.fill(0);

@@ -141,6 +141,17 @@ for (const [width, height] of [[1280, 720], [1024, 768], [390, 844], [320, 568],
     }
   });
 
+  test(`manual suppression keeps the live plunger in reach until released at ${view}`,()=>{
+    for(const zoom of zooms){
+      const state=atConsole(1,zoom);
+      Object.assign(state,{step:1,phase:'work',handsOn:true,progress:.18});
+      const lens=createLens(canvas),job=incident(state);
+      for(let i=0;i<80;i++)lens.follow(state,job,i/60,1/60);
+      const [x,y]=visible(lens,[job.target/60-.23,1.113,.522],'manual release');
+      assert.ok(x>40&&x<width-40&&y>90&&y<height-95);
+    }
+  });
+
   test(`tour fits the equipment at normal or wider zoom and permits close-ups at ${view}`, () => {
     const lens = createLens(canvas);
     const state = { ...createShift(), reduced: true };

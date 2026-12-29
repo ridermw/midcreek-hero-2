@@ -5,6 +5,7 @@ import { stations } from './facility.mjs';
 import { dock, pose } from './motion.mjs';
 import { fault, lighting } from './effects.mjs';
 import { incident, readings, routes } from './shift.mjs';
+import { shelves, width as bankWidth, lanes } from './thermal.mjs';
 
 function leak(c, time, step) {
   const { oval, line, shape, rect } = pen(c);
@@ -104,7 +105,7 @@ export function createWorld(canvas, map) {
     const character=pose(state,job);
     const [x,y] = project(player,state.lane);
     const [tx,ty] = project(bay*48+24,0);
-    const fixed = phase==='done' || phase==='clear'||Boolean(state.grid||state.storm);
+    const fixed = phase==='done' || phase==='clear'||Boolean(state.grid||state.storm||state.sweep);
     const working=phase==='work';
     const station=stations[state.station];
     if(station) {
@@ -195,6 +196,29 @@ export function createWorld(canvas, map) {
       }
     }
     destination={x:alarmX, y:alarmY, scale,pinX,pinY,left,top};
+    if(state.sweep) {
+      const {sweep,inspect,pulse}=state;
+      if(state.infrared) {
+        pen(c).rect(-extent,-800,extent*2,1600,'#100b31a3');
+        for(let i=0;i<bankWidth;i++){
+          const col=sweep.first+i;
+          c.save();
+          c.transform(1,.63,0,1,...project(col*48,0));
+          for(let row=0;row<shelves;row++)for(let lane=0;lane<lanes;lane++){
+            const t=sweep.temperature(col,row,pulse,lane);
+            const heat=Math.max(0,Math.min(1,(t-14)/36));
+            c.fillStyle=`hsla(${(240+heat*178)%360},89%,${25+54*heat}%,.89)`;
+            c.fillRect(4+40*lane/lanes,-17-row*6.8,40/lanes+.35,6.1);
+          }
+          c.restore();
+        }
+      }
+      const [cx,cy]=project(inspect*48+24,0);
+      const x=left+cx*scale, y=top+(cy-14-sweep.row*6.8)*scale;
+      document.getElementById('probe').style.transform=`translate(${x}px,${y}px) translate(-50%,-50%)`;
+      overview(map,player,bay,true,inspect);
+      return;
+    }
     if(type==='fire') at(c,...project(target,32),()=>consoleStand(c,fixed));
     else at(c,tx+46,ty+87,()=>stool(c));
     if (!character.push) {

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createShift, incident } from '../game/shift.mjs';
 import { lockBand } from '../game/instruments.mjs';
-import { driveFor, driveStep, stroke } from '../game/drive.mjs';
+import { dragStroke, driveFor, driveStep, stroke } from '../game/drive.mjs';
 import { canStand, patrolStep, resetPatrol, steer, stopPatrol } from '../game/patrol.mjs';
 
 function advanceDrive(drive,frames=60){
@@ -61,10 +61,10 @@ test('each challenge control has a reachable drag and a usable held release wind
       Object.assign(state,{index,step});
       const job=incident(state),{start,end}=lockBand(state);
       const [dx,dy,angle=0]=gestures[job.solution];
-      const hand=driveFor(job),button=driveFor(job);
+      const hand=driveFor(job),button=driveFor(job),grip={};
       advanceDrive(hand,15);
       for(let i=0;i<18;i++){
-        stroke(hand,(i<9?dx:-dx)/18,dy/18,angle/18);
+        dragStroke(hand,grip,(i<9?dx:-dx)/18,dy/18,angle/18);
         driveStep(hand,1/60);
       }
       assert.ok(hand.travel>=start&&hand.travel<=end,job.solution);
@@ -89,6 +89,55 @@ test('a vertical swipe cannot turn a collar or brush the vent',()=>{
     stroke(drive,0,.4,0);
     assert.equal(advanceDrive(drive),seated);
   }
+});
+
+test('small tremors do not advance a held grip and a fresh grip can carry on',()=>{
+  for(const solution of ['Use backup','Reset feed','Boot switch','Tighten clamp','Clear vent']){
+    const hand=driveFor({solution}),grip={};
+    advanceDrive(hand);
+    for(let i=0;i<200;i++){
+      const d=i%2?.009:-.009;
+      dragStroke(hand,grip,d,d,4*d);
+      driveStep(hand,1/60);
+    }
+    assert.ok(hand.travel<.2,solution);
+    const dy=hand.kind==='lift'?-.05:.05;
+    dragStroke(hand,grip,.08,dy,.55);
+    const first=advanceDrive(hand);
+    assert.ok(first>.2,solution);
+    dragStroke(hand,{},.08,dy,.55);
+    assert.ok(advanceDrive(hand)>first,solution);
+  }
+});
+
+const phoneStrokeScale=6.4*34; // 68px grip at 390×844.
+
+test('a four-pixel touch tremor cannot brush the vent, but slow reversals work',()=>{
+  const drive=driveFor({solution:'Clear vent'}),grip={};
+  const seated=advanceDrive(drive);
+  for(let i=0;i<16;i++){
+    dragStroke(drive,grip,(i%2?-4:4)/phoneStrokeScale,0,0);
+    driveStep(drive,1/30);
+  }
+  assert.equal(advanceDrive(drive),seated);
+  for(const sign of [1,-1])for(let i=0;i<30;i++){
+    dragStroke(drive,grip,sign*.005,0,0);
+    driveStep(drive,1/60);
+  }
+  assert.ok(drive.travel>.5&&drive.travel<.7);
+});
+
+test('a fast press released before mint coasts without tripping the automatic stop',()=>{
+  const drive=driveFor({solution:'Boot switch'}),grip={};
+  advanceDrive(drive);
+  for(let i=0;i<3;i++){
+    dragStroke(drive,grip,0,16/phoneStrokeScale,0);
+    driveStep(drive,1/60);
+  }
+  const released=drive.travel,rest=advanceDrive(drive);
+  assert.ok(released<.46&&rest>released&&rest<.87);
+  dragStroke(drive,{},0,.04,0);
+  assert.ok(advanceDrive(drive)>rest);
 });
 
 test('a ratchet catches the same tooth across split and coalesced turns',()=>{

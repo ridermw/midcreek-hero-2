@@ -1,5 +1,6 @@
 import { InstancedMesh, Matrix4, PlaneGeometry, RepeatWrapping, ShaderMaterial, Vector3 } from 'three';
 import { painted, seeded } from './fabrication.mjs';
+import { westSun } from './lighting-layout.mjs';
 
 export const westWall = -7.62;
 const head = 3.91, crown = 4.96;
@@ -226,6 +227,10 @@ const glass = `
     vec3 dusk=mix(horizon,vec3(.21,.33,.47),high);
     vec3 storm=mix(vec3(.48,.72,.83),vec3(.095,.161,.26),high);
     vec3 sky=mix(dusk,storm,rain*(2.-rain))-vec3(.21,.31,.41)*billow;
+    vec3 solar=normalize(vec3(-1.,${westSun[1]},${westSun[2]}));
+    float angle=length(ray-solar);
+    float sun=(1.-smoothstep(.0,.62,evening))*(1.-smoothstep(.0,.35,rain));
+    sky+=sun*vec3(1.,.78,.53)*(.75/(1.+angle*angle*56.)+3.*(1.-smoothstep(.004,.009,angle)));
     vec2 strike=(farAt-vec2(.45,4.56))*vec2(.49,.37);
     sky+=flash*vec3(.4,.45,.53)*(.46+clouds)/(1.+dot(strike,strike));
     vec3 exterior=mix(sky,vec3(.1,.19,.27),ridge.r);

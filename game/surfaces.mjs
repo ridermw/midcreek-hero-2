@@ -1,8 +1,11 @@
 import {
   DataTexture, FloatType, LinearFilter, LinearMipmapLinearFilter, MathUtils, MeshStandardMaterial,
-  PlaneGeometry, RepeatWrapping, RGBAFormat, Vector2, Vector3,
+  PlaneGeometry, RedFormat, RepeatWrapping, RGBAFormat, Vector2, Vector3,
 } from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
+import { unzlibSync } from 'three/addons/libs/fflate.module.js';
+import { floorField, rows } from './lighting-layout.mjs';
+import floorBytes from './floor-light.bin?url&inline';
 import { painted, seeded } from './fabrication.mjs';
 
 // R: patchy wear, G: standard roughness, B: broken paint, A: floor transfers.
@@ -164,6 +167,13 @@ function tileMap(compact) {
 
 export function raisedFloor(scene, renderer, worn, compact) {
   const map = tileMap(compact);
+  const bytes=atob(floorBytes.slice(floorBytes.indexOf(',')+1));
+  const irradiance=unzlibSync(Uint8Array.from(bytes,c=>c.charCodeAt(0)));
+  const {width,height}=floorField;
+  if(irradiance.length!==width*height*rows.length)throw Error('Unexpected floor light layout');
+  const floorLight=new DataTexture(irradiance,width,height*rows.length,RedFormat);
+  floorLight.magFilter=floorLight.minFilter=LinearFilter;
+  floorLight.needsUpdate=true;
   const canReflect = renderer.extensions.has('EXT_color_buffer_float');
   const floor = new Reflector(new PlaneGeometry(48, 48), {
     textureWidth: compact ? 320 : 640, textureHeight: compact ? 320 : 448, multisample: 0,
@@ -179,8 +189,10 @@ export function raisedFloor(scene, renderer, worn, compact) {
   const surface = new MeshStandardMaterial({
     color: 0xd9e2e6, metalness: .042, map, roughnessMap: worn,
   });
+  surface.defines.ACCESS_FLOOR=1;
   surface.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, {
+      floorLight:{value:floorLight},
       mirrorImage: mirror.uniforms.tDiffuse, mirrorPose: mirror.uniforms.textureMatrix,
       boots: { value: footprint }, wetSpot: { value: probe }, cutaway:section,
     });
@@ -252,13 +264,13 @@ export function raisedFloor(scene, renderer, worn, compact) {
         vec2 uv = mirrored.xy/mirrored.w;
         uv += (.003*vec2(grain.r-.5,tracks.r-.5)+slope*.012)*(1.-slick);
         float fresnel = pow(1.-clamp(dot(normal, normalize(vViewPosition)),0.,1.),4.);
-        float dryGloss = (.078+.07*polish+.31*fresnel)*(1.-.53*paint)*(1.-recess);
+        float dryGloss = (.135+.106*polish+.42*fresnel)*(1.-.53*paint)*(1.-recess);
         float gloss = mix(dryGloss,.37+.46*fresnel,slick)*occlusion;
         float blur = mix(clamp(roughnessFactor*4.68,1.6,3.9),.18,slick);
         vec3 bounced = textureLod(mirrorImage, uv, blur).rgb;
         // Compress the dry reflection of the white diffusers, not colored LEDs.
         float glare = max(0.,dot(bounced,vec3(.213,.715,.072))-.85);
-        bounced /= 1.+(.78-.36*polish)*(1.-slick)*glare;
+        bounced /= 1.+(.53-.19*polish)*(1.-slick)*glare;
         outgoingLight = mix(outgoingLight, min(bounced,vec3(4.1)), gloss);
         ` : ''}
         #include <opaque_fragment>`);
@@ -281,6 +293,7 @@ export function raisedFloor(scene, renderer, worn, compact) {
       layers.enable(2);
       layers.enable(4);
       layers.enable(5);
+      layers.enable(6);
       try { refresh.apply(floor,args); } finally { layers.mask=mask; }
       dirty = false;
     }
@@ -404,10 +417,10 @@ export function finishPlant(root, worn, illumination) {
         float work=strip*panel;
         float rim=pow(1.-clamp(dot(normal, normalize(vViewPosition)),0.,1.),3.);
         float reflection=clamp(.105 + rim*.28 + metalnessFactor*.35,.0,.72);
-        vec3 spill=vec3(.006,.042,.087)*row*(.4+strip)*(.93+.51*normWorld.z);
+        vec3 spill=vec3(.01,.017,.024)*row*(.4+strip)*(.93+.51*normWorld.z);
         outgoingLight*=mix(1., .70+.26*work+.16*panel, aisleLight.y);
         outgoingLight+=aisleLight.x*(spill*(reflection+diffuseColor.rgb)
-          +vec3(.57,.62,.63)*work*max(0.,normWorld.y*.46+normWorld.z*.51)*diffuseColor.rgb);
+          +vec3(.37,.387,.409)*work*max(0.,normWorld.y*.46+normWorld.z*.51)*diffuseColor.rgb);
         #include <opaque_fragment>`);
     };
   });

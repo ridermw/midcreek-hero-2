@@ -3,6 +3,7 @@ import {
   LinearFilter, MathUtils, Matrix4, MeshBasicMaterial, Shape,
 } from 'three';
 import { fabricate } from './fabrication.mjs';
+import { fittingHeight, rows, runs, tubeColor } from './lighting-layout.mjs';
 
 const west = -7.6, east = 9.8, span = east - west, mid = (east + west) / 2;
 const frames = [-6.4, -3.2, 0, 3.2, 6.4, 9.6];
@@ -161,28 +162,25 @@ function sampling(f) {
 
 function strips(group, f) {
   // Probe plane 2.82 m above the rack centre, in linear HDR (surfaces.mjs).
-  const cool = new Color(8.2, 9.8884, 11.128), warm = new Color(9.81, 9.8542, 9.8471);
   const battery = new Color(2.1, .86, .22), alarm = new Color(2.7, .23, .052);
   const lamps = new InstancedMesh(new BoxGeometry(), new MeshBasicMaterial(), 60);
   const matrix = new Matrix4(), tubes = [];
   for (let row = -2; row <= 2; row++) {
-    const z = 2.32 * row;
+    const z = rows[row+2];
     f.box(mid, 4.097, z, span, .112, .129, slate);
     const back = row === -2;
     for (const x of back ? [-6,-4,-2,0,2,4,6,8] : frames) {
       hanger(f, x, z, 4.15, back ? 4.386 : 5.31);
     }
-    for (let run = 0; run < 6; run++) {
-      const start = -9.6 + 3.28 * run;
-      const a = Math.max(west + .14, start), b = Math.min(9.5, start + 3.06);
+    for (const [run,[a,b]] of runs.entries()) {
       const x = (a + b) / 2, length = b - a;
       f.box(x, 4.005, z, length + .102, .099, .391, porcelain);
       f.box(x, 3.954, z, length + .05, .027, .359, black, f.matte);
       for (const side of [-1,1]) {
         f.box(x + side * (length / 2 + .025), 3.981, z, .05, .12, .408, steel);
         f.box(x, 3.945, z + side * .186, length, .045, .018, steel, f.metal);
-        const v = z + side * .082, white = v < 0 ? cool : warm;
-        lamps.setMatrixAt(tubes.length, matrix.makeScale(length,.028,.156).setPosition(x,3.934,v));
+        const v = z + side * .082, white = new Color(...tubeColor(row,run,side));
+        lamps.setMatrixAt(tubes.length, matrix.makeScale(length,.028,.156).setPosition(x,fittingHeight,v));
         lamps.setColorAt(tubes.length, white);
         tubes.push({x, white, color:white.clone(), bank:x < -.8 ? 0 : x < 4 ? 1 : 2,
           primary:side < 0, backup:side > 0 && (row + run) % 2 === 0,

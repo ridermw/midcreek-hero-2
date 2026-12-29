@@ -58,42 +58,39 @@ function pool(parent, tyre) {
   mesh.frustumCulled = mesh.visible = false;
   mesh.renderOrder = -1;
   parent.add(mesh);
-  const age = new Float32Array(capacity), water = new Float32Array(capacity);
   const matrix = new T.Matrix4(), size = new T.Vector3();
-  let next = 0;
-  mesh.count = 0;
+  const key=tyre?'tyreMarks':'footMarks';
+  let loaded;
 
-  function clear() {
-    next = mesh.count = 0;
-    mesh.visible = false;
-  }
-
-  function stamp(x, z, angle, wet, scale = 1) {
+  // Share completed tracks with the recorder. Age is measured from the
+  // contact time, not from how long a replay has been on screen.
+  function stamp(state,time,x,z,angle,wet,scale=1) {
     if (wet < .06) return;
-    matrix.makeRotationY(angle).scale(size.set(scale, 1, scale)).setPosition(x, .009, z);
-    mesh.setMatrixAt(next, matrix);
-    mesh.instanceMatrix.needsUpdate = true;
-    age[next] = 0;
-    water[next] = wet*(tyre ? .82+.18*sin(next*17) : 1);
-    mesh.count = max(mesh.count, next+1);
-    next = (next+1)%capacity;
+    const marks=state[key]?.slice(1-capacity)??[];
+    marks.push(Object.freeze({x,z,angle,scale,time,wet:tyre?wet*(.82+.18*sin(z*17+x*31)):wet}));
+    state[key]=Object.freeze(marks);
   }
 
-  function fade(dt) {
-    if (!mesh.count) return;
-    let live = false;
-    for (let i = 0; i < mesh.count; i++) {
-      const t = age[i] += dt;
-      const dry = smoothstep(t, 1.4, tyre ? 7 : 10);
-      colors.setXYZW(i, 1, 1, 1, water[i]*smoothstep(t, 0, .14)*(1-dry));
-      if (dry < 1) live = true;
+  function show(state,time) {
+    const marks=state[key],life=tyre?7:10;
+    mesh.visible=!!marks&&!state.reduced&&time-marks.at(-1).time<life;
+    if(!mesh.visible)return;
+    mesh.count=marks.length;
+    for(let i=0;i<marks.length;i++){
+      const mark=marks[i];
+      if(loaded!==marks){
+        matrix.makeRotationY(mark.angle).scale(size.set(mark.scale,1,mark.scale)).setPosition(mark.x,.009,mark.z);
+        mesh.setMatrixAt(i,matrix);
+      }
+      const age=time-mark.time;
+      const damp=mark.wet*smoothstep(age,0,.14)*(1-smoothstep(age,1.4,life));
+      colors.setXYZW(i,1,1,1,damp);
     }
-    if (live) {
-      colors.needsUpdate = true;
-      mesh.visible = true;
-    } else clear();
+    if(loaded!==marks)mesh.instanceMatrix.needsUpdate=true;
+    loaded=marks;
+    colors.needsUpdate=true;
   }
-  return { stamp, fade, clear };
+  return { stamp, show };
 }
 
 // The three lobes of the coolant film in incidents.mjs. The fitted seal
@@ -124,12 +121,11 @@ export function createTracks(parent) {
     return matrix.multiplyMatrices(inverse, node.matrixWorld);
   }
 
-  function update(state, job, time, dt, disturb) {
+  function advance(state, job, time, dt, disturb) {
     if (shift !== state || time < lastTime || state.reduced) {
       shift = state;
       lastTime = time-dt;
-      soles.clear();
-      tread.clear();
+      state.footMarks=state.tyreMarks=null;
       boots ??= parts('Boot');
       wheels ??= parts('Tyre');
       for (const foot of boots) { foot.wet = 0; foot.down = false; }
@@ -160,7 +156,7 @@ export function createTracks(parent) {
         fresh = max(fresh, pickup(state, job, foot.x, foot.z));
         if (walking && !foot.down) {
           const angle = atan2(toe.x-heel.x, toe.z-heel.z);
-          soles.stamp(foot.x, foot.z, angle, max(fresh, foot.wet), toe.distanceTo(heel)/.252);
+          soles.stamp(state,time,foot.x, foot.z, angle, max(fresh, foot.wet), toe.distanceTo(heel)/.252);
           foot.wet = max(0, foot.wet-.25);
         }
         foot.down = true;
@@ -194,14 +190,17 @@ export function createTracks(parent) {
           const gap = hypot(x-foot.x, z-foot.z);
           wheel.wet = max(wheel.wet, .76*foot.wet*(1-smoothstep(gap, .22, .56)));
         }
-        tread.stamp(x, z, atan2(dx, dz), wheel.wet);
+        tread.stamp(state,time,x, z, atan2(dx, dz), wheel.wet);
         wheel.wet = max(0, wheel.wet-.052);
         wheel.x += sx;
         wheel.z += sz;
       }
     }
-    soles.fade(dt);
-    tread.fade(dt);
+  }
+  function update(state,job,time,dt,disturb) {
+    if(!state.replaying)advance(state,job,time,dt,disturb);
+    soles.show(state,time);
+    tread.show(state,time);
   }
   return { update };
 }

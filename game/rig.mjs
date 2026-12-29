@@ -30,16 +30,20 @@ const surface = new T.MeshStandardMaterial({
 });
 // The swatch U is constant within each part. Anchor the weave and wear to the
 // local cut of the fabric so it travels with the arm, not the camera.
-surface.onBeforeCompile=shader=>{
-  shader.vertexShader='varying vec4 grainAt; varying float textile;\n'+shader.vertexShader
+surface.onBeforeCompile=function(shader) {
+  shader.uniforms.regard={value:this.userData.regard??v()};
+  shader.vertexShader='varying vec4 grainAt; varying float textile; uniform vec3 regard;\n'+shader.vertexShader
     .replace('#include <begin_vertex>',`
       #include <begin_vertex>
       textile=floor(uv.x*${finishes.length}.);
-      grainAt=vec4(position,uv.y);
+      // On the eye mesh V holds each lid's signed travel to the closed arc.
+      transformed.y+=regard.z*uv.y;
+      grainAt=vec4(transformed,uv.y);
     `);
   shader.fragmentShader=`
     varying vec4 grainAt;
     varying float textile;
+    uniform vec3 regard;
     float fiberHash(vec2 n){
       vec3 f=fract(vec3(n.xyx)*vec3(.1031,.1467,.11369));
       f+=dot(f,f.yzx+31.71);
@@ -67,13 +71,35 @@ surface.onBeforeCompile=shader=>{
       float crease=cloth*(.09*seam-.26*valley);
       float drape=(rubbed-.54)*.17+fleck*.27+.09*weave+crease;
       float glint=0.;
+      float relief=0.;
+      float nap=0.;
       if(textile<5.5) {
         diffuseColor.rgb*=1.+drape*(.17+.8*cloth+.4*leather);
         diffuseColor.rgb*=1.-(.07+cloth*.12+leather*.19)*pow(1.-dirt,2.);
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.205,.163,.106),
           smoothstep(.7,.86,dirt)*(.066*cloth+.175*leather));
         float scuff=leather*grainAt.w*smoothstep(.52,.81,rubbed+.22*fleck);
-        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.59,.33,.145),.47*scuff);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.59,.33,.145),.41*scuff);
+        if(leather>.5 && grainAt.w>0.) {
+          // Crushed grain and shallow wrinkles where the leather pulls
+          // across the knuckles. The wear mask follows the cut of the glove.
+          float tension=grainAt.y+grainAt.x*.36+.005*rubbed+.0013*fleck;
+          float wrinkle=smoothstep(.74,1.,cos(tension*921.))*(1.-rubbed);
+          float napGrain=clothNoise(pattern*865.)-.5;
+          nap=grainAt.w;
+          diffuseColor.rgb*=.95+nap*(.25*fleck+.23*napGrain-.35*wrinkle);
+          relief=nap*(.063*napGrain+.043*fleck-.074*wrinkle);
+        }
+        if(abs(textile-4.)<.5 && grainAt.w<-.5) {
+          // The knit is measured in the unbent cuff, not in world space.
+          float rib=atan(grainAt.x,grainAt.z)*96.;
+          float row=(grainAt.w+1.)*2920.;
+          float knit=sin(rib+.7*sin(row))*(1.-smoothstep(1.4,4.,fwidth(rib)));
+          float yarn=cos(row)*(1.-smoothstep(1.4,4.,fwidth(row)));
+          nap=.83;
+          diffuseColor.rgb*=1.+.16*knit+.084*yarn+.29*fleck;
+          relief=.039*knit+.022*yarn;
+        }
       } else if(textile<6.5) {
         // Follow the circumference of the jaw or the narrower forearm.
         float forearm=1.-step(0.,grainAt.w);
@@ -81,32 +107,55 @@ surface.onBeforeCompile=shader=>{
         vec2 pores=skin*990.;
         float grain=clothNoise(pores)-.5;
         float detail=1.-smoothstep(.3,1.2,length(fwidth(pores)));
-        diffuseColor.rgb*=1.+.036*fleck+detail*(.12+.33*abs(grainAt.w))*grain;
+        diffuseColor.rgb*=1.+.054*fleck+detail*(.14+.24*abs(grainAt.w))*grain;
+        relief=.042*grain*detail;
         if(forearm>.5) {
-          float speck=smoothstep(.84,.97,clothNoise(skin*383.));
-          diffuseColor.rgb*=1.-speck*vec3(.11,.16,.19);
+          float warmth=clothNoise(skin*62.)-.5;
+          float speck=smoothstep(.84,.99,clothNoise(skin*412.));
+          float vessel=skin.x+.006*sin(skin.y*44.)+.0013*warmth+.0003*fleck;
+          float vein=1.-smoothstep(.0004,.004,min(abs(vessel-.012),abs(vessel-.042+.07*skin.y)));
+          vein*=smoothstep(.083,.143,-skin.y)*(1.-smoothstep(.189,.218,-skin.y));
+          // Sparse, fine hair. Fade out before the strand width drops below a pixel.
+          vec2 field=vec2(skin.x+skin.y*.34,skin.y)*vec2(435.,162.);
+          float seed=fiberHash(floor(field));
+          vec2 uv=fract(field)-.5;
+          float curl=.21*uv.y*uv.y+uv.y*(seed-.76);
+          float hair=1.-smoothstep(.008,.112,abs(uv.x+curl+.97*(seed-.81)));
+          hair*=smoothstep(.62,.88,seed)*(1.-smoothstep(.04,.42,abs(uv.y)));
+          hair*=1.-smoothstep(.14,.66,length(fwidth(field)));
+          diffuseColor.rgb*=vec3(.89,.96,1.)+vec3(.074,.142,.17)*warmth+
+            vec3(.051,.089,.112)*(rubbed-.5)-vec3(.15,.21,.25)*speck-
+            vec3(.126,.05,.025)*vein-.234*hair;
         }
       } else if(textile<7.5) {
         float strand=grainAt.w*1960.+sin(grainAt.y*67.);
         float detail=1.-smoothstep(.55,3.,fwidth(strand));
         diffuseColor.rgb*=1.+detail*(.24*sin(strand)+.19*sin(strand*.53))+.28*fleck;
       } else {
-        vec2 eye=vec2(abs(grainAt.x)-.0324,grainAt.y-.0003);
+        vec2 eye=vec2(grainAt.x-sign(grainAt.x)*.0324,grainAt.y-.0003)-regard.xy;
         float r=length(eye), blur=clamp(fwidth(r),.00012,.002);
-        vec3 iris=mix(vec3(.15,.066,.025),vec3(.033,.017,.011),smoothstep(.004,.0054,r));
-        iris=mix(vec3(.009,.008,.006),iris,smoothstep(.0022-blur,.0022+blur,r));
+        vec3 iris=mix(vec3(.215,.102,.04),vec3(.033,.017,.011),smoothstep(.0033,.0053,r));
+        iris*=.99+.32*fleck-36.*eye.y;
+        iris=mix(vec3(.009,.008,.006),iris,smoothstep(.0025-blur,.0025+blur,r));
         diffuseColor.rgb*=mix(iris,vec3(1.),smoothstep(.0055-blur,.0055+blur,r));
-        eye.x*=sign(grainAt.x);
-        glint=1.-smoothstep(.0009-blur,.0009+blur,length(eye-vec2(.0016,.002)));
+        glint=1.-smoothstep(.0008-blur,.0008+blur,length(eye-vec2(.0016,.0019)));
       }
     `).replace('#include <roughnessmap_fragment>',`
       #include <roughnessmap_fragment>
-      roughnessFactor=clamp(roughnessFactor+.115*fleck+.12*(rubbed-.46),.14,.98);
+      roughnessFactor=clamp(roughnessFactor+.115*fleck+.12*(rubbed-.46)+.17*nap,.14,.98);
+    `).replace('#include <normal_fragment_maps>',`
+      #include <normal_fragment_maps>
+      vec3 slope=vec3(dFdx(relief),dFdy(relief),0.);
+      normal=normalize(normal-slope+normal*dot(slope,normal));
     `).replace('#include <opaque_fragment>',`
       float grazing=1.-max(0.,dot(normal, normalize(vViewPosition)));
       outgoingLight+=pow(grazing,3.5)*(.083*cloth+.029*leather)*vec3(.69,.74,.77);
       outgoingLight+=diffuseColor.rgb*tape*(.16+.21*rubbed);
-      if(abs(textile-6.)<.5) outgoingLight+=reflectedLight.indirectDiffuse*vec3(.32,.16,.11);
+      if(abs(textile-6.)<.5) {
+        vec3 wrap=vec3(.24,.145,.104)+vec3(.4,.17,.08)*grazing*grazing;
+        outgoingLight+=reflectedLight.indirectDiffuse*wrap;
+      }
+      outgoingLight+=nap*pow(grazing,3.)*vec3(.033,.024,.016);
       if(abs(textile-7.)<.5) outgoingLight+=pow(grazing,3.)*vec3(.033,.021,.015);
       outgoingLight+=glint*.62;
       #include <opaque_fragment>`);
@@ -382,20 +431,28 @@ function boot(p) {
 
 // Slant the cut at a fold, pinch one side and let out the opposite side.
 // The raised outseam uses the same cut points, even through the gathers.
-function tailored(p,c,s,cut,start,end) {
-  const rings=cut.map(([y,w,d,z=0,fold=0,tone=1,shift=0])=>samples(16,i=>{
+function clothCut(s,cut) {
+  return cut.map(([y,w,d,z=0,fold=0,tone=1,shift=0])=>samples(16,i=>{
     const a=i*tau/16;
     const bias=.62*sin(a+s*.68)+.34*cos(2*a-.5);
     const pinch=fold*(.23*cos(3*a+y*8)+.14*sin(5*a+s*.76));
     return [s*shift+(w+pinch)*sin(a),y+fold*bias,z+(d+pinch)*cos(a),
       tone*(.98+.048*sin(a*4+.58)+pinch*14)];
   }));
-  p.panel(c,rings,true,true);
-  p.panel(c,rings.slice(start,end).map(row=>{
+}
+
+function outseam(p,c,s,rows) {
+  p.panel(c,rows.map(row=>{
     const [x,y,z,t]=row[s>0?4:12];
     return [[x+s*.0004,y,z+s*.005,.55*t],[x+s*.0021,y,z+s*.002,1.55*t],
       [x+s*.001,y,z-s*.001,.49*t],[x+s*.0003,y,z-s*.004,1.17*t]];
   }));
+}
+
+function tailored(p,c,s,cut,start,end) {
+  const rings=clothCut(s,cut);
+  p.panel(c,rings,true,true);
+  outseam(p,c,s,rings.slice(start,end));
   return rings;
 }
 
@@ -407,15 +464,14 @@ function topstitch(p,ring) {
   });
 }
 
-// The solver gives both bones the same X axis. Rotate just the bend loops
-// through a fraction of that hinge angle, from the distal to the proximal
-// bone. Both the surface and its shadow stay continuous without another mesh.
+// The solver gives both bones the same X axis. Only the last rings of the
+// panel move with the proximal bone, so weight and upload just those rings.
 function hingedPanel(p,c,rows,weights,wrap=false) {
   const start=p.pieces.reduce((count,g)=>count+g.attributes.position.count,0);
   p.panel(c,rows,wrap,wrap);
   const {position:base,normal:direction}=p.pieces.at(-1).attributes;
   const stride=rows[0].length*3;
-  const first=weights.findIndex(Boolean);
+  const first=rows.length-weights.length;
   let previous;
   return (mesh,angle)=>{
     if(previous===angle)return;
@@ -432,8 +488,8 @@ function hingedPanel(p,c,rows,weights,wrap=false) {
       normal.setUsage(T.DynamicDrawUsage);
     }
     previous=angle;
-    for(let j=first;j<weights.length;j++) {
-      const a=weights[j]*angle, u=cos(a), w=sin(a);
+    for(let j=first;j<rows.length;j++) {
+      const a=weights[j-first]*angle, u=cos(a), w=sin(a);
       for(let k=j*stride+1;k<(j+1)*stride;k+=3) {
         const i=start*3+k;
         const y=base.array[k], z=base.array[k+1];
@@ -446,7 +502,7 @@ function hingedPanel(p,c,rows,weights,wrap=false) {
     }
     for(const attr of [position,normal]) {
       attr.clearUpdateRanges();
-      attr.addUpdateRange(start*3+first*stride,stride*(weights.length-first));
+      attr.addUpdateRange(start*3+first*stride,stride*weights.length);
       attr.needsUpdate=true;
     }
   };
@@ -488,7 +544,7 @@ function leg(parent,s) {
     fit=hingedPanel(p,0x2b415a,pad.map(([y,w,d,tint])=>samples(11,i=>{
       const u=i/5-1, edge=1-.14*u**8;
       return [w*edge*sin(1.25*u),y*(1-.27*u*u),d*edge*cos(1.25*u),tint];
-    })),[0,.02,.055,.08,.14,.31,.65,.84,.9,.97,1]);
+    })),[.02,.055,.08,.14,.31,.65,.84,.9,.97,1]);
   });
   return { s,upper,lower,bend:angle=>fit(lower,angle),
     boot:part(parent,'Boot',boot),plant:v(),from:v(),pitch:0,lift:0 };
@@ -536,9 +592,11 @@ function relief(x,[y,w,front,bridge=0],jo) {
   const chin=(jo?0:3.3)*falloff(y+93,10)*falloff(x,23);
   const z=side+curve*(front-side+11*cheek-3.4*socket+5.6*brow+chin+muzzle+
     3.1*upper+3.6*lower-.8*line+nose);
-  const shade=(1-.28*socket-.13*ease(9,28,y)-.21*(1-curve))*
+  const lowerLid=falloff(a-35,14)*falloff(y+13+.08*(a-35),3.6);
+  const smileFold=falloff(a-16+.37*(y+46),3.5)*falloff(y+58,12);
+  const shade=(1-.33*socket-.17*ease(9,28,y)-.21*(1-curve)-.14*lowerLid-.081*smileFold)*
     (1-.73*line-.83*nostril-.18*upper-.12*falloff(y+50,3)*falloff(x,15));
-  const flush=.14*cheek+.09*tip*falloff(x,15)+.5*upper+.35*lower;
+  const flush=.21*cheek+.12*tip*falloff(x,15)+.53*upper+.39*lower;
   const stubble=jo?0:.32*ease(45,84,-y+a*.19)*(1-.9*lip*falloff(y+64,8));
   return [x*.001,(y+smile)*.001,z*.001,
     [shade*(1-stubble),shade*(1-flush-.64*stubble),shade*(1-.65*flush-.47*stubble)],
@@ -567,7 +625,7 @@ function face(p,jo) {
     const arch=[[12,12,1.7],[17,13,4.7],[27,15,5],[37,16,4.4],[45,16,3.7],[54,13,2.3],[60,10,.5]];
     if(s<0)arch.reverse();
     p.panel(umber,[-.5,.5].map(edge=>arch.map(([x,h,w])=>{
-      const y=h+edge*w*(jo?.9:1.26)+(jo?.5:0);
+      const y=h+edge*w*(jo?.9:1.26)+(jo?.5:0)+s*.63*falloff(x-32,21);
       return [s*x*.001,y*.001,eyeDepth(x,y)+.0016,edge>0?1.22:.6,x*.001];
     })));
     const fold=[[.8,1.9,.82],[3.4,2.55,.87],[5.5,.94,.49],[6.7,.35,.81]];
@@ -592,10 +650,12 @@ function eyePanel(p) {
   for(const s of sides) {
     const lid=(t,edge=0)=>samples(13,i=>{
       const u=s*(i/6-1), span=1-.987*u*u, x=33+15*u;
-      const y=.7*u+span*lerp(-3.7,4.9,t)+edge;
-      const z=eyeDepth(x,y-5.6)+.0006+span*(.0021+.005*t*(1-t));
-      const tone=(.51+.39*span)*(1-.42*t*t);
-      return [s*x*.001,y*.001,z,[tone,tone*(.84+.16*span),tone*.92]];
+      const y=.7*u+span*lerp(-3.3+.54*u,4.7-.6*u,t)+edge;
+      const z=eyeDepth(x,y-5.6)+.0008+span*(.0021+.005*t*(1-t));
+      const tone=(.39+.53*span)*(1-.55*t*t);
+      const corner=.22*falloff(u+.89,.22);
+      const toLid=.7*u-1.47*span+edge-y;
+      return [s*x*.001,y*.001,z,[tone,tone*(.91+.09*span-corner),tone*(.94-corner)],.001*toLid];
     });
     p.panel([0xf6e7d6,8],[0,.35,.68,1].map(t=>lid(t)));
     p.panel(umber,[lid(1),lid(1,1.5)]);
@@ -667,40 +727,78 @@ function hair(p) {
   p.bar(amber,.034,[0,.005,-.016],[0,.002,-.034],12);
 }
 
+const visorSeat=v(0,.019,.048);
+
 function head(parent) {
   const node = group(parent,'Head');
-  const faces = [false,true].map(jo => part(node,jo?'Jo':'Max',p=>face(p,jo)));
-  const eyes = part(node,'Eyes',eyePanel,false);
+  // Turn the visible head about the optical centre. Looking at a rack
+  // must not add a second camera movement to the operator's view.
+  const pivot=group(node,'Attention');
+  pivot.position.copy(visorSeat);
+  const frame=group(pivot,'Skull');
+  frame.position.copy(visorSeat).negate();
+  const faces = [false,true].map(jo => part(frame,jo?'Jo':'Max',p=>face(p,jo)));
+  const eyeSurface=surface.clone();
+  eyeSurface.onBeforeCompile=surface.onBeforeCompile;
+  const regard=v();
+  eyeSurface.userData.regard=regard;
+  const eyes = part(frame,'Eyes',eyePanel,false,eyeSurface);
   eyes.position.y=-.0056;
-  part(node,'Safety glasses',p=>{
+  part(frame,'Safety glasses',p=>{
     for (const s of sides) {
       const lens=s<0?lensEdge.slice().reverse():lensEdge;
       p.panel(0x91cde3,[0,.5,1].map(t=>lens.map(([x,top,base])=>lensAt(s,x,lerp(base,top,t)))));
     }
   },false,new T.MeshStandardMaterial({vertexColors:true,transparent:true,
     opacity:.19,roughness:.16,metalness:.27,depthWrite:false}));
-  part(node,'Hard hat and hearing protection',helmet);
-  const tail = part(node,'Ponytail',hair);
+  part(frame,'Hard hat and hearing protection',helmet);
+  const tail = part(frame,'Ponytail',hair);
   tail.position.set(0,-.033,-.09);
-  return {node,faces,eyes,tail};
+  return {node,faces,tail,pivot,regard};
+}
+
+// The eyes acquire the callout before the chin follows. Keep both angles
+// small on a cross-aisle turn and let the existing watch check take priority.
+function attend(head,focus,beat,walk,progress,service,check,reduced,smooth) {
+  const range=hypot(focus.x,focus.z);
+  const glance=ease(.21,.46,beat)*(1-ease(1.98,2.34,beat))+
+    ease(4.56,4.91,beat)*(1-ease(6.47,7.16,beat));
+  const weight=service?.37:walk?.28+.72*ease(.49,.91,progress):glance;
+  const interest=reduced?0:weight*(1-check)*ease(-.78,.14,focus.z/max(range,.01));
+  const side=clamp(turn(atan2(focus.x,focus.z)-head.node.rotation.y),-.52,.52);
+  const dip=clamp(atan2(-focus.y,range)-head.node.rotation.x,-.21,.29);
+  const yaw=side*interest, pitch=dip*interest;
+  const turnTo=head.pivot.rotation;
+  turnTo.set(smooth(turnTo.x,pitch*.39,7),smooth(turnTo.y,yaw*.45,8),
+    smooth(turnTo.z,-yaw*.062,6),'YXZ');
+  const shift=clamp(yaw-turnTo.y,-.27,.27);
+  const lift=clamp(turnTo.x-pitch,-.13,.13);
+  const closing=beat-(beat<2?.78:beat<5.24?3.97:7.13);
+  const blink=reduced?0:1-ease(0,closing<0?.058:.114,Math.abs(closing));
+  head.regard.set(smooth(head.regard.x,shift*.0105,29),smooth(head.regard.y,lift*.008,27),
+    lerp(.063*interest,1,blink));
 }
 
 // The inner lip sits on the forearm, while the other end follows the palm.
 // Bend the intervening knit without copying the forearm's axial roll.
-function wristSeal(p) {
+function wristSeal(p,s) {
   const rows=[
-    [-.029,.031,.02,0x161d20],[-.027,.037,.025,0x20252b],[-.024,.039,.027,0x45484c],
-    [-.02,.039,.027,0x202832],[-.018,.039,.028,0xf4b244],[-.014,.039,.028,0xe39a28],
-    [-.013,.038,.028,0x1b2229],[-.002,.038,.03,0x313940],[.004,.037,.031,0x20282e],
-    [.016,.036,.032,0x29323b],[.021,.036,.033,0x161c25],[.025,.038,.035,0x38414c],
-    [.03,.036,.034,0x293039],[.03,.023,.019,0x101922],
+    [-.029,.031,.02,0x161d20],[-.027,.037,.025,0x20252b],[-.024,.039,.027,0x555451],
+    [-.02,.039,.027,0x25262a],[-.018,.039,.028,0xe4a74b],[-.015,.039,.028,0xd58a35],
+    [-.013,.037,.028,0x211f1f],[-.009,.036,.027,0x43464a],[-.004,.035,.028,0x2e3339],
+    [.001,.036,.03,0x3b4044],[.008,.036,.031,0x414348],[.011,.035,.03,0x232526],
+    [.017,.034,.03,0x363b3c],[.021,.033,.03,0x1b2124],[.024,.034,.031,0x555456],
+    [.029,.033,.03,0x323439],[.03,.023,.019,0x121618],
   ];
-  const n=14;
+  const n=16;
   p.panel([0xffffff,4],rows.map(([y,w,d,rgb])=>{
     const color=new T.Color(rgb).toArray();
     return samples(n,i=>{
-      const a=i*tau/n, tone=1+.09*sin(3*a+.4);
-      return [w*sin(a),y+.001*sin(a),d*cos(a),color.map(v=>v*tone)];
+      const a=i*tau/n, knit=falloff(y-.005,.021);
+      const pack=knit*(.65*sin(4*a+145*y)+.35*sin(3*a-95*y));
+      const tone=1+.18*pack+.07*sin(3*a+.4);
+      const height=y+.0036*s*sin(a+.8)+.0026*knit*cos(2*a+61*y);
+      return [(w+.0022*pack)*sin(a),height,(d+.002*pack)*cos(a),color.map(v=>v*tone),y-1];
     });
   }),true,true);
   const {position:base,normal:direction}=p.pieces[0].attributes;
@@ -719,7 +817,7 @@ function wristSeal(p) {
     tilt.setFromUnitVectors(up,axis);
     const {position,normal}=hand.geometry.attributes;
     for(let j=first;j<rows.length;j++) {
-      const t=weights[j], fit=covered ? 1+.21*t : 1;
+      const t=weights[j], fit=covered ? 1+.32*t : 1;
       bend.identity().slerp(tilt,t);
       const m=matrix.makeRotationFromQuaternion(bend).elements;
       for(let i=3*n*j;i<3*n*(j+1);i+=3) {
@@ -741,35 +839,41 @@ function wristSeal(p) {
   };
 }
 
-const buckskin=leather(0xb27840), gripPad=leather(0x563723), thread=0xd0a369;
-function handBack(p) {
+const buckskin=leather(0xab7340), gripPad=leather(0x603d26), thread=0xc19761;
+function handBack(p,s) {
   const palm=[[-.086,.034,.013,.73],[-.08,.042,.018,.88],[-.07,.044,.021,1.03],
     [-.058,.044,.022,1],[-.047,.042,.023,.87],[-.043,.041,.022,1.04],
-    [-.033,.038,.023,1.09],[-.023,.035,.022,.8],[-.013,.032,.021,.62]];
+    [-.039,.04,.021,.74],[-.033,.038,.023,1.11],[-.023,.035,.022,.68],[-.013,.032,.021,.52]];
   p.panel(buckskin,palm.map(([y,w,d,t])=>samples(16,i=>{
     const a=tau*i/16, curve=x=>Math.sign(x)*Math.abs(x)**.82;
-    const wear=falloff(y+.066,.024)*(.42+.56*sin(a)**2);
-    return [w*curve(sin(a)),y+.0015*sin(2*a),d*curve(cos(a)),t*(1+.11*sin(3*a+y*50)),wear];
+    const wear=falloff(y+.058,.032)*(.44+.57*sin(a)**2);
+    const drape=falloff(y+.039,.013);
+    const pinch=.0017*sin(4*a+s*y*206)*drape;
+    return [(w+pinch)*curve(sin(a)),y+.0015*sin(2*a)+s*.003*curve(sin(a))*drape,
+      (d+pinch)*curve(cos(a)),t*(1+.12*sin(3*a+y*50)),wear];
   })),true,true);
-  const arch=(x,y,h,tint)=>[x,y,.009*(x/.042)**2-.022-h,tint];
-  const welt=[[-.081,.032,-.004,.59],[-.077,.038,.002,1.03],
-    [-.057,.038,.003,1.16],[-.05,.035,.002,.84],[-.047,.029,-.002,.62]];
+  const arch=(x,y,h,tint)=>[x,y+.0028*(x/.036)**2-s*x*.045,
+    .009*(x/.042)**2-.023-h,tint,.76];
+  const welt=[[-.083,.032,-.004,.59],[-.079,.037,.002,1.12],[-.072,.039,.003,.86],
+    [-.057,.038,.003,1.11],[-.05,.035,.002,.84],[-.047,.029,-.002,.62]];
   p.panel(gripPad,welt.map(([y,w,h,t])=>samples(11,i=>arch((1-i/5)*w,y,h,t))));
   // Four split guards on a curved leather welt, with polished shoulders.
+  const guard=[[-.079,.004,.001,.47],[-.075,.007,.005,1.13],[-.07,.0082,.006,1.34],
+    [-.067,.008,.005,.71],[-.064,.0079,.0054,1.17],[-.057,.007,.0046,.91],[-.053,.004,.002,.55]];
   for(const x of [-.0267,-.0089,.0089,.0267]) {
-    const guard=[[-.076,.005,.001,.54],[-.073,.0078,.005,.96],[-.068,.008,.007,1.84],
-      [-.056,.0075,.006,.9],[-.053,.005,.002,.67]];
-    p.panel([0x424449,4],guard.map(([y,w,h,t])=>samples(5,i=>{
+    const size=1-.11*(x/.028)**2+.034*s*x/.028;
+    p.panel([0x454544,4],guard.map(([y,w,h,t])=>samples(5,i=>{
       const u=1-i/2;
-      return arch(x+w*u,y-.001*(1-u*u),h-.004*u**4,t*(1-.29*u*u));
+      return arch(x+w*u*size+s*.076*(y+.066),-.066+(y+.066)*size-.001*(1-u*u),
+        h-.003*u**4,t*(1-.29*u*u));
     })));
   }
   for(let i=0;i<10;i++) {
-    const x=.031-i*.0065;
-    p.panel(thread,[-.0517,-.0506].map(y=>[x,x-.0043].map(u=>arch(u,y,.0027))));
+    const x=.029-i*.0061;
+    p.panel(thread,[-.0521,-.0509].map(y=>[x,x-.004].map(u=>arch(u,y,.0033))));
   }
   for(const side of sides) {
-    const welt=[[-.079,.042],[-.068,.044],[-.056,.044],[-.045,.042],[-.034,.039],[-.021,.035]];
+    const welt=[[-.079,.042],[-.068,.044],[-.056,.044],[-.045,.042],[-.034,.04],[-.021,.035]];
     p.panel(hide,welt.map(([y,w])=>[-.004,0,.004].map(z=>
       [side*(w+.0008-.24*Math.abs(z)),y,.003-side*z,1,.55])));
     for(let i=1;i<welt.length;i++) {
@@ -778,13 +882,19 @@ function handBack(p) {
         [side*(lerp(w,r,t)+.0011),lerp(y,end,t),.003-k*side*.00063])));
     }
   }
+  // Thumb gusset follows the fleshy heel of the palm, not a flat inset.
+  const gusset=[[-.062,.043,.014],[-.05,.044,.012],[-.036,.043,.009],[-.024,.038,.006]];
+  p.panel(gripPad,gusset.map(([y,w,d])=>samples(5,i=>{
+    const t=s>0?i/4:1-i/4, a=lerp(1.46,2.13,t);
+    return [s*w*sin(a),y+.006*t,d*cos(a)-.005*t,.82+.19*sin(t*PI),.6];
+  })));
 }
 
 function glove(parent,s) {
   let seal;
   const hand=part(parent,'Glove',p=>{
-    seal=wristSeal(p);
-    handBack(p);
+    seal=wristSeal(p,s);
+    handBack(p,s);
   });
   hand.geometry.boundingSphere=new T.Sphere(v(0,-.013),.096);
   for(const attr of ['position','normal'])hand.geometry.attributes[attr].setUsage(T.DynamicDrawUsage);
@@ -880,37 +990,46 @@ function sleeve(parent,s) {
   const fits=[];
   const forearms = [
     part(lower,'Long sleeve',p=>{
-      const rings=tailored(p,navy,s,[[-.235,.035,.036,0,0,.72],[-.229,.039,.04,0,-.001,1.17],
-        [-.22,.04,.041,0,-.001,1.25],[-.209,.044,.045,0,-.002,1.06],
+      // Sew the bend into the forearm instead of intersecting two capped
+      // tubes. The diagonal gathers fan out from the inside of the elbow.
+      const rings=clothCut(s,[[-.235,.029,.028,0,0,.72],[-.224,.034,.033,0,-.001,1.17],
+        [-.216,.039,.038,0,-.001,1.25],[-.209,.044,.045,0,-.002,1.06],
         [-.205,.041,.043,0,-.002,.63],[-.194,.049,.05,0,-.006],
-        [-.164,.045,.046,0,.002,.78],[-.14,.053,.054,-.002,.009],
-        [-.103,.056,.057,-.002,-.01,1.03],[-.081,.054,.056,0,-.01,.76],
-        [-.068,.057,.058,0,.004,1.02],[-.059,.052,.052,0,.004,.64]],5,-1);
+        [-.178,.047,.048,0,-.003,.76],[-.16,.05,.051,-.001,.008,1.08],
+        [-.145,.047,.049,-.002,.009,.73],[-.123,.055,.055,-.002,-.003,1.09],
+        [-.109,.052,.054,-.002,-.009,.86],[-.09,.056,.058,-.002,-.011,.98],
+        [-.076,.053,.054,0,-.009,.73],[-.058,.058,.059,0,.005,1.07],
+        [-.042,.054,.055,0,.008,.71],[-.026,.058,.06,0,-.003,1.08],
+        [-.011,.055,.056,0,-.004,.76],[.007,.058,.06,0,.006,1.01],
+        [.028,.056,.057,0,.006,.91],[.048,.056,.056,0,.005,.71],[.062,.053,.054,0,0,.72]]);
+      fits[0]=hingedPanel(p,navy,rings,[.068,.2,.39,.59,.84,1,1],true);
+      outseam(p,navy,s,rings.slice(5,14));
       topstitch(p,rings[2]);
       if(s>0)watchband(p,.052);
-      const folds=[[-.079,.052,.98],[-.058,.057,.88],[-.042,.055,.75],[-.026,.058,1.08],
-        [-.011,.055,.76],[.007,.058,1.01],[.028,.056,.91],[.048,.056,.71],[.062,.053,.72]];
-      fits[0]=hingedPanel(p,navy,folds.map(([y,r,t])=>samples(16,i=>{
-        const a=i*tau/16, pinch=.004*cos(3*a+74*y);
-        return [(r+pinch)*sin(a),y+.006*sin(2*a+s),(r+pinch)*cos(a),t+pinch*21];
-      })),[0,0,.068,.2,.39,.59,.84,1,1],true);
     }),
     part(lower,'Rolled sleeve',p=>{
       if(s>0)watchband(p,.034);
-      const contour=[[-.238,.027,.024,0],[-.223,.029,.025,.001],[-.202,.031,.027,.001],
-        [-.175,.033,.029,0],[-.15,.036,.032,-.001],[-.117,.041,.035,-.002],
-        [-.091,.044,.038,-.003],[-.073,.046,.041,-.003],[-.044,.045,.042,-.002],
+      const contour=[[-.238,.027,.024,0],[-.223,.029,.025,.001],[-.212,.029,.024,.001],
+        [-.202,.03,.025,.001],[-.188,.031,.027,.001],[-.161,.033,.03,0],
+        [-.15,.035,.032,-.001],[-.123,.04,.036,-.002],[-.097,.044,.039,-.003],
+        [-.073,.046,.041,-.003],[-.058,.046,.041,-.003],[-.044,.045,.042,-.002],
         [-.023,.043,.042,-.002],[-.01,.041,.04,-.002],[.005,.042,.04,-.002],
         [.022,.042,.042,0],[.042,.043,.045,.001],[.067,.047,.048,.003],[.086,.049,.05,.003]];
-      fits[1]=hingedPanel(p,skinJo,contour.map(([y,w,d,z])=>samples(16,i=>{
-        const a=i*tau/16;
-        const muscle=falloff(y+.122,.08)*cos(a*3-9*y*s);
-        const tendon=falloff(y+.21,.033)*cos(a*6+.56);
-        const r=.0022*muscle+.0008*tendon;
-        const tone=.9+.068*muscle+.043*tendon-.16*max(0,cos(a))*falloff(y,.012);
-        const sun=max(0,cos(a))*.1;
-        return [(w+r)*sin(a),y,z+(d+r)*cos(a),[tone,tone-sun,tone-sun],-.28];
-      })),[0,0,0,0,0,0,0,0,.035,.18,.35,.56,.78,.96,1,1],true);
+      fits[1]=hingedPanel(p,skinJo,contour.map(([y,w,d,z])=>samples(20,i=>{
+        const a=i*tau/20, x=sin(a), front=cos(a);
+        const flex=falloff(y+.117,.066), wrist=falloff(y+.202,.039);
+        const belly=flex*falloff(turn(a+.88*s-5*y),.67);
+        const extensor=flex*falloff(turn(a-1.55*s+3*y),.58);
+        const cord=wrist*(falloff(turn(a-.28),.25)+.7*falloff(turn(a+.58),.29));
+        const fold=falloff(y+.012,.013)*max(0,front);
+        const r=.0043*belly+.0028*extensor+.0014*cord-.0017*fold;
+        const contact=.36*falloff(y+.231,.015)+.24*falloff(y-.062,.022)+
+          (s>0?.32*falloff(y+.18,.027):0);
+        const tone=.74+.092*belly+.081*extensor+.064*cord-.18*fold-contact;
+        const flush=.05*flex+.082*fold+.04*max(0,x);
+        return [(w+r)*x+s*.003*flex,y,z+(d+r)*front,
+          [tone,tone+.034-flush,tone+.047-flush*.84],-.28];
+      })),[.035,.18,.35,.56,.78,.96,1,1],true);
     }),
   ];
   const scanner=s>0 && part(lower,'Wrist scanner',watch,false);
@@ -1733,8 +1852,7 @@ export function createRig(scene) {
       : p.walk ? .053+grip*.103 : state.phase==='lost' ? .48 : .026;
     head.node.rotation.set(lerp(dip,.54,check)+.016*breathing-.06*shock,
       lerp(gaze,.17,check)+.021*sin(2.2*time),-.036*load+.017*swing,'YXZ');
-    const blink = reduced ? 0 : 1-ease(0,.087,Math.abs((time+1)%3.7-1.8));
-    head.eyes.scale.y = 1-.94*blink;
+    attend(head,focus,beat,p.walk,state.progress??0,service,check,reduced,smooth);
     head.faces[0].visible = !jo;
     head.faces[1].visible = head.tail.visible = jo;
     // Low-pass the braid separately from the skull, including braking and turns.
@@ -1742,7 +1860,7 @@ export function createRig(scene) {
       +.043*cos(2*p.cycle-.82)*velocity,10);
     sway = smooth(sway,.19*swing-.24*clamp(steering,-1,1)+.028*sin(2.7*time),8);
     head.tail.rotation.set(pendulum,0,sway);
-    visor.copy(world(root,onBone(head.node,v(0,.019,.048))));
+    visor.copy(world(root,onBone(head.node,visorSeat.clone())));
 
     for (const tool of Object.values(tools)) tool.visible = false;
     const work = p.tool && workHands(root,tools,p,state,target,pelvis,job);

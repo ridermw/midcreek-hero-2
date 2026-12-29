@@ -173,6 +173,14 @@ export function createLens(canvas) {
       elevation=.307;
       frame=Math.max(height<540?7.49:6.15,5.85/camera.aspect);
       target.set(stationTargets[station],1.84,-4.37);
+    } else if(state.sweep) {
+      const center=(state.sweep.first+2)*.8;
+      const track=compact||state.zoom>1.15?1:.41;
+      target.set(mix(center,tx,track),1.205,.017);
+      azimuth=.036;
+      elevation=.126;
+      frame=compact?4.03:height<520?3.74:3.28;
+      fov=57;
     } else if (inspecting) {
       azimuth=.29;
       elevation=.235;
@@ -197,7 +205,7 @@ export function createLens(canvas) {
       if (fire) {
         azimuth=mix(.43,-.11,closing);
         target.x-=.112*closing;
-        if(release) {
+        if(release&&!state.handsOn) {
           const swing=phase==='work'?smoothRelease(state.progress):0;
           const travel=tx-action;
           const weight=mix(compact ? Math.min(.078,.26/(travel*state.zoom)) : .26,.995,swing);
@@ -228,8 +236,8 @@ export function createLens(canvas) {
       const span=Math.abs(player-tx);
       frame=Math.max(frame,(span*.83+1.42)/camera.aspect);
     }
-    if (compact && !touring) frame=Math.max(frame,working||inspecting?4.56:6.4);
-    if (height<520 && !touring) frame=Math.max(frame,working||inspecting?4.15:6.45);
+    if (compact && !touring&&!state.sweep) frame=Math.max(frame,working||inspecting?4.56:6.4);
+    if (height<520 && !touring&&!state.sweep) frame=Math.max(frame,working||inspecting?4.15:6.45);
     if(state.replaying&&!touring){
       if(state.replayAngle===1){
         target.set(player,.98,foot*.72);

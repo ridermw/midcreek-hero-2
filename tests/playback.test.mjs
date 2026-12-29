@@ -6,6 +6,45 @@ import { createPatrol } from '../game/patrol.mjs';
 import { createDrill, drillAction } from '../game/drill.mjs';
 import { journey, stride } from '../game/motion.mjs';
 import { advanceStorm, createStorm, stormAction } from '../game/storm.mjs';
+import { Group } from 'three';
+import { createTracks } from '../game/tracks.mjs';
+
+test('seeking over a wet footfall preserves print position, age and the live shoe contact',()=>{
+  const hall=new Group(),boot=new Group();
+  boot.name='Boot';
+  hall.add(boot);
+  const tracks=createTracks(hall),recorder=flightRecorder();
+  const state=createShift(),job=incident(state);
+  state.phase='walk';
+  const mesh=hall.getObjectByName('Wet boot prints');
+  boot.position.set(.28,.1,.65);
+  tracks.update(state,job,1,.02);
+  recorder.remember(state,1);
+  boot.position.y=0;
+  tracks.update(state,job,1.1,.1);
+  recorder.remember(state,1.1);
+  tracks.update(state,job,1.4,.1);
+  recorder.remember(state,1.4);
+  assert.equal(mesh.count,1);
+  const alpha=mesh.geometry.attributes.color.getW(0);
+  assert.ok(alpha>0);
+  recorder.open(false);
+  const seek=t=>{
+    recorder.seek(t);
+    const shot=recorder.sample();
+    tracks.update(shot.state,shot.job,shot.time,.1);
+  };
+  seek(0);
+  assert.equal(mesh.visible,false);
+  seek(.4);
+  assert.equal(mesh.geometry.attributes.color.getW(0),alpha);
+  seek(0);
+  tracks.update(state,job,1.42,.02);
+  assert.equal(mesh.count,1);
+  assert.equal(mesh.geometry.attributes.color.getW(0),alpha);
+  tracks.update(state,job,12,.02);
+  assert.equal(mesh.visible,false);
+});
 
 test('the ring retains at most 18 simulation seconds across slow frames, wraps and gaps',()=>{
   const recorder=flightRecorder(), state=createShift();

@@ -44,8 +44,8 @@ const transfer = `
         spill+=max(0.,1.-1.06/max(.01,power))*min(incoming,vec3(5.))*(1.-ring);
       }
       float crease = 1.-smoothstep(.026,.13,max(abs(dx.z),abs(dy.z)));
-      float ao = min(.68,shade*.176*crease);
-      base = base*(1.-ao) + sqrt(max(base,vec3(0.)))*fill*.061*crease + spill*.019;
+      float ao = min(.73,shade*.22*crease);
+      base = base*(1.-ao) + sqrt(max(base,vec3(0.)))*fill*.052*crease + spill*.023;
     }
     if(hasCloud) {
       vec4 volume=texture2D(cloud,at);
@@ -119,7 +119,8 @@ export function bouncePass(renderer,camera,compact) {
       try { await renderer.compileAsync(scene,camera); }
       finally { renderer.setRenderTarget(null); }
     },
-    draw(scene,column) {
+    draw(scene,calls) {
+      const column=calls?.plume;
       const {width,height}=renderer.domElement;
       target.setSize(width,height);
       texel.set(1/width,1/height);
@@ -132,6 +133,7 @@ export function bouncePass(renderer,camera,compact) {
       material.uniforms.hasCloud.value=Boolean(column);
       renderer.setRenderTarget(null);
       full.render(renderer);
+      calls?.jet?.composite(renderer,camera,target.texture,depth);
     },
     dispose() {
       material.dispose();

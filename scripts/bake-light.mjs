@@ -1,5 +1,7 @@
 import { writeFile } from 'node:fs/promises';
+import { deflateSync } from 'node:zlib';
 import { DataUtils } from 'three';
+import { fittingHeight, floorField, rows, runs, tubeColor } from '../game/lighting-layout.mjs';
 
 // Geometry proxies are in the same metres as architecture, ceiling and
 // rack-row. A patch represents the *diffuse* energy leaving one part of the
@@ -31,13 +33,12 @@ function visible(x,y,z,dx,dy,dz){
 }
 
 const lights=[];
-for(let row=-2;row<3;row++){
-  for(let i=0;i<6;i++){
-    const left=Math.max(-7.46,-9.6+i*3.28);
-    const right=Math.min(9.5,-9.6+i*3.28+3.06);
+for(const [k,z] of rows.entries()){
+  for(const [run,[left,right]] of runs.entries()){
+    const a=tubeColor(k-2,run,-1),b=tubeColor(k-2,run,1);
+    const color=a.map((channel,i)=>(channel+b[i])*.5);
     for(let j=0;j<4;j++) {
-      const color=row<0?[8.2,9.89,11.13]:[9.81,9.85,9.85];
-      lights.push({x:left+(j+.5)*(right-left)/4,y:3.934,z:row*2.32,
+      lights.push({x:left+(j+.5)*(right-left)/4,y:fittingHeight,z,
         nx:0,ny:-1,nz:0,area:.312*(right-left)/4,color});
     }
   }
@@ -129,3 +130,65 @@ for(let k=0;k<depth;k++)for(let j=0;j<height;j++)for(let i=0;i<width;i++){
 const file=new URL('../game/hall-light.bin',import.meta.url);
 await writeFile(file,new Uint8Array(volume.buffer));
 console.log(width*height*depth,'probes;',radiance.length,'reflectors;',visiblePatches,'visible patch contributions;',volume.byteLength,'bytes');
+
+// Integrate the portion of each finite strip visible from each tile. The
+// static silhouettes are intervals on the light, not shadows painted on the
+// ground. Their union gives a soft penumbra even behind several blockers.
+const blockers=[
+  ...solids,
+  ...[-4.81,2.4,3.2,8.01].map(x=>[x-.045,0,.315,x+.045,.73,.405]),
+  [2.58,.57,-.69,2.96,.794,-.37],
+  [-4.485,0,3.019,-3.855,.26,3.459],[-4.485,.2,3,-3.855,.61,3.06],
+  [-3.7,0,3.18,-3.58,.25,3.3],
+  ...[3.61,3.788].map(z=>[-7,.1,z-.072,9.5,.244,z+.072]),
+];
+
+function floorLine(z,lampZ) {
+  const dz=lampZ-z,h=fittingHeight;
+  const bounds=[];
+  for(const [x0,y0,z0,x1,y1,z1] of blockers) {
+    const a=(z0-z)/(dz||1e-9),b=(z1-z)/(dz||1e-9);
+    const first=Math.max(.00001,y0/h,Math.min(a,b));
+    const last=Math.min(1,y1/h,Math.max(a,b));
+    if(first<last)bounds.push([x0,x1,1/first,1/last]);
+  }
+  const r2=h*h+dz*dz,r=Math.sqrt(r2);
+  const integral=x=>.5*h*h/r2*(x/(r2+x*x)+Math.atan(x/r)/r);
+  return x=>{
+    const blocked=[];
+    for(const [x0,x1,near,far] of bounds) {
+      const left=x+(x0-x)*(x<x0?far:near);
+      const right=x+(x1-x)*(x>x1?far:near);
+      if(left<9.5&&right> -7.46)blocked.push([left,right]);
+    }
+    blocked.sort((a,b)=>a[0]-b[0]);
+    let total=0;
+    for(const [start,end] of runs) {
+      let from=start;
+      for(const [left,right] of blocked) {
+        if(from>=end||left>=end)break;
+        if(right<=from)continue;
+        if(left>from)total+=integral(left-x)-integral(from-x);
+        from=right;
+      }
+      if(from<end)total+=integral(end-x)-integral(from-x);
+    }
+    return total;
+  };
+}
+
+const floor=new Uint8Array(floorField.width*floorField.height*rows.length);
+let cursor=0;
+for(const center of rows)for(let j=0;j<floorField.height;j++){
+  const z=floorField.z+(j+.5)*floorField.depth/floorField.height;
+  const sample=[-.104,0,.104].map(d=>floorLine(z,center+d));
+  for(let i=0;i<floorField.width;i++){
+    const x=floorField.x+(i+.5)*floorField.span/floorField.width;
+    const energy=.104*(sample[0](x)+sample[1](x)+sample[2](x));
+    // A fully visible infinite run directly over the receiver gives 0.125.
+    floor[cursor++]=Math.round(255*Math.min(1,energy/.125));
+  }
+}
+const packed=deflateSync(floor,{level:9});
+await writeFile(new URL('../game/floor-light.bin',import.meta.url),packed);
+console.log(floor.length,'floor transfer samples;',packed.length,'packed bytes');

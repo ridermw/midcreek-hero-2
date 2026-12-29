@@ -27,7 +27,7 @@ main { position: relative; height: 100dvh; min-height: 320px; overflow: hidden; 
   color: var(--mint); background: radial-gradient(ellipse at center, #1b3743, #0b1720);
 }
 .replaying .panel:not(#review), .replaying #beacon, .replaying #move,
-.replaying #grip, .replaying #crosshair { display: none !important; }
+.replaying #grip, .replaying #probe, .replaying #crosshair { display: none !important; }
 #review {
   z-index: 3; bottom: var(--bottom); left: var(--left); right: var(--right);
   margin: auto; max-width: 454px; padding: 10px 12px;
@@ -161,7 +161,7 @@ button.primary:hover:enabled { background-color: #ffdc80; }
 #message.bad small { color: #ffac8f; }
 #meter { position: relative; height: 8px; border-radius: 2px; background: #566876; margin: 9px 0 3px; }
 #meter i { position: absolute; left: 46%; width: 30%; height: 100%; background: var(--mint); }
-#meter b { position: absolute; top: -3px; width: 4px; height: 14px; background: #fff; box-shadow: 1px 0 3px #13232b; }
+#meter b { position: absolute; top: -3px; transform: translateX(-100%); width: 4px; height: 14px; background: #fff; box-shadow: 1px 0 3px #13232b; }
 #actions { min-width: 0; flex-shrink: 0; }
 #actions button { min-width: 100px; flex: 1 1 auto; min-height: 65px; }
 #actions svg { display: block; margin: 0 auto 5px; width: 23px; }
@@ -240,14 +240,14 @@ button.primary:hover:enabled { background-color: #ffdc80; }
   font-size: .8rem; line-height: 1.35; font-weight: 450; color: var(--muted);
 }
 .shift-modes span { grid-column: 1/-1; }
-#settings #storm {
-  grid-column: 1/-1; grid-template-columns: auto auto 1fr; align-content: center;
+#settings #storm, #settings #hunt {
+  align-content: center;
   background: linear-gradient(112deg,#173945,#172e42); border-color: #54bbab8c;
   padding-block: .48em; color: var(--mint);
 }
-#settings #storm:hover { background: #224958; }
-#storm span { grid-column: 3; text-align: right; color: #d6e9f0; }
-#storm svg { color: var(--brass); }
+#settings #storm:hover, #settings #hunt:hover { background: #224958; }
+#storm svg, #hunt svg { color: var(--brass); }
+#settings #hunt svg { fill: none; }
 .pref, #settings summary {
   cursor: pointer; min-height: 44px; border-radius: 4px; font-size: .94rem;
   touch-action: manipulation; -webkit-tap-highlight-color: transparent;
@@ -295,6 +295,7 @@ button.primary:hover:enabled { background-color: #ffdc80; }
 #settings dt { font-weight: 720; }
 #settings dd { margin: 0; color: var(--muted); }
 #settings kbd { color: var(--mint); font: 700 .93em var(--mono); }
+#settings details p { margin: .75em 0; color: var(--muted); font-size: .8rem; }
 @container (max-width: 16rem) {
   .shift-actions, .shift-modes, .shift-prefs { grid-template-columns: 1fr; }
 }
@@ -309,6 +310,7 @@ button.primary:hover:enabled { background-color: #ffdc80; }
   #settings header { grid-template-columns: 2fr 3fr; }
   .shift-actions button { font-size: 1rem; }
   .shift-modes { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #settings #storm, #settings #hunt { grid-column: span 2; }
   .shift-modes button { padding: .86em .65em; font-size: .94rem; }
 }
 @container (31rem <= width < 38rem) {
@@ -325,8 +327,8 @@ button.primary:hover:enabled { background-color: #ffdc80; }
 }
 @media (max-width: 374px), (max-height: 400px) {
   #settings { --gap: 6px; --tier: 10px; }
-  #settings #storm { font-size: .84rem; }
-  #storm span { font-size: .73rem; }
+  #settings #storm, #settings #hunt { font-size: .84rem; }
+  #storm span, #hunt span { font-size: .73rem; }
   #settings header { gap: 8px; }
 }
 @media (max-width: 820px) {
@@ -473,6 +475,28 @@ button.primary:hover:enabled { background-color: #ffdc80; }
 }
 #grip.active::after, #grip.window::after { display: none; }
 #grip.window { --band: var(--mint); }
+#probe {
+  position: absolute; width: clamp(71px, 12vw, 170px); height: 38px;
+  pointer-events: none; border: 2px solid #fff; left: 0; top: 0;
+  clip-path: polygon(0 0,10% 0,10% 13%,90% 13%,90% 0,100% 0,100% 100%,90% 100%,90% 87%,10% 87%,10% 100%,0 100%);
+  filter: drop-shadow(0 1px 2px #07131f);
+}
+#probe::after {
+  content: "+"; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+  font: 600 18px/1 var(--mono); color: white; text-shadow: 0 1px 3px #101820;
+}
+#gauges.sensor { display: flex; flex-direction: column; justify-content: space-between; gap: 3px; }
+#gauges.sensor output { color: var(--mint); text-align: left; font: 700 .86rem var(--mono); }
+#gauges.sensor canvas { width: 100%; height: clamp(21px, 5vh, 50px); min-height: 0; }
+.hunting #tools { display: flex; }
+.hunting #tools #scan span { display: inline; }
+.hunting #actions button { min-width: 76px; }
+.hunting #hall { cursor: crosshair; }
+@media (max-width: 820px), (max-height: 540px) {
+  .hunting #actions { max-width: 100%; gap: 4px; }
+  .hunting #actions button { min-width: 44px; padding-inline: .48em; }
+  #gauges.sensor output { font-size: .72rem; }
+}
 #actions button[value=drive] { min-width: 86px; touch-action: none; user-select: none; border-color: var(--mint); }
 #actions button[value=auto] { min-width: 53px; }
 #move {

@@ -99,7 +99,7 @@ function indicators(group, entries, rand) {
     return {
       bay, section, address:4*(bay+6+16*Math.max(0,Math.min(6,Math.floor((y-.17)/.267)))),
       offset: rand()*20, period: .23+rand()*.91,
-      tint: new Color(long ? 0x57c8cd : rand()<.18 ? 0xebae47 : rand()<.35 ? 0x44b5fc : 0x51f5ae),
+      tint: new Color(long ? 0x47747b : rand()<.21 ? 0xffaf42 : rand()<.39 ? 0x55a6ff : 0x97f37b),
     };
   });
   pixels.instanceColor.setUsage(DynamicDrawUsage);
@@ -109,7 +109,7 @@ function indicators(group, entries, rand) {
   function update(state, job, time, restored, circuit) {
     if (time - last < .075 && time >= last && !state.reduced && state.phase !== 'clear') return;
     last = time;
-    const fixed = state.phase === 'clear' || state.phase === 'done';
+    const fixed = state.phase === 'clear' || state.phase === 'done' || state.phase === 'hunt';
     const power = job.type === 'power';
     const suppressed = job.type === 'fire' && (state.step || fixed);
     const t = state.reduced ? 0 : time;
@@ -119,7 +119,7 @@ function indicators(group, entries, rand) {
       const branch = power && Math.abs(bay-job.bay) < 3;
       const booting = fixed && restored < .23 + Math.abs(bay-job.bay)*.085 + offset*.007;
       const rail = section === 'rail';
-      let level = rail ? 1.54 : (t + offset) % period < period*.21 ? .09 : 1.7+offset*.094;
+      let level = rail ? 1.05 : (t + offset) % period < period*.21 ? .048 : offset<6?.08:1.21+(offset-6)*.22;
       color.copy(tint);
       if (branch && (booting || !fixed && !state.step)) level = .018;
       if (id && !fixed && !circuit) {
@@ -224,7 +224,7 @@ export function rackRow(group, worn, compact, inserts) {
   return {
     light:lamps.light,
     update(state, job, time, restored, circuit) {
-      updatePatches(state.jobs);
+      updatePatches(state.sweep?null:state.jobs);
       lamps.update(state,job,time,restored,circuit);
     },
   };

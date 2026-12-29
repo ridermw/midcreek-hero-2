@@ -71,7 +71,7 @@ export function watchPanel(el,act) {
   const group=el('actions'),meter=el('gauges'),message=el('message');
   const board=planningBoard(el);
   let last,stamp,buttons,refresh;
-  return (storm,force=false)=>{
+  return ({storm,planned},force=false)=>{
     const {time,phase,stage,event,hint,remaining,charge,temp,flywheel,service}=storm;
     const key=phase+stage;
     const changed=last!==storm||key!==buttons||force;
@@ -93,7 +93,8 @@ export function watchPanel(el,act) {
       row.lastElementChild.textContent=text;
       row.querySelector('i').style.width=Math.min(100,100*value/gauges[i][3])+'%';
     }
-    const status='Storm watch · '+stage+'/3'+(remaining?' · '+remaining.toFixed(1)+' s':' · A+ at '+storm.par);
+    const status='Storm watch · '+stage+'/3'+(remaining?' · '+remaining.toFixed(1)+' s':
+      (planned?' · Planned':' · Solo')+' · A+ at '+storm.par);
     if(el('call').textContent!==status)el('call').textContent=status;
     if(changed||stamp!==event) {
       stamp=event;
@@ -108,7 +109,7 @@ export function watchPanel(el,act) {
     buttons=key;
     board.prepare(storm);
     const options=stormControls(storm);
-    if(phase==='brief'||phase==='decision')options.push({id:'plan',label:'Plan',detail:'Try orders'});
+    if(phase==='brief'||phase==='decision')options.push({id:'plan',label:'Plan',detail:planned?'Try orders':'Planned run'});
     if(result)options.push({id:'storm',label:'New storm',detail:'New forecast'},
       {id:'return',label:'Practice',detail:'Return to hall'});
     const focused=group.contains(document.activeElement)?document.activeElement.value:null;
@@ -122,7 +123,7 @@ export function watchPanel(el,act) {
       info.textContent=detail;
       b.append(name,info);
       if(id==='plan'){
-        b.onclick=board.open;
+        b.onclick=()=>{act('plan');board.open()};
         b.setAttribute('aria-haspopup','dialog');
       } else b.onclick=()=>act(id);
       return b;

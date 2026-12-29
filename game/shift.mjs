@@ -1,4 +1,5 @@
 import { measure, lockBand } from './instruments.mjs';
+import { beginHunt, huntJobs } from './thermal.mjs';
 
 export const faults = {
   coolant: {
@@ -50,8 +51,8 @@ const variants={
   thermal:{step:0,label:'Change filter',other:['Clear vent','Spin up fan'],clue:'Inlet clear. The filter is clogged.'},
   power:{step:0,label:'Reset feed',other:['Use backup','Boot switch'],clue:'Primary feed ready. Backup locked out.'},
 };
-export function createShift(ponytail = true, challenge = false, random = Math.random) {
-  const jobs=challenge ? [...training, ['thermal',0], ['coolant',1]] : training;
+export function createShift(ponytail = true, challenge = false, random = Math.random, hunt = false) {
+  const jobs=challenge ? [...training, ['thermal',0], ['coolant',1]] : hunt ? huntJobs(random) : training;
   if (challenge) {
     for (let i=jobs.length-1;i>0;i--) {
       const j=Math.floor(random()*(i+1));
@@ -61,17 +62,19 @@ export function createShift(ponytail = true, challenge = false, random = Math.ra
     jobs.forEach(([type],i)=>{ jobs[i]=[type,locations[i]]; });
   }
   const order=jobs.map(()=>[random(),random()].map(value=>Math.floor(value*6)));
-  const alternate=jobs.map(([type])=>Boolean(challenge&&variants[type]&&random()>=.5));
-  const signals=jobs.map(([type],i)=>measure(type,alternate[i],challenge?random:null));
-  return {
+  const alternate=jobs.map(([type])=>Boolean((challenge||hunt)&&variants[type]&&random()>=.5));
+  const signals=jobs.map(([type],i)=>measure(type,alternate[i],challenge||hunt?random:null));
+  const state={
     jobs, index:0, step:0, errors:0, phase:'ready', player:-128,
     order,alternate,signals,
-    facing:1, cycle:0, progress:0, ponytail, zoom:1, hint:'', challenge,
+    facing:1, cycle:0, progress:0, ponytail, zoom:1, hint:'', challenge, hunt,
     energy:challenge ? 32 : null, cartCharges:2, route:null, lane:64,
     history:[], scan:false, pressure:0, elapsed:0, jobErrors:0,
     precise:0, locked:0, precision:false, attempted:false, shock:0,
     traced:false, surveyed:false, traces:0, restoredAt:null, marks:0, prepared:false,usedSetpoint:false,
   };
+  if(hunt)beginHunt(state,random);
+  return state;
 }
 
 export function incident(state) {
@@ -83,8 +86,9 @@ export function incident(state) {
   const solveVariant=variant&&variant.step===state.step;
   const clue=solveVariant?variant.clue:defaultClue;
   const solution=solveVariant?variant.label:action;
-  const other=solveVariant?variant.other:state.challenge&&type==='thermal'&&!state.step
-    ? ['Change filter','Spin up fan'] : state.challenge&&type==='coolant'&&state.step
+  const measured=state.challenge||state.hunt;
+  const other=solveVariant?variant.other:measured&&type==='thermal'&&!state.step
+    ? ['Change filter','Spin up fan'] : measured&&type==='coolant'&&state.step
       ? ['Tighten clamp','Start pump'] : distractors;
   const telemetry=signatures[type][Number(alternate)][state.step];
   const sample=state.signals[state.index][state.step];
@@ -142,12 +146,12 @@ export function advancePlant(state, seconds) {
   state.pressure=target+(state.pressure-target)*Math.exp(-seconds*rate);
 }
 
-export function calibrate(state, setpoint) {
+export function calibrate(state, setpoint, travel=state.progress) {
   if (state.phase!=='work' || state.attempted) return;
   state.attempted=true;
   if(setpoint!=null)state.usedSetpoint=true;
   const {start,end}=lockBand(state);
-  const hit=setpoint==null ? state.progress>=start && state.progress<=end : setpoint===calibration(state).value;
+  const hit=setpoint==null ? travel>=start && travel<=end : setpoint===calibration(state).value;
   if (hit) {
     state.precision=true;
     state.precise++;
@@ -165,7 +169,7 @@ export function calibration(state) {
   const offset=value>=100?20:value<10?1:2;
   const choices=[value+offset,value+(value? -offset:2*offset)].map(n=>Math.round(n*10)/10);
   choices.splice(state.order[state.index][1-state.step]%3,0,value);
-  const clue=state.challenge?sample.rule:{
+  const clue=state.challenge||state.hunt?sample.rule:{
     coolant:`Test at half of ${(value*2).toFixed(1)} bar.`,
     thermal:`Allow 4°C below the ${value+4}°C limit.`,
     power:'Two 240 V feeds in series.',
@@ -245,6 +249,7 @@ export function respond(state,choice) {
     state.prepared=false;
     state.restoredAt=null;
     state.phase='ready';
+    if(state.hunt)beginHunt(state);
   }
 }
 

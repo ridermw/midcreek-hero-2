@@ -5,6 +5,7 @@ import { seeded } from './fabrication.mjs';
 import { finishes, pressureAngle, stampUV } from './faceplates.mjs';
 import { createPlume, fireOutput } from './plume.mjs';
 import { createRipples } from './ripples.mjs';
+import { createJet } from './jet.mjs';
 
 const tau = Math.PI * 2;
 const { sin, cos, sqrt } = Math;
@@ -395,11 +396,12 @@ function splash(kit, hit, t, x, wear) {
   }
 }
 
-function spray(drops, x, t, pressure, seeds, landing) {
-  for (let i = 0; i < seeds.length; i++) {
+function spray(drops, x, t, impact, seeds, landing, jet) {
+  for (let i = 44; i < seeds.length; i++) {
     const { a, b, c, d } = seeds[i];
-    const rebound = i >= 160, core = i < 44;
+    const rebound = i >= 160;
     let vx, vy, vz, age, size, sx = x, y = .46, z = .21;
+    let pressure=impact.speed;
     if (rebound) {
       sx += landing.x;
       z = landing.y;
@@ -410,20 +412,20 @@ function spray(drops, x, t, pressure, seeds, landing) {
       age = (t * gravity / (2 * vy) + d) % 1 * 2 * vy / gravity;
       size = .002 + b * .004;
     } else {
-      const spread = core ? .018 : .28 + .46 * d;
+      const spread = .22 + .52 * d;
+      age = (t * (2.56 + a * .6) + d) % 1 * impact.age;
+      pressure=jet.at(age);
       vx = (-.35 + spread * (a - .5)) * pressure;
       vy = (.44 + spread * (b - .5)) * pressure;
       vz = (1.7 + spread * (c - .5)) * pressure;
-      const duration = flight(y, vy);
-      // A stable emission cadence avoids a phase jump as the valve closes.
-      age = (t * (core ? 2.82 : 2.56 + a * .6) + (core ? i / 44 : d)) % 1 * duration;
-      size = core ? .015 - age * .019 : .0025 + .007 * c;
+      size = .0014 + .0045 * c;
     }
-    const drag = core ? .008 : .0035 * b;
+    if(pressure<.04)continue;
+    const drag = .0035 * b;
     const sway = .019 * age * sin(72 * (t - age));
     drops.emit(sx + vx * age + sway, y + age * (vy - gravity * .5 * age), z + vz * age,
       size * sqrt(pressure), vx * drag, (vy - gravity * age) * drag, vz * drag, 0,
-      rebound || b > .73 ? foam : cyan, pressure * (core ? .88 : .8));
+      rebound || b > .73 ? foam : cyan, Math.min(.9,pressure * .71));
   }
 }
 
@@ -503,6 +505,7 @@ function coolant(parent, kit) {
     };
   }
   const landing = new THREE.Vector2();
+  const jet=createJet(parent,kit.flow.clock,Boolean(reflection));
   const ripples = createRipples();
   const touch = new THREE.Vector4();
   water.ripples = {value:ripples.map};
@@ -530,9 +533,10 @@ function coolant(parent, kit) {
     seal.rotation.y = (alternate ? -.59 : 1.2) * (1 - fit);
     seal.rotation.z = alternate ? -.18*(1-fit) : 0;
     const pressure = (1 - ramp(.26, .83, a)) * (1 + .17 * strain) * sqrt(bar/2.8);
-    const range = pressure * flight(.46, .44 * pressure);
+    const impact=jet.update(t,pressure,reset||previous<0||kit.held);
+    const {range}=impact;
     landing.set(-.35 * range, .21 + 1.7 * range);
-    water.strength.value = pressure;
+    water.strength.value = impact.speed;
     water.wear.value = ramp(.25, 1, b) * (1 - .12 * errors);
     shore=.46-.13*water.wear.value;
     for (const hit of kit.strikes) {
@@ -540,7 +544,7 @@ function coolant(parent, kit) {
       splash(kit,hit,t,x,water.wear.value);
     }
     if(touch.w)splash(kit,touch,t,x,water.wear.value);
-    if (a >= .83 && fit < .64) {
+    if (a >= .83 && fit < .64 && impact.speed<.02) {
       const age = Math.max(0,t%1.14-.18);
       const fall = flight(.45,0);
       if (age < fall) kit.drops.emit(x-age*.121, .46-.5*gravity*age*age, .23+age*.52,
@@ -550,10 +554,13 @@ function coolant(parent, kit) {
         ripples.strike(-fall*.121-slick.position.x,.23+fall*.52-slick.position.z,.42);
       }
     }
-    ripples.update(dt,landing.x-slick.position.x,landing.y-slick.position.z,pressure);
+    ripples.update(dt,landing.x-slick.position.x,landing.y-slick.position.z,impact.speed);
     previous=t;
     status.setHex(fit > .9 ? good : close > .85 ? yellow : bad);
-    if (pressure > 0) spray(kit.drops, x, t, pressure, kit.seeds, landing);
+    if (pressure>0||impact.speed>0) {
+      kit.jet=jet;
+      spray(kit.drops, x, t, impact, kit.seeds, landing, jet);
+    }
     park(archive);
     seal.visible = !archive && (alternate || b > .18);
   }
@@ -931,6 +938,8 @@ export function createIncidents(scene, reflection, compact) {
     held=reduced;
     lastTime = time;
     flow.clock.value = t;
+    kit.held=reduced;
+    kit.jet=null;
     kit.plume = null;
     kit.strikes = steps(state,t,delta);
     const done = state.phase === 'clear' || state.phase === 'done';
@@ -981,5 +990,5 @@ export function createIncidents(scene, reflection, compact) {
     lastStep=step;
     for (const layer of layers) layer.flush();
   }
-  return { update, splashAt, get plume(){return kit.plume} };
+  return { update, splashAt, get plume(){return kit.plume}, get jet(){return kit.jet} };
 }

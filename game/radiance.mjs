@@ -1,5 +1,6 @@
 import { Data3DTexture, HalfFloatType, LinearFilter, ShaderChunk, Vector3 } from 'three';
 import bytes from './hall-light.bin?url&inline';
+import { fittingHeight, floorField, westSun } from './lighting-layout.mjs';
 
 // Integrate the incident L2 coefficients against the cosine hemisphere of
 // the shaded surface. The seven padded slabs are packed on the depth axis.
@@ -8,8 +9,11 @@ const probeShader = `
   uniform sampler2D tubes;
   uniform sampler2D rackEmitters;
   uniform float bounceGain;
-  uniform vec3 windowLight;
+  uniform vec3 windowLight, sunlight;
   uniform vec3 shoulders, trolley;
+  #ifdef ACCESS_FLOOR
+    uniform sampler2D floorLight;
+  #endif
 
   // Project a finite receiver onto the rack face and the wire tray. The
   // penumbra widens with the distance between blocker and receiver.
@@ -78,6 +82,21 @@ const probeShader = `
   }
 
   // Light cast through the upper and lower glazing on the west wall.
+  float glazing(vec3 p) {
+    float run=max(0.,p.x+7.62);
+    vec2 hit=p.yz+vec2(${westSun[1]},${westSun[2]})*run;
+    float blur=.014+.006*run;
+    vec2 r=abs(hit-vec2(3.44,1.));
+    vec2 c=abs(hit-vec2(4.55,.655));
+    float clear=min(.415-r.x,1.44-r.y);
+    clear=max(clear,min(.356-c.x,1.78-c.y));
+    clear=max(clear,min(.629-abs(hit.x-3.225),.944-abs(hit.y+1.5)));
+    clear=max(clear,min(1.586-abs(hit.x-2.27),.944-abs(hit.y+3.5)));
+    float frame=min(abs(hit.y-.5),abs(hit.y+3.5))-.05;
+    float cable=max(abs(hit.x-3.74)-.18,abs(hit.y+.846)-.37);
+    return smoothstep(-blur,blur,min(clear,min(frame,cable)));
+  }
+
   vec3 daylight(vec3 p,vec3 n) {
     vec3 line=vec3(-1.,.47,-.29);
     float run=max(0.,p.x+7.62);
@@ -97,23 +116,29 @@ const probeShader = `
   // Integrate the long axis of each 312 mm diffuser row. For a point at
   // perpendicular distance r, the integral of (r^2 + x^2)^-2 is pi/2r^3.
   vec3 rowIrradiance(vec3 p,vec3 n) {
-    float height=3.934-p.y;
+    float height=${fittingHeight}-p.y;
     if(height<=.0)return vec3(0.);
     float u=(p.x+9.6)/19.68;
     float bounds=smoothstep(-8.6,-6.24,p.x)*(1.-smoothstep(8.7,10.42,p.x));
+    #ifdef ACCESS_FLOOR
+      vec2 plane=clamp((p.xz-vec2(${floorField.x},${floorField.z}))/vec2(${floorField.span},${floorField.depth}),.002,.998);
+    #endif
     vec3 total=vec3(0.);
     for(int k=0;k<5;k++) {
       float z=float(k-2)*2.32;
       vec3 line=vec3(0.,height,z-p.z);
       float invSquare=1./(dot(line,line)+.123);
-      float invDistance=sqrt(invSquare);
-      float cosNL=dot(n,line)*invDistance;
-      // The ends of the run still illuminate a surface facing down the aisle.
-      float along=.48*abs(n.x);
-      float projected=.5*(cosNL+sqrt(cosNL*cosNL+along*along));
-      float energy=.49*height*projected*invSquare;
-      float visible=openRun(p,line)*movingShade(p,line,invSquare,1.04);
-      total+=fixture(vec2(u,(float(k)+.5)*.2))*energy*visible;
+      #ifdef ACCESS_FLOOR
+        vec2 tab=vec2(plane.x,(plane.y+float(k))*.2);
+        float energy=texture2D(floorLight,tab).r*.125*max(0.,dot(n,line)/height);
+      #else
+        float cosNL=dot(n,line)*sqrt(invSquare);
+        // The ends of the run still illuminate a surface facing down the aisle.
+        float along=.48*abs(n.x);
+        float projected=.5*(cosNL+sqrt(cosNL*cosNL+along*along));
+        float energy=.49*height*projected*invSquare*openRun(p,line);
+      #endif
+      total+=fixture(vec2(u,(float(k)+.5)*.2))*energy*movingShade(p,line,invSquare,1.04);
     }
     return total*mix(.59,1.,bounds);
   }
@@ -144,7 +169,7 @@ const probeShader = `
   // from a hard hat. Intersect the reflected ray with the actual diffuser
   // plane, broadening the footprint as the microfacet lobe widens.
   vec3 lightingStrips(vec3 site, vec3 reflected, float roughness) {
-    float climb=3.934-site.y;
+    float climb=${fittingHeight}-site.y;
     if(reflected.y<.02 || climb<.02) return vec3(0.);
     vec2 hit=site.xz+reflected.xz*(climb/reflected.y);
     float run=clamp(floor((hit.x+9.6)/3.28),0.,5.);
@@ -168,7 +193,11 @@ const localLights=ShaderChunk.lights_fragment_begin.replace(
       float sq=dot(toFault,toFault);
       float clear=movingShade(sampleSite,toFault,1./max(.001,sq),.26);
       directLight.color*=clear;
-    }`);
+    }`).replace('getDirectionalLightInfo( directionalLight, directLight );',`
+    getDirectionalLightInfo( directionalLight, directLight );
+    #if UNROLLED_LOOP_INDEX == 0
+      directLight.color+=sunlight*glazing(sampleSite);
+    #endif`);
 
 export function indirectLight(scene,ceiling,cabinets) {
   const source=atob(bytes.slice(bytes.indexOf(',')+1));
@@ -181,6 +210,7 @@ export function indirectLight(scene,ceiling,cabinets) {
   const gain={value:1};
   const shoulders=new Vector3(),trolley=new Vector3();
   const windowLight=new Vector3();
+  const sunlight=new Vector3();
   const vest=scene.getObjectByName('High visibility vest');
   const cart=scene.getObjectByName('Field cart');
   const touched=new Set();
@@ -197,6 +227,7 @@ export function indirectLight(scene,ceiling,cabinets) {
       shader.uniforms.tubes={value:ceiling.radiance};
       shader.uniforms.rackEmitters={value:cabinets.light};
       shader.uniforms.windowLight={value:windowLight};
+      shader.uniforms.sunlight={value:sunlight};
       shader.uniforms.bounceGain=gain;
       shader.uniforms.shoulders={value:shoulders};
       shader.uniforms.trolley={value:trolley};
@@ -205,7 +236,7 @@ export function indirectLight(scene,ceiling,cabinets) {
         ${localLights}`).replace('#include <lights_fragment_end>',`
         vec3 worldN=inverseTransformDirection(geometryNormal,viewMatrix);
         irradiance+=bounceGain*diffuseTransfer(sampleSite,worldN);
-        irradiance+=sqrt(bounceGain)*.69*rowIrradiance(sampleSite,worldN);
+        irradiance+=sqrt(bounceGain)*1.045*rowIrradiance(sampleSite,worldN);
         irradiance+=daylight(sampleSite,worldN)+aisleTransfer(sampleSite,worldN);
         float baseContact=floorContacts(sampleSite);
         irradiance*=baseContact;
@@ -220,6 +251,8 @@ export function indirectLight(scene,ceiling,cabinets) {
     const storm=state.storm;
     const sun=storm?.rain??(state.grid?.85:.37);
     const flash=state.reduced?0:storm?.flash??0;
+    const evening=storm||state.grid?0:Math.max(0,1-state.index*.36);
+    sunlight.set(8.2,5.14,2.92).multiplyScalar(evening);
     windowLight.set(.54-.34*sun+flash*3.6,.57-.29*sun+flash*4.2,.62-.17*sun+flash*5.1);
     vest.localToWorld(shoulders.set(0,.34,0));
     cart.localToWorld(trolley.set(0,.57,0));

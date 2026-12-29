@@ -303,10 +303,11 @@ export function createUmbilicals(parent) {
   let residue = 0, previous = 0, shock = 0, jobs, active, type, sampled;
   function update(state, job, time, dt) {
     // Resolve the shuffled fixtures once, including the ones awaiting service.
-    if (jobs !== state.jobs || active !== job.bay || type !== job.type) {
-      jobs = state.jobs;
-      active = job.bay;
-      type = job.type;
+    const layout=state.sweep?null:state.jobs;
+    if (jobs !== layout || !state.sweep&&(active !== job.bay || type !== job.type)) {
+      jobs = layout;
+      active = state.sweep?null:job.bay;
+      type = state.sweep?null:job.type;
       for (const [bay, rack] of racks) {
         const fixture = bay === active ? type : jobs?.find(pair => pair[1] === bay)?.[0]
           ?? state.history?.find(item => item.bay === bay)?.type;

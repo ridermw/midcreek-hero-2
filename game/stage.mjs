@@ -28,24 +28,26 @@ import { createHandset } from './handset.mjs';
 import { createHandover } from './handover.mjs';
 import { createWeather } from './weather.mjs';
 import { createBufferBank } from './buffer.mjs';
+import { createImager } from './imager.mjs';
+import { westSun } from './lighting-layout.mjs';
 
 const { clamp, smoothstep } = MathUtils;
 
 function luminaires(scene, compact, illumination) {
-  const ambient=new HemisphereLight(0xc4e2f6,0x889095,.75);
+  const ambient=new HemisphereLight(0xd6e3ee,0x9c9390,.75);
   const key=new DirectionalLight(0xfff5e7,2.34);
-  const returnLight=new DirectionalLight(0xa0d4ff,1.41);
+  const returnLight=new DirectionalLight(0xc5d5f1,1.41);
   const fault=new PointLight(0xff5f1e,0,4.5,2);
   const bridge=new PointLight(0xa1eaff,0,4.2,2);
   const lamp=new SpotLight(0xe6f4ff,0,9,.363,.79,2);
   const direction=new Vector3();
-  key.position.set(-1.76,9.65,3.72);
+  key.position.fromArray(westSun).multiplyScalar(7.31);
   returnLight.position.set(4,5.2,-3.7);
   scene.add(ambient,key,key.target,returnLight,fault,bridge,lamp,lamp.target);
   key.castShadow=true;
   key.shadow.mapSize.setScalar(compact?1024:2048);
-  Object.assign(key.shadow.camera,{near:.5,far:24,left:-8,right:8,top:7,bottom:-7});
-  key.shadow.normalBias=.013;
+  Object.assign(key.shadow.camera,{near:.12,far:22,left:-7,right:7,top:6.6,bottom:-3.8});
+  key.shadow.normalBias=.009;
   key.shadow.bias=-.00022;
   key.shadow.radius=3.65;
   key.shadow.camera.updateProjectionMatrix();
@@ -61,7 +63,7 @@ function luminaires(scene, compact, illumination) {
   const height={coolant:.51,power:1.16,thermal:1.47,fire:.99};
   return (state,job,time,dt,restored,scan,circuit,camera)=>{
     const {phase,step,shock,storm}=state;
-    const boot=phase==='clear'||phase==='done';
+    const boot=phase==='clear'||phase==='done'||phase==='hunt';
     const on=circuit?0:boot ? Math.max(0,1-restored*1.2) : 1;
     const power=job.type==='power' && !step ? on : 0;
     const fire=job.type==='fire'?on:0;
@@ -80,8 +82,8 @@ function luminaires(scene, compact, illumination) {
       lamp.intensity=clamp(1.15*length+.3,1.8,5.35);
     } else lamp.intensity=0;
     illumination.value.x=intensity;
-    ambient.intensity+=(.24*intensity-ambient.intensity)*easing;
-    key.intensity+=(1.17*intensity-key.intensity)*easing;
+    ambient.intensity+=(.19*intensity-ambient.intensity)*easing;
+    key.intensity+=(.67*intensity-key.intensity)*easing;
     scene.environmentIntensity+=(.54*intensity-scene.environmentIntensity)*easing;
     returnLight.intensity+=(.52*base*(1-.46*scan)-returnLight.intensity)*easing;
     fault.position.set(x,height[job.type],fire?.68:.53);
@@ -275,6 +277,8 @@ export async function createStage(canvas,map,marker,context) {
   const alarm=beacon(marker,lens,canvas);
   const substation=createSubstation(scene);
   const buffer=createBufferBank(scene);
+  const probe=document.getElementById('probe');
+  let imager;
   await yieldFrame();
   let lastMap, current, upper, lower, ratio, frames=0, late=0, cool=0;
 
@@ -339,6 +343,9 @@ export async function createStage(canvas,map,marker,context) {
   function draw(state,ms,dt) {
     const job=incident(state);
     const {phase,inspect,station,player,reduced}=state;
+    const search=state.sweep;
+    // Keep the alarm, dimmed lamps and fault geometry latent until tagged.
+    if(search)Object.assign(job,{bay:inspect,type:'thermal'});
     const fixed=phase==='clear'||phase==='done'||state.grid?.phase==='stable';
     const time=reduced?0:ms/1000;
     const restored=fixed?reduced?10:Math.max(0,time-(state.restoredAt??time)):Infinity;
@@ -359,7 +366,8 @@ export async function createStage(canvas,map,marker,context) {
     else lens.camera.layers.disable(3);
     handset.update(state,job,time,dt);
     if(!state.replaying&&!reduced&&(phase==='walk'||phase==='work'||state.storm?.remaining>0||state.patrol?.speed>.1))adapt(dt);
-    mainRow.visible=hall.visible=station==null;
+    mainRow.visible=station==null;
+    hall.visible=mainRow.visible&&!search;
     exhaust.visible=Boolean(state.patrol);
     damage.visible=!circuit;
     foreground.visible=interior||!lens.transitioning()&&station==null && lens.camera.position.y>2.26 && !(job.type==='fire'&&
@@ -376,20 +384,27 @@ export async function createStage(canvas,map,marker,context) {
     service.update(state,job,time,dt);
     handover.update(state,job,time,dt);
     indirect(illumination.value.x,state);
-    if(!circuit) {
+    if(!circuit&&!search) {
       tracks.update(state,job,time,dt,calls.splashAt);
       calls.update(state,job,time,dt);
     }
     path(state,job);
     alarm.position(state,job);
     current=job.bay;
-    if(bounce)bounce.draw(scene,damage.visible&&hall.visible&&calls.plume);
+    if(search&&!state.replaying) {
+      const [x,y]=lens.project(inspect*.8+.4,.206+search.row*.0889,.048);
+      probe.style.transform=`translate(${x}px,${y}px) translate(-50%,-50%)`;
+    }
+    if(search&&state.infrared){
+      imager??=createImager(renderer,lens.camera);
+      imager(scene,state);
+    } else if(bounce)bounce.draw(scene,damage.visible&&hall.visible?calls:null);
     else renderer.render(scene,lens.camera);
     const markerPosition=state.patrol?state.patrol.x*60:player;
     const selected=state.patrol?state.patrol.selected:inspect;
-    const key=[Math.round(markerPosition),job.bay,fixed,selected,state.grid?.event,state.storm?.live.join('')].join('/');
+    const key=[Math.round(markerPosition),job.bay,fixed,selected,!!search,state.grid?.event,state.storm?.live.join('')].join('/');
     if (lastMap!==key) {
-      overview(map,markerPosition,job.bay,fixed||circuit,selected,state.grid||state.storm);
+      overview(map,markerPosition,job.bay,fixed||circuit||search,selected,state.grid||state.storm);
       lastMap=key;
     }
     return moving;

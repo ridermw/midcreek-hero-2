@@ -1,6 +1,7 @@
 import { Group, MeshStandardMaterial, Quaternion, Vector3 } from 'three';
-import { fabricate, painted, seeded, stencil } from './fabrication.mjs';
+import { fabricate, seeded, stencil } from './fabrication.mjs';
 import { frameWindows, westWall, windowSill } from './weather.mjs';
+import { returnPanels, wireDoor } from './returns.mjs';
 
 const alloy = 0x919fa6;
 const charcoal = 0x172934;
@@ -51,7 +52,7 @@ function gantry(f) {
   f.box(0,5.6,-4.65,32,.12,4.6,0x586772);
 }
 
-function leftWing(f) {
+function leftWing(f, face) {
   const x = westWall;
   f.box(x-.16,3,2,.3,7.5,16,0x6a7d86,f.matte);
   for(let j=0;j<12;j++){
@@ -71,11 +72,25 @@ function leftWing(f) {
   }
   const exit = sign(stencil('EXIT  /  01','#076c55','#e5ffee',512,122),.9);
   f.panel(x+.23,2.71,1,1.28,.31,exit,Math.PI/2);
-  for(let z=3;z<8;z+=1.6) {
+  for(let j=0;j<4;j++) {
+    const z=3+j*1.6;
     f.box(-7.3,1.68,z,.46,3.36,1.49,0x4f636d);
     f.box(-7.06,1.72,z,.045,2.94,1.24,0x112938);
-    f.box(-7.02,1.72,z,.046,2.81,1.15,0x678a94);
-    for(let j=0;j<4;j++)f.box(-7,1.145+.18*j,z,.021,.045,1.18,alloy);
+    face(j===1 ? 0 : 2,-7.034,1.72,z,1.15,2.81,Math.PI/2);
+    for (const s of [-1,1]) {
+      f.box(-7.013,1.72,z+s*.593,.043,2.88,.045,alloy,f.metal);
+      for (const y of [.544,1.933,2.827]) f.box(-7.008,y,z+s*.59,.034,.098,.064,charcoal);
+    }
+    f.box(-7.011,1.23,z+.493,.033,.321,.039,alloy,f.metal);
+    f.box(-7.008,3.222,z-.348,.021,.047,.431,j===1 ? yellow : teal);
+    for (let i=0;i<3;i++) {
+      const y=1.3+i*.838;
+      f.box(-7.012,y,z,.044,.032,.852,0x5f747c,f.metal);
+      for (const s of [-1,1]) {
+        f.box(-7.023,y,z+s*.452,.035,.094,.096,charcoal);
+        f.box(-7.003,y,z+s*.452,.012,.022,.067,alloy,f.metal);
+      }
+    }
   }
   f.panel(x+.14,1.69,-1.44,1.56,1.5,sign(stencil('01',null,'#273d45',320,288)),Math.PI/2);
   f.panel(x+.142,.826,-1.44,1.58,.229,sign(stencil('MIDCREEK',null,'#253f4b')),Math.PI/2);
@@ -86,7 +101,7 @@ function leftWing(f) {
   }
 }
 
-function gallery(f) {
+function gallery(f, face) {
   f.box(10.84,3.05,1.4,.135,6.2,14.7,0x71818b);
   for(const x of [9.46,9.73]){
     f.pipe([x,2.91,-5.3],[x,2.91,8],.084,x<9.5?teal:0x8d5945);
@@ -99,117 +114,86 @@ function gallery(f) {
     for(let j=-4;j<8;j++){
       const z = j*.89;
       f.box(x,1.171,z,1.15,2.342,.852,0x4b5760);
-      f.box(x-.58,1.125,z,.036,2.042,.78,0x111a22);
-      for (let n=0;n<14;n++) {
-        const y = .23+.134*n;
-        f.box(x-.615,y,z,.076,.025,.693,0x53666d);
-        f.box(x-.659,y+.032,z+.28,.01,.022,.061,j%3?0x509eaa:0xe6a341,f.light);
+      if (x===10) {
+        f.box(x-.58,1.125,z,.036,2.042,.78,0x111a22);
+        face((j+4)%3,x-.602,1.125,z,.749,2.006,-Math.PI/2);
+        for (let n=0;n<6;n++) {
+          const y=.227+.299*n;
+          f.box(x-.617,y,z,.035,.012,.736,0x53666d);
+          f.box(x-.631,y+.019,z+.304,.01,.012,.039,j%3?0x509eaa:0xe6a341,f.light);
+        }
       }
     }
   }
 }
 
-function farRow(f) {
-  const grille=painted(512,1024,(c,w,h)=>{
-    c.fillStyle='#171e27';
-    c.fillRect(0,0,w,h);
-    for(let i=0;i<42;i++) {
-      const y=i*24+7;
-      c.fillStyle=i%4?'#303f48':'#57656a';c.fillRect(19,y,w-38,19);
-      c.fillStyle='#091823';c.fillRect(24,y+2,w-48,9);
-      for(let j=0;j<11;j++) {
-        c.fillStyle=j===10?'#abb6b6':'#192429';
-        c.fillRect(28+j*42,y+3,31,14);
-        c.fillStyle=i%4===0?'#647679':'#40535c';
-        c.fillRect(30+j*42,y+4,12,9);
-      }
-    }
-  });
-  const hardware=new MeshStandardMaterial({map:grille,bumpMap:grille,bumpScale:.001,
-    roughness:.41,metalness:.4});
-  const rand=seeded(1042);
-  const rear=sign(stencil('C / NORTH','#122734','#f0f4f0',512,120),.21);
-  f.box(0,3.1,13.8,23,6.4,.1,0x51616c,f.matte);
+function returnGallery(f) {
+  f.box(0,3.1,13.8,23,6.4,.1,0x51616c);
   // Close the return gallery above the cabinets as well. The camera looks
   // straight down this cross-aisle on the first turn of the bypass.
-  f.box(1.1,3.96,7.94,17.7,3.81,.13,0x657481,f.matte);
+  f.box(1.1,3.96,7.94,17.7,3.81,.13,0x657481);
   for(let j=-4;j<=6;j++){
     const x=1.59*j;
     f.box(x,3.17,7.85,1.51,1.79,.11,j%2?0x778688:0x727d83);
-    f.box(x-.79,3.68,7.71,.081,2.84,.252,alloy,f.metal);
-    f.box(x,2.685,7.764,1.34,.593,.078,0x1b2931,f.matte);
-    for(let k=0;k<8;k++)f.box(x,2.461+.066*k,7.692,1.281,.026,.076,0x5f747c,f.metal);
+    f.box(x-.79,3.68,7.71,.081,2.84,.252,alloy);
+    f.box(x,2.685,7.764,1.34,.593,.078,0x1b2931);
+    for(let k=0;k<8;k++)f.box(x,2.461+.066*k,7.692,1.281,.026,.076,0x5f747c);
   }
   for(const [y,z,color] of [[3.18,7.24,0x84524b],[3.43,7.38,teal]]) {
     f.pipe([-7.4,y,z],[9.72,y,z],.078,color,f.enamel);
-    for(let j=-4;j<=6;j++)f.pipe([j*1.59,y,z],[j*1.59+.076,y,z],.089,alloy);
+    for(let j=-4;j<=6;j++)f.pipe([j*1.59,y,z],[j*1.59+.076,y,z],.089,alloy,f.enamel);
   }
+}
+
+function farRow(f, face) {
+  const rand=seeded(1042);
   for(const z of [6.45,9.71,13.13]){
     for(let j=-10;j<13;j++){
       const x = j*.8+.4;
       f.box(x,1.08,z,.781,2.16,1.08,j%4?0x53616a:0x697880);
       f.box(x,1.1,z+.555,.706,1.98,.068,0x1c3344);
-      f.panel(x,1.095,z-.546,.705,1.964,hardware,Math.PI);
+      const type=[0,1,2,1,0][(j+10)%5];
+      face(type,x,1.085,z-.546,.705,1.916);
       f.box(x,2.162,z,.64,.028,.39,charcoal);
       for(let n=0;n<6;n++)f.box(x-.255+n*.102,2.179,z,.064,.011,.323,0x293b45);
       if(z===6.45) {
-        for(let u=0;u<10;u++) {
-          const y=.226+u*.186;
-          f.box(x+.264,y,z-.555,.024,.026,.014,rand()>.29?0x6fdcfb:0xedaa37,f.light);
-          if(u%2===0)f.box(x,y+.069,z-.564,.591,.017,.017,0x697987, f.metal);
+        for(let u=0;u<6;u++) {
+          const y=.228+u*.286;
+          f.box(x+.211,y+.026,z-.555,.017,.012,.014,rand()>.29?0x6fdcfb:0xedaa37,f.light);
+          f.box(x,y,z-.559,.54,.012,.03,alloy,f.metal);
         }
         f.box(x+.329,1.036,z-.562,.02,.206,.031,alloy);
         f.box(x,2.099,z-.557,.5,.097,.01,charcoal);
-        if(j%3===0)f.panel(x,2.099,z-.566,.464,.081,rear,Math.PI);
-        if(j%2===0) {
-          for(let i=0;i<6;i++) {
-            const y=1.885-i*.221;
-            f.cable([[x-.264,y,z-.553],[x-.25,y-.088,z-.632],[x+.036,y-.198-rand()*.27,z-.691],
-              [x+.18,y-.145,z-.656],[x+.236,y-.039,z-.549]],.009,
-              [0x309fa9,0x9b7143,0x366f8c][i%3]);
-          }
-        }
+        if(j%3===0)face('C'+String(j+11).padStart(2,'0'),x,2.099,z-.566,.464,.081);
+        if(type!==2) wireDoor(f,x,1.085,z-.546,.705,1.916,type,j);
       }
     }
   }
 }
 
-function rearPlant(f) {
-  const cable=[0x3d5b6c,0x2a6a71,0x695849,0x315d79];
-  const warning=sign(stencil('B / EXHAUST','#142333','#faf5e1',512,115));
+function rearPlant(f, face) {
   for(let j=-6;j<10;j++) {
     if(j===3)continue;
-    const x=j*.8+.4, z=-1.132;
-    f.box(x,1.08,z,.731,2.06,.051,0x101d25);
-    for(let n=0;n<17;n++) {
-      const y=.202+n*.109;
-      f.box(x,y,z-.031,.619,.102,.037,0x273944);
-      for(const side of [-1,1]) {
-        f.box(x+side*.19,y,z-.056,.128,.065,.023,0x121d25);
-        f.box(x+side*.176,y,z-.073,.02,.015,.014,side>0?0xfbb95d:0x64c9d4,f.light);
+    const x=j*.8+.4, z=-1.162;
+    const type=[-5,-1,4,8].includes(j) ? 1 : [-4,2,6,9].includes(j) ? 2 : 0;
+    f.box(x,1.08,-1.132,.731,2.06,.051,0x101d25);
+    face(type,x,1.053,z,.702,1.937);
+    for (const side of [-1,1]) {
+      f.box(x+side*.354,1.084,z-.015,.021,2.016,.054,0x415764);
+      for (let i=0;i<6;i++) {
+        const y=.292+i*.294;
+        f.box(x+side*.227,y,z-.006,.02,.012,.009,side>0 ? 0xfbb95d : 0x64c9d4,f.light);
       }
     }
-    for(let i=0;i<6;i++) {
-      const u=x-.07+.025*i;
-      f.cable([[u,.104,z-.12],[u+.015,.8,z-.142],[u,1.53,z-.122],[u,2.12,z-.116],
-        [u,2.355,z+.04],[u,2.188,z+.23]],.012,cable[i%4],12);
-    }
-    for(const y of [.37,.93,1.58,2.04]) f.box(x,y,z-.123,.183,.037,.066,blackCable);
-    if(j%3===0)f.panel(x,1.845,z-.16,.485,.111,warning,Math.PI);
+    if (type===2) {
+      for (const y of [.478,1.055,1.632]) f.box(x,y,z-.014,.673,.022,.054,alloy);
+    } else wireDoor(f,x,1.053,z,.702,1.937,type,j,true);
+    face('B'+String(j+7).padStart(2,'0'),x,2.061,z-.005,.442,.074);
   }
 }
-const blackCable=0x10191c;
 
-function exchanger(f) {
+function exchanger(f, face) {
   const rand = seeded(457);
-  const vents = painted(256,512,(c,w,h)=>{
-    c.fillStyle='#121c21';c.fillRect(0,0,w,h);
-    for(let i=0;i<h;i+=14){
-      c.fillStyle='#67737a';c.fillRect(0,i,w,3);
-      c.fillStyle='#39464d';c.fillRect(0,i+3,w,4);
-    }
-  });
-  const intake = new MeshStandardMaterial({map:vents,bumpMap:vents,bumpScale:.002,roughness:.56,metalness:.5});
   const label = sign(stencil('CDU  /  RETURN', '#27464e','#eef3ed',512,96));
   for(const i of [-7,-4,0,4,7]) {
     const x = i+.21;
@@ -217,10 +201,10 @@ function exchanger(f) {
     f.box(x,.07,z,1.74,.14,.77,0x20323b);
     f.body(x,.61,z,1.81,1.073,.81,0xb4c1bf);
     for(const u of [x-.435,x+.435]){
-      f.panel(u,.64,z+.411,.75,.806,intake);
-      f.panel(u,.64,z-.411,.75,.806,intake,Math.PI);
+      face('vent',u,.64,z+.411,.75,.806,0);
+      face('fan',u,.64,z-.411,.75,.806);
       f.box(u,1.136,z,.684,.04,.734,0x56656a);
-      f.panel(u,1.159,z,.637,.666,intake,onTop);
+      face('vent',u,1.159,z,.637,.666,onTop);
       for(let j=0;j<7;j++){
         const k=u-.26+.086*j;
         f.box(k,1.175,z,.021,.024,.664,alloy,f.metal);
@@ -286,27 +270,39 @@ function worksite(f) {
 }
 
 export function createArchitecture(scene, worn) {
+  const panels=returnPanels();
   const hall = fabricate(scene);
   hall.enamel.roughnessMap = worn;
   hall.metal.roughnessMap = worn;
   gantry(hall);
-  leftWing(hall);
-  gallery(hall);
+  leftWing(hall,panels.face);
+  gallery(hall,panels.face);
   worksite(hall);
   hall.finish();
+  panels.mount(scene);
   const foreground = new Group();
   const near = fabricate(foreground);
   near.enamel.roughnessMap = worn;
-  exchanger(near);
+  exchanger(near,panels.face);
   near.finish();
+  panels.mount(foreground);
+  // Like the ceiling, these tall closures belong only to interior shots.
+  // A distant portrait dispatch camera can sit beyond both walls.
+  const closure=new Group();
+  const shell=fabricate(closure);
+  returnGallery(shell);
+  shell.finish();
+  closure.traverse(node=>node.layers.set(2));
   const otherAisles=new Group();
   const far=fabricate(otherAisles);
-  farRow(far);
+  farRow(far,panels.face);
   far.finish();
+  panels.mount(otherAisles);
   const exhaust=new Group();
   const back=fabricate(exhaust);
-  rearPlant(back);
+  rearPlant(back,panels.face);
   back.finish();
-  scene.add(foreground,otherAisles,exhaust);
+  panels.mount(exhaust);
+  scene.add(foreground,closure,otherAisles,exhaust);
   return {foreground,otherAisles,exhaust};
 }
