@@ -19,13 +19,13 @@ export function recordLead(state,clock=state.plant?.time) {
   const {poses}=state.leadTape, t=state.plant.time;
   const last=poses.at(-1);
   const {player,lane,speed,cycle,heading,hero,phase,step,progress,precision,attempted,
-    jobErrors,shock,footing,servicePose,hairPose,footMarks,wet}=state;
+    jobErrors,shock,footing,servicePose,hairPose,footMarks,wet,scan}=state;
   if(last&&last.t===t&&last.phase===phase&&last.step===step)poses.pop();
   else if(last&&t-last.t<1/30-.001&&phase===last.phase&&step===last.step&&
-    attempted===last.attempted)return;
+    attempted===last.attempted&&scan===last.scan)return;
   const {yaw,bodyYaw,pitch,vx,vz,kick,free}=hero;
   poses.push({t,clock,player,lane,speed,cycle,heading,phase,step,progress,precision,attempted,
-    jobErrors,shock,footing,servicePose,hairPose,footMarks,wet,hero:{free,yaw,bodyYaw,pitch,vx,vz,kick,pushing:false}});
+    jobErrors,shock,footing,servicePose,hairPose,footMarks,wet,scan,hero:{free,yaw,bodyYaw,pitch,vx,vz,kick,pushing:false}});
 }
 
 export function handOver(first) {

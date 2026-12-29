@@ -264,12 +264,35 @@ test('setpoint footage follows tool travel on plant time rather than replaying o
 test('the lead can be drawn at time zero before a solved walking pose is available',()=>{
   const s=follow();
   const scene=new Scene(),rig=createRig(scene,true);
-  const frame={...s,...s.partner,index:0,replaying:true,route:null};
-  rig.update(frame,incident(frame),0,0);
-  scene.updateMatrixWorld(true);
-  assert.ok(rig.visor.toArray().every(Number.isFinite));
-  for(const boot of scene.getObjectsByProperty('name','Boot'))
-    assert.ok(boot.matrixWorld.elements.every(Number.isFinite));
+  for(const reduced of [false,true]) {
+    const frame={...s.partner,index:0,jobs:s.jobs,order:s.order,signals:s.signals,alternate:s.alternate,
+      plant:s.plant,history:s.history,measured:true,replaying:true,reduced,route:null};
+    rig.update(frame,incident(frame),0,0,s);
+    scene.updateMatrixWorld(true);
+    assert.ok(rig.visor.toArray().every(Number.isFinite));
+    scene.traverseVisible(node=>{
+      assert.ok(node.matrixWorld.elements.every(Number.isFinite),node.name);
+      if(node.morphTargetInfluences)assert.ok(node.morphTargetInfluences.every(Number.isFinite),node.name);
+    });
+  }
+});
+
+test('a neutral operator can step clear of a walking lead without being flung faster than a loaded walk',()=>{
+  for(const fps of [20,60,120,144])for(const offset of [0,.19,-.30]){
+    const s=follow(),job=incident(s);
+    s.player=.89*60;
+    s.lane=64+offset*60;
+    s.partner={player:-1.35*60,lane:64,hero:{free:true}};
+    for(let i=0;i<2*fps;i++){
+      const {player,lane}=s;
+      s.partner.player=Math.min(50,s.partner.player+1.62*60/fps);
+      heroStep(s,job,1/fps);
+      const rate=Math.hypot(s.player-player,s.lane-lane)*fps/60;
+      assert.ok(rate<=1.33,'involuntary step at '+rate+' m/s');
+      assert.ok(Math.hypot(s.player-s.partner.player,s.lane-64)/60>=.59);
+    }
+    assert.equal(s.distance,0,'the yield cannot consume command distance');
+  }
 });
 
 test('a moving lead cannot walk through a stationary or approaching operator on the way to B07',()=>{

@@ -179,21 +179,30 @@ function brushPast(h) {
   h.hit++;
 }
 
-// A recorded hand must arrive at the valve on its original plant tick.
-// Let the free operator take a lateral step, even with a neutral stick.
+// The recorded hand must still arrive on the valve's original plant tick.
+// Anticipate a crossing along the row before the shoulders actually meet.
 function yieldStep(state,job,other,du,dv,tick) {
   const h=state.hero;
   const [u,v]=other;
   const x=state.player/units,z=state.lane/units;
   const dx=x-u,dz=z-v,gap=hypot(dx,dz);
+  if(gap>1.86)return 0;
   const closing=(dx*du+dz*dv)/Math.max(.01,gap);
-  if(gap>.98||(gap>=crewGap&&closing<=0))return 0;
+  if(gap>=crewGap&&closing<=0)return 0;
   const ax=gap?dx/gap:0,az=gap?dz/gap:1;
   const normal=Math.max(0,crewGap-gap);
-  // Prefer the open side of the row. Cross a head-on dead centre
-  // rather than letting the recording bulldoze us along the aisle.
-  const side=(az<-.21&&z>.72+crewGap)||z>2.56?-1:1;
-  const across=Math.min(tick*1.08,Math.max(0,closing)*.94)*Math.abs(ax);
+  const side=(dz<0&&v>.72+crewGap)||v>3.16-crewGap?-1:1;
+  if(dx*du>0&&Math.abs(du)>Math.abs(dv)&&Math.abs(dz)<crewGap) {
+    const approach=Math.min(1,Math.max(0,(1.77-Math.abs(dx))/.42));
+    const step=Math.min(1.24*tick,Math.abs(du)*.81,(crewGap-side*dz)*(1-Math.exp(-tick*16)));
+    const lane=z+side*step*approach;
+    if(hypot(dx,lane-v)>=crewGap&&canMove(state,job,x,lane)) {
+      state.lane=lane*units;
+      return Math.abs(lane-z);
+    }
+  }
+  if(!normal)return 0;
+  const across=Math.min(tick*.9,Math.max(0,closing)*.86)*Math.abs(ax);
   for(const slide of [across*side,-across*side,0]) {
     const a=x+ax*normal-az*slide*Math.sign(ax);
     const b=z+az*normal+Math.abs(ax)*slide;

@@ -2958,13 +2958,22 @@ export function createRig(scene,recorded=false) {
     const view = free ? (1-weight)*clamp(turn(PI-state.hero.yaw-yaw),-1,1) : 0;
     const drive = free ? (.055+.058*grip)*velocity*forward+.081*acceleration
       : (.055*velocity+.081*acceleration)*forward;
+    // Turn the loaded shoulder out of a passing colleague's path. Both
+    // bodies respond, but the lead's recorded contacts stay on their marks.
+    let tuck=0;
+    if(free&&other?.hero&&!reduced&&!weight) {
+      const [u,v]=operatorPosition(other);
+      const range=hypot(u-x,v-z);
+      const side=(u-x)*cos(yaw)-(v-z)*sin(yaw);
+      tuck=clamp(side/.39,-1,1)*(1-ease(.64,1.18,range))*ease(0,.64,velocity+(other.speed??0));
+    }
     const lean = .024+drive+.038*load+.18*kneel+.107*grip+shoulderDrive+.098*far+.175*draw+
       (p.push ? 0 : p.lean*PI/180*.82)+check*.066+effort-.093*shock+(state.phase==='lost'?.21:0);
     torso.position.copy(pelvis.position);
     torso.scale.set(jo?1:1.093,1+.006*breathing,1+.012*breathing);
-    torso.rotation.set(lean,(.126*swing+.19*view)*(1-grip)-.13*reach+.14*check+.26*draw+.17*far,
+    torso.rotation.set(lean,(.126*swing+.19*view)*(1-grip)-.13*reach+.14*check+.26*draw+.17*far+.29*tuck,
       .014*sin(time*1.46)+.055*load+.021*swing+effort-.052*side-.075*(free?.bank??0)
-      +.055*draw-.097*far,'YXZ');
+      +.055*draw-.097*far+.076*tuck,'YXZ');
     cloth[0]=lean/vestLean;
     cloth[1]=(torso.rotation.y-pelvis.rotation.y)/vestTurn;
     cloth[2]=(torso.rotation.z-pelvis.rotation.z)/vestRoll;
@@ -3015,7 +3024,7 @@ export function createRig(scene,recorded=false) {
       if(limb.scanner) {
         limb.scanner.update(state,job,time);
         // With the case occupying the other hand, only this wrist can rise.
-        if(free&&reduced)glance=Number(state.scan&&!free.grip&&free.pace<.01);
+        if(free&&reduced)glance=Number(!!state.scan&&!free.grip&&free.pace<.01);
         else if(free&&free.load&&!free.grip)
           glance=max(check,free.load*(state.scan?1:look)*(1-ease(.01,.35,free.pace)));
       }
@@ -3027,7 +3036,8 @@ export function createRig(scene,recorded=false) {
         blendHand(hand,scan,ease(0,1,glance));
       }
       if (kit.visible && s<0) {
-        kit.position.copy(pelvis.position).add(v(-.368,-.116,.038+wave*.24));
+        const close=max(0,-tuck);
+        kit.position.copy(pelvis.position).add(v(-.368+.073*close,-.116+.046*close,.038+wave*.24+.17*close));
         kit.position.lerp(v(-.49,.346,-.13),1-ease(0,1,load));
         kit.rotation.set(.11*wave*load,.09*load,-.05*load);
         blendHand(hand,grasp(kit.position,kit.quaternion.clone().multiply(rot(0,PI/2))),load);
