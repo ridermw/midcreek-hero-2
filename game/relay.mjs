@@ -25,7 +25,7 @@ export function recordLead(state,clock=state.plant?.time) {
     attempted===last.attempted)return;
   const {yaw,bodyYaw,pitch,vx,vz,kick,free}=hero;
   poses.push({t,clock,player,lane,speed,cycle,heading,phase,step,progress,precision,attempted,
-    jobErrors,shock,footing,servicePose,hairPose,footMarks,wet,hero:{free,yaw,bodyYaw,pitch,vx,vz,kick}});
+    jobErrors,shock,footing,servicePose,hairPose,footMarks,wet,hero:{free,yaw,bodyYaw,pitch,vx,vz,kick,pushing:false}});
 }
 
 export function handOver(first) {

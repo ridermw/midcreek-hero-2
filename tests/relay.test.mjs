@@ -4,6 +4,8 @@ import { createCascade, startRun, selectSite, switchLoad, advanceCascade, advanc
 import { heroStep, faceGoal, objective } from '../game/hero.mjs';
 import { arrive, incident, respond, calibrate } from '../game/shift.mjs';
 import { flightRecorder } from '../game/playback.mjs';
+import { Scene } from 'three';
+import { createRig } from '../game/rig.mjs';
 import { recordLead, handOver, startRelay, startPartner, advanceRelay } from '../game/relay.mjs';
 
 function lead() {
@@ -218,6 +220,17 @@ test('setpoint footage follows tool travel on plant time rather than replaying o
   advanceRelay(s,1.25);
   assert.equal(s.history.length,1);
   assert.equal(s.plant.time,7);
+});
+
+test('the lead can be drawn at time zero before a solved walking pose is available',()=>{
+  const s=follow();
+  const scene=new Scene(),rig=createRig(scene,true);
+  const frame={...s,...s.partner,index:0,replaying:true,route:null};
+  rig.update(frame,incident(frame),0,0);
+  scene.updateMatrixWorld(true);
+  assert.ok(rig.visor.toArray().every(Number.isFinite));
+  for(const boot of scene.getObjectsByProperty('name','Boot'))
+    assert.ok(boot.matrixWorld.elements.every(Number.isFinite));
 });
 
 test('a slow replay interpolates the lead root and both planted feet without mutating the take',()=>{

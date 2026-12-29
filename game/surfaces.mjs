@@ -1,10 +1,10 @@
 import {
-  DataTexture, FloatType, LinearFilter, LinearMipmapLinearFilter, MathUtils, MeshStandardMaterial,
+  DataTexture, DepthTexture, FloatType, LinearFilter, LinearMipmapLinearFilter, MathUtils, MeshStandardMaterial,
   PlaneGeometry, RedFormat, RepeatWrapping, RGBAFormat, SRGBColorSpace, UnsignedByteType, Vector2, Vector3,
 } from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { unzlibSync } from 'three/addons/libs/fflate.module.js';
-import { floorField, rows } from './lighting-layout.mjs';
+import { floorField, rows, westSun } from './lighting-layout.mjs';
 import floorBytes from './floor-light.bin?url&inline';
 import { painted, seeded } from './fabrication.mjs';
 
@@ -180,7 +180,9 @@ export function raisedFloor(scene, renderer, worn, compact) {
   });
   const mirror = floor.material;
   const refresh = floor.onBeforeRender;
-  const texture = floor.getRenderTarget().texture;
+  const target = floor.getRenderTarget();
+  const texture = target.texture;
+  target.depthTexture = new DepthTexture(1,1);
   // Reflector defaults to half-float. Set the format before its first bind.
   if(!hdr) {
     texture.type=UnsignedByteType;
@@ -198,6 +200,7 @@ export function raisedFloor(scene, renderer, worn, compact) {
   surface.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, {
       floorLight:{value:floorLight},
+      mirrorDepth:{value:target.depthTexture},
       mirrorImage: mirror.uniforms.tDiffuse, mirrorPose: mirror.uniforms.textureMatrix,
       boots: { value: footprint }, wetSpot: { value: probe }, cutaway:section,
     });
@@ -207,12 +210,21 @@ export function raisedFloor(scene, renderer, worn, compact) {
         mirrored = mirrorPose * vec4(position, 1.);
         floorPos = vec2(position.x, -position.y);`);
     shader.fragmentShader = `
-      uniform sampler2D mirrorImage;
+      uniform sampler2D mirrorImage, mirrorDepth;
+      uniform mat4 mirrorPose, projectionMatrix;
       uniform vec2 boots;
       uniform vec3 wetSpot;
       uniform float cutaway;
       varying vec4 mirrored;
       varying vec2 floorPos;
+      // The reflector clips at the floor. Its oblique depth starts at zero,
+      // so even the underside of a caster or a moving sole can block light.
+      float contact(vec4 q, float scale) {
+        vec2 uv = q.xy/max(.001,q.w);
+        vec2 edge = abs(uv-.5);
+        float gap = texture2D(mirrorDepth,uv).r*q.w*scale;
+        return (1.-smoothstep(.493,.5,max(edge.x,edge.y)))*(1.-smoothstep(.008,.185,gap));
+      }
       float boxDistance(vec2 p, vec2 size) { return length(max(abs(p) - size, 0.)); }
     ` + shader.fragmentShader.replace('#include <map_fragment>', `
         vec4 plate = texture2D(map, vMapUv);
@@ -227,6 +239,17 @@ export function raisedFloor(scene, renderer, worn, compact) {
         vec2 off = p - boots;
         occlusion *= 1.-.30*exp(-dot(off,off)*9.);
         occlusion *= 1.-.43*exp(-max(p.y+5.35,0.)*4.);
+        // Approximate metres along the reflected ray from the steepest
+        // frustum slope, then fan the contact probes toward the west light.
+        vec2 focal = vec2(projectionMatrix[0].x,projectionMatrix[1].y);
+        float rise = viewMatrix[1].z + dot(abs(viewMatrix[1].xy),1./focal);
+        float gapScale = max(.1,rise)*length(vViewPosition)/max(.1,cameraPosition.y);
+        vec2 sun = vec2(${westSun[0]},${-westSun[2]});
+        vec4 west = mirrorPose*vec4(.052*sun,0.,0.);
+        vec4 spanWest = mirrorPose*vec4(.023*vec2(-sun.y,sun.x),0.,0.);
+        vec4 mid = mirrored+.5*west;
+        occlusion *= 1.-.16*contact(mirrored,gapScale)-.11*contact(mirrored+west,gapScale)
+          -.075*(contact(mid+spanWest,gapScale)+contact(mid-spanWest,gapScale));
         vec4 tracks = texture2D(roughnessMap, p*vec2(1.,-1.)/4.8);
         vec3 grain = texture2D(roughnessMap, p*.79+.17).rgb;
         float recess = smoothstep(.57,.88,plate.a);

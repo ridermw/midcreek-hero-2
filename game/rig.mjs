@@ -66,6 +66,8 @@ surface.onBeforeCompile=function(shader) {
       #include <color_fragment>
       float textile=floor(swatch);
       vec2 pattern=vec2(grainAt.x+grainAt.z*.638,grainAt.y-grainAt.z*.34);
+      // A continuous trouser leg carries its unbent twill coordinates.
+      if(textile<.5 && grainAt.w<-.4)pattern=vec2(swatch-.5,grainAt.w+1.);
       vec2 twill=pattern*337.;
       float fleck=clothNoise(twill)-.5;
       float rubbed=clothNoise(pattern*29.+31.2);
@@ -633,11 +635,13 @@ function clothCut(s,cut,underarm=false) {
 }
 
 function outseam(p,c,s,rows) {
-  p.panel(c,rows.map(row=>{
+  const seam=rows.map(row=>{
     const [x,y,z,t]=row[s>0?5:11], nx=s*cos(PI/8), nz=-sin(PI/8);
     return [[-.006,0,.58],[-.004,.002,1.5],[-.001,.003,.71],[.002,.002,1.41],[.005,0,.6]]
       .map(([u,lift,tint])=>[x+nz*u+nx*lift,y,z-nx*u+nz*lift,t*tint]);
-  }));
+  });
+  p.panel(c,seam);
+  return seam;
 }
 
 function tailored(p,c,s,cut,start,end,underarm=false) {
@@ -699,14 +703,86 @@ function hingedPanel(p,c,rows,weights,wrap=false) {
   };
 }
 
+// One bias-cut tube and one welt, both in shin space. The last column
+// controls the depth of each pleat as the fabric packs behind the knee.
+const trouserFits=new Map();
+function trousers(p,s) {
+  const cut=[[-.376,.073,.077,.004,-.003,.66],
+    [-.372,.077,.08,.005,-.003,1.15],[-.365,.078,.082,.005,-.006,1.17],
+    [-.354,.079,.082,.007,-.008],[-.341,.069,.074,.004,-.002,.67],
+    [-.322,.075,.079,.002,.012,1.07],[-.301,.066,.069,0,.01,.73],
+    [-.275,.066,.071,-.001,-.004],[-.198,.067,.079,-.01],
+    [-.143,.075,.088,-.013,.009],[-.106,.071,.078,-.004,.011,.87],
+    [-.089,.072,.077,-.003,.008,.82,-.034],[-.072,.076,.081,.002,-.006,1.06,.067],
+    [-.055,.076,.078,0,-.008,1,.069],[-.041,.073,.074,0,-.006,.61,-.063],
+    [-.021,.077,.076,0,.007,1.02,.097],[-.009,.078,.077,0,.005,1.09,.115],
+    [.006,.075,.076,0,.001,.62,-.053],[.022,.078,.078,0,-.008,1.06,.089],
+    [.036,.079,.081,.001,-.006,.97,.064],[.049,.073,.076,0,.002,.7,-.05],
+    [.071,.081,.086,.003,-.009,1.06,.056],
+    [.091,.078,.079,0,-.012,.81],[.115,.082,.086,.002,.007],
+    [.206,.087,.096,0,.01],[.304,.095,.108,-.008,-.01],
+    [.33,.092,.103,-.01,-.012,.74],[.352,.1,.112,-.01,.004],
+    [.391,.1,.112,-.01],[.469,.077,.085]];
+  const rings=clothCut(s,cut.map(r=>r.slice(0,6)));
+  const dye=new T.Color(denim);
+  p.panel(0xffffff,rings.map((ring,j)=>{
+    const color=new T.Color(indigo).lerp(dye,ease(-.072,.071,cut[j][0]));
+    return ring.map(([x,y,z,t])=>[x,y,z,[t*color.r,t*color.g,t*color.b]]);
+  }),true,true);
+  const welt=outseam(p,indigo,s,rings.slice(1,-1));
+  for(const {attributes:{position,uv}} of p.pieces){
+    for(let i=0;i<position.count;i++){
+      const x=position.getX(i),y=position.getY(i),z=position.getZ(i);
+      uv.setXY(i,(.5+x+.638*z)/finishes.length,y-.34*z-1);
+    }
+  }
+  // Share a short strip of bend shapes between the live and recorded
+  // crew. Recomputing all the fold normals at frame rate costs more.
+  if(!trouserFits.has(s)){
+    const cloth=mergeGeometries(p.pieces);
+    const {position,normal}=cloth.attributes;
+    const steps=18;
+    trouserFits.set(s,samples(steps+1,k=>{
+      const angle=-k*PI/steps, fold=ease(.08,1.45,-angle), miter=min(3,Math.tan(-angle*.5));
+      let i=0;
+      for(const rows of [rings,welt])for(const [j,row] of rows.entries()){
+        const amount=fold*(cut[rows===welt?j+1:j][6]??0);
+        for(const [x,y,z] of row){
+          // Spread the turn on the compressed side. Shift its pivot
+          // towards the intersection of the inside tangents.
+          const span=.092+.95*max(0,-z);
+          const a=ease(-span,span,y)*angle, u=cos(a), w=sin(a);
+          const back=Math.abs(y)<.24?-.047*ease(.009,.079,-z):0;
+          const inset=back*miter, h=y*(1+inset/.24);
+          const pleat=amount*(1-ease(-.007,.036,z));
+          const d=z*(1+pleat*.25)-back;
+          position.setXYZ(i++,x*(1+pleat),u*h-w*d+inset,w*h+u*d+back);
+        }
+      }
+      cloth.computeVertexNormals();
+      return {position:position.array.slice(),normal:normal.array.slice()};
+    }));
+  }
+  const fits=trouserFits.get(s), last=fits.length-1;
+  topstitch(p,rings[2]);
+  let previous;
+  return (mesh,angle)=>{
+    if(angle===previous)return;
+    if(previous===undefined)mesh.geometry.boundingSphere=new T.Sphere(v(),.5);
+    previous=angle;
+    const t=clamp(-last*angle/PI,0,last), k=min(last-1,Math.floor(t));
+    // Append to the ranges already marked dirty by the hinged pad.
+    for(const key of ['position','normal']){
+      const attr=mesh.geometry.attributes[key];
+      const a=fits[k][key], b=fits[k+1][key];
+      for(let i=0;i<a.length;i++)attr.array[i]=a[i]+(b[i]-a[i])*(t-k);
+      attr.addUpdateRange(0,a.length);
+    }
+  };
+}
+
 function leg(parent,s) {
   const upper = part(parent,'Thigh',p=>{
-    tailored(p,denim,s,[[-.495,.013,.013],[-.482,.045,.046],[-.455,.068,.067],
-      [-.424,.075,.077],[-.394,.079,.081,.001,.008,.93],[-.374,.073,.076,0,.004,.69],
-      [-.352,.081,.086,.003,-.012,1.06],[-.332,.078,.079,0,-.012,.81],
-      [-.308,.082,.086,.002,.007],[-.217,.087,.096,0,.01],[-.119,.095,.108,-.008,-.01],
-      [-.093,.092,.103,-.01,-.012,.74],[-.071,.1,.112,-.01,.004],
-      [-.032,.1,.112,-.01],[.046,.077,.085]],3,-1);
     const pocket=[[-.273,-.004,.57],[-.263,.011,.94],[-.18,.009,1],
       [-.176,.01,.56],[-.171,.017,1.27],[-.139,.016,1.15],[-.133,-.004,.9]];
     p.panel(indigo,pocket.map(([y,depth,t])=>samples(7,i=>{
@@ -716,18 +792,9 @@ function leg(parent,s) {
     })));
     p.bar(alloy,.005,[s*.102,-.162,-.016],[s*.109,-.162,-.016]);
   });
-  let fit;
+  let fit,fold;
   const lower = part(parent,'Shin',p=>{
-    const rings=tailored(p,indigo,s,[[-.376,.073,.077,.004,-.003,.66],
-      [-.372,.077,.08,.005,-.003,1.15],[-.365,.078,.082,.005,-.006,1.17],
-      [-.354,.079,.082,.007,-.008],[-.341,.069,.074,.004,-.002,.67],
-      [-.322,.075,.079,.002,.012,1.07],[-.301,.066,.069,0,.01,.73],
-      [-.275,.066,.071,-.001,-.004],[-.198,.067,.079,-.01],
-      [-.143,.075,.088,-.013,.009],[-.094,.07,.077,-.003,.01,.74],
-      [-.073,.076,.082,.002,-.007],[-.056,.071,.074,0,-.01,.72],
-      [-.024,.077,.077],[.006,.078,.079],[.038,.069,.067],
-      [.062,.044,.043],[.076,.012,.012]],1,15);
-    topstitch(p,rings[2]);
+    fold=trousers(p,s);
     const pad=[[-.09,.067,.071,.57],[-.083,.077,.084,.83],[-.072,.081,.088,1.14],
       [-.063,.08,.086,.59],[-.056,.082,.093,1.05],[-.025,.084,.097,1.21],
       [.022,.084,.096,1.14],[.049,.081,.089,.92],[.056,.078,.084,.61],
@@ -737,7 +804,7 @@ function leg(parent,s) {
       return [w*edge*sin(1.25*u),y*(1-.27*u*u),d*edge*cos(1.25*u),tint];
     })),[.02,.055,.08,.14,.31,.65,.84,.9,.97,1]);
   });
-  return { s,upper,lower,bend:angle=>fit(lower,angle),
+  return { s,upper,lower,bend:angle=>{fit(lower,angle);fold(lower,angle);},
     boot:part(parent,'Boot',boot),plant:v(),from:v(),pitch:0,lift:0 };
 }
 

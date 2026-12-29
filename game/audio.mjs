@@ -352,24 +352,28 @@ export function createScene(ctx,output=ctx.destination) {
   let plantMix, coupled=false;
   function createPlantMix(jobs) {
     const bus=gain(hall,0);
-    const sources=jobs.map(([,bay],i)=>{
-      const x=bay*.8+.4, wall=x<0?westWall:eastWall;
+    function source(x,height) {
+      const wall=x<0?westWall:eastWall;
       const stereo=pan(bus), screen=filter(stereo,'lowpass',8000,0), out=gain(screen,0);
-      const image=reflection(out,bus,2*Math.abs(wall-x)/343);
-      const height=[.46,1.48,1.16][i];
-      function locate(earX,z,yaw,earY) {
-        const dx=x-earX, dz=.17-z, c=Math.cos(yaw), s=Math.sin(yaw);
+      const image=x==null?null:reflection(out,bus,2*Math.abs(wall-x)/343);
+      function locate(earX,z,yaw,earY,walker) {
+        const dx=(walker?walker.player/60:x)-earX, dz=(walker?walker.lane/60:.17)-z;
+        const c=Math.cos(yaw), s=Math.sin(yaw);
         const d=Math.max(.32,Math.hypot(dx,dz,height-earY));
         const rear=ramp(0,.8,(dz*c-dx*s)/d);
-        const behind=ramp(-.4,.21,dz);
-        const bounce=2*wall-x-earX, span=Math.hypot(bounce,dz,height-earY);
+        const behind=ramp(-.4,.21,.17-z);
         set(stereo.pan,(.91-.46*behind)*(dx*c+dz*s)/d,.028);
         set(screen.frequency,(14100-9200*rear)*(1-.85*behind)/(1+.21*d),.05);
         set(out.gain,(1-.26*rear)*(1-.68*behind)/Math.hypot(1,d/1.92),.045);
-        image(.82*(bounce*c+dz*s)/span,.075+.23*d/span,3390-1640*behind);
+        if(image) {
+          const bounce=2*wall-x-earX, span=Math.hypot(bounce,dz,height-earY);
+          image(.82*(bounce*c+dz*s)/span,.075+.23*d/span,3390-1640*behind);
+        }
       }
       return {out,locate};
-    });
+    }
+    const sources=jobs.map(([,bay],i)=>source(bay*.8+.4,[.46,1.48,1.16][i]));
+    const feet=source(null,0);
     const [loop,rotor,supply]=sources.map(s=>s.out);
     spill.connect(loop);
     fan.connect(rotor);
@@ -378,6 +382,7 @@ export function createScene(ctx,output=ctx.destination) {
     function drive(state,time,x,z,yaw,earY) {
       const p=state.plant, [valve,intake,feed]=p.sites;
       for(const source of sources)source.locate(x,z,yaw,earY);
+      if(state.partner?.phase==='walk')feet.locate(x,z,yaw,earY,state.partner);
       if(time<last)drop=rub=hum=alarm=0;
       last=time;
       if(p.trip)return;
@@ -402,7 +407,7 @@ export function createScene(ctx,output=ctx.destination) {
         hum=time+.53;
       }
     }
-    return {bus,loop,supply,drive,source:type=>({coolant:loop,thermal:rotor,power:supply})[type],
+    return {bus,loop,supply,drive,feet:feet.out,source:type=>({coolant:loop,thermal:rotor,power:supply})[type],
       reset(){drop=rub=hum=alarm=level=0}};
   }
 
@@ -448,13 +453,13 @@ export function createScene(ctx,output=ctx.destination) {
     voice(out,hz,level,.068,{q:6,attack:.002,to:hz*1.42,delay});
     voice(out,hz*1.22,level-1,.083,{attack:.002,to:hz*1.91,delay:delay+.004});
   }
-  function tread(out,wet,boot) {
+  function tread(out,wet,boot,distant=false) {
     if (wet<.05) return;
     const level=12*Math.log10(wet)-(boot ? 23 : 31);
     voice(out,random(1250,1940),level,boot ? .17 : .086,
       {q:.75,attack:.009,to:3370,hold:.014});
     bead(out,random(590,1020),level-4,random(.038,.071));
-    if (!boot) return;
+    if (!boot || distant) return;
     voice(out,550,level-1,.14,{q:2.7,to:224,delay:.018});
     voice(out,3770,level-6,.16,{q:.93,to:1810,shape:folds,delay:.037});
     if (wet>.44) bead(out,random(1110,1830),level-6,random(.091,.174));
@@ -479,8 +484,8 @@ export function createScene(ctx,output=ctx.destination) {
     const z=(p?.z ?? state.lane/60)+offset*(p ? sin : -sin)+(walker ? lead*(walker.vz??0) : .24*pace*cos);
     return {x,z,yaw};
   }
-  function stride(state,job,fixed,side,weight,pace,late,hero) {
-    const foot=boots[side], {x,z,yaw}=landing(state,hero,side,pace,late);
+  function stride(state,job,fixed,side,weight,pace,late,hero,remote) {
+    const foot=remote??boots[side], {x,z,yaw}=landing(remote?state.partner:state,hero,side,pace,late);
     let wet=pickup(state,job,x,z,fixed), panel=grille(x,z);
     if (hero) {
       // Sample both ends of the sole (tracks.mjs), even in reduced motion.
@@ -490,7 +495,8 @@ export function createScene(ctx,output=ctx.destination) {
         panel=Math.max(panel,.8*grille(u,v));
       }
     }
-    if (hero || state.patrol) {
+    if (remote) wet=Math.max(wet,state.partner.wet??0);
+    else if (hero || state.patrol) {
       wet=Math.max(wet,sole[side]);
       sole[side]=Math.max(0,wet-(hero ? .25 : .34));
     } else wet=Math.max(wet,clamp(state.wet??0,0,1));
@@ -512,8 +518,8 @@ export function createScene(ctx,output=ctx.destination) {
     } else if (wet<.2 && random(0,1)<.6) {
       voice(foot,random(1280,2040),load-29,.123,{q:1.1,to:910,shape:folds,delay:toe});
     }
-    tread(foot,wet*(.64+.36*pace),true);
-    fabric(toe+random(.036,.106),load-random(30,34),boots[1-side]);
+    tread(foot,wet*(.64+.36*pace),true,!!remote);
+    if(!remote)fabric(toe+random(.036,.106),load-random(30,34),boots[1-side]);
   }
   function clack(out,hz,level,delay=0) {
     const pitch=hz*random(.93,1.07);
@@ -934,11 +940,12 @@ export function createScene(ctx,output=ctx.destination) {
     'Use backup':[.31,.53,.62], 'Boot switch':[.25,.43,.67],
     'Isolate rack':[.24,.45,.52], 'Suppress':[.17,.26,.87],
   };
-  const contact=gain(rack,0);
-  const grain=voice(contact,620,-29,0,{q:2.3});
-  const edge=voice(contact,2150,-32,0,{q:.72});
-  let sliding=false;
-  function friction(job,t,speed,marks) {
+  function surface(out,loops) {
+    const path=gain(out,0);
+    return {gain:path.gain,grain:voice(path,620,-29,0,{q:2.3,loops}),edge:voice(path,2150,-32,0,{q:.72,loops})};
+  }
+  const contact=surface(rack);
+  function friction(job,t,speed,marks,path=contact) {
     let load=0, body, tip;
     if (marks && speed>.025 && t>=marks[0] && t<marks[2]) {
       const angle=t*6*Math.PI;
@@ -974,18 +981,19 @@ export function createScene(ctx,output=ctx.destination) {
       }
     }
     if (load) {
-      set(grain,body,.018);
-      set(edge,tip,.018);
+      set(path.grain,body,.018);
+      set(path.edge,tip,.018);
     }
-    if (load || sliding) set(contact.gain,load*clamp(1.8*(speed-.025),0,1.16),.016);
-    sliding=load>0;
+    if (load || path.sliding) set(path.gain,load*clamp(1.8*(speed-.025),0,1.16),.016);
+    path.sliding=load>0;
   }
-  function tool(job,beat,delay=0,reduced=false) {
-    if (beat===2) fabric(delay+.057,-33);
+  function tool(job,beat,delay=0,reduced=false,remote) {
+    const out=remote??rack;
+    if (beat===2 && !remote) fabric(delay+.057,-33);
     switch (job.solution) {
       case 'Close valve':
-        clack(rack,beat===2 ? 143 : 460,beat===2 ? -19 : -24,delay);
-        if (beat===2) {
+        clack(out,beat===2 ? 143 : 460,beat===2 ? -19 : -24,delay);
+        if (beat===2 && !remote) {
           // The pressure pulse returns along the header to P-02 and the tank.
           voice(pump,196,-18,.36,{q:1.7,to:83,delay:delay+.037});
           voice(tank,274,-21,.51,{q:2.3,to:148,delay:delay+.096});
@@ -993,14 +1001,14 @@ export function createScene(ctx,output=ctx.destination) {
         break;
       case 'Fit seal':
         if (job.alternate && beat<2) {
-          clack(rack,384,-23,delay);
+          clack(out,384,-23,delay);
         } else if (!beat) {
-          voice(rack,1150,-25,.147,{q:6,to:408,attack:.026,delay});
-          voice(rack,247,-26,.126,{q:1.6,delay:delay+.047});
-        } else if (beat===1) voice(rack,760,-29,.119,{q:2.4,to:1420,shape:folds,delay});
+          voice(out,1150,-25,.147,{q:6,to:408,attack:.026,delay});
+          voice(out,247,-26,.126,{q:1.6,delay:delay+.047});
+        } else if (beat===1) voice(out,760,-29,.119,{q:2.4,to:1420,shape:folds,delay});
         else {
-          clack(rack,215,-17,delay);
-          voice(rack,3690,-29,.25,{q:.75,to:1750,delay});
+          clack(out,215,-17,delay);
+          voice(out,3690,-29,.25,{q:.75,to:1750,delay});
         }
         break;
       case 'Clear vent':
@@ -1036,6 +1044,48 @@ export function createScene(ctx,output=ctx.destination) {
         voice(rack,425,-23,.32,{q:.85,to:167,attack:.049,delay:delay+.02});
         break;
     }
+  }
+
+  // Replay only physical contacts. The live operator owns all handset cues.
+  let lead;
+  function leaveLead() {
+    if(!lead)return;
+    for(const bus of [lead.boots,lead.tools])set(bus.gain,0,.004);
+    for(const source of lead.loops) {
+      flutter.disconnect(source.playbackRate);
+      source.stop(ctx.currentTime+.027);
+    }
+    lead=undefined;
+  }
+  function relaySound(state,job,elapsed,dt) {
+    const p=state.partner, a=lead?.pose;
+    if(!p||p.event===2||state.plant.trip||state.frozen||dt<=0||dt>.11||elapsed<=0||elapsed>.11||
+      a&&(p.t<a.t||p.t-a.t>.11||p.clock<a.clock||p.clock-a.clock>.11))return leaveLead();
+    lead??={boots:gain(plantMix.feet),tools:gain(plantMix.loop),loops:[]};
+    lead.pose=p;
+    if(!a||state.replaying&&!state.plant.untimed&&p.t===a.t)return;
+    const forward=p.t>a.t&&p.clock>a.clock&&p.event===a.event&&p.step===a.step&&p.phase===a.phase;
+    if(!forward&&!lead.drag?.sliding)return;
+    // Do not alter the live operator's tread wear or sound variation.
+    const saved=seed;
+    seed=Math.floor(p.clock*rate);
+    if(forward&&p.phase==='walk'&&p.hero.free&&a.footing&&p.footing) {
+      const [beat,pace]=p.footing, advance=beat-a.footing[0], foot=Math.floor(beat);
+      if(pace>.01&&advance>0&&advance<1&&foot>Math.floor(a.footing[0])) {
+        const side=a.footing.at(-7)>a.footing.at(-2)?0:1;
+        stride(state,job,false,side,state.ponytail ? .93 : 1.04,pace,dt*(beat-foot)/advance,p.hero,lead.boots);
+      }
+    }
+    const travel=p.progress-a.progress;
+    if(forward&&p.phase==='work'&&travel>0&&travel<.24) {
+      const task={solution:p.step?'Fit seal':'Close valve',alternate:state.alternate[0]};
+      const marks=contacts[task.solution];
+      const beat=marks.findIndex(m=>a.progress<m&&p.progress>=m);
+      if(beat>=0)tool(task,beat,0,false,lead.tools);
+      lead.drag??=surface(lead.tools,lead.loops);
+      friction(task,p.progress,travel/(p.clock-a.clock),marks,lead.drag);
+    }else if(lead.drag?.sliding)friction(null,0,0,null,lead.drag);
+    seed=saved;
   }
 
   let stroke=0;
@@ -1232,6 +1282,7 @@ export function createScene(ctx,output=ctx.destination) {
     const restoring=!coupled && fixed && (job.type==='power' || job.type==='fire');
     if (!restoring) restoredAt=null;
     const coast=restoring ? recovery(state,job,time) : 0;
+    const elapsed=time-previousTime;
     previousTime=time;
     if (type!==previousFault) {
       if (!coupled && type==='power' && !step) {
@@ -1299,6 +1350,7 @@ export function createScene(ctx,output=ctx.destination) {
     }
     previousTurn=turn;
     pushing=rolling;
+    if(state.partner||lead)relaySound(state,job,elapsed,dt);
 
     if (time<nextMix) return;
     nextMix=time+1/30;
@@ -1393,7 +1445,8 @@ export function createScene(ctx,output=ctx.destination) {
     // The shut joint drips until the O-ring seats. Match the fall from
     // the 450 mm outlet instead of continuing the pressurised spray.
     const drip=Math.floor((time-.18-Math.sqrt(.9/9.81))/1.14);
-    const dripping=plant && type!=='coolant' ? plant.sites[0].step&&!plant.sites[0].done :
+    const partnerFit=state.partner?.step&&state.partner.phase==='work'?state.partner.progress:0;
+    const dripping=plant && type!=='coolant' ? plant.sites[0].step&&!plant.sites[0].done&&ramp(.22,.74,partnerFit)<.64 :
       type==='coolant' && isolated===1 && ramp(.22,.74,b)<.64;
     if (!state.reduced && dripping && drip!==lastDrip)bead(plant?plantMix.loop:rack,random(614,795),-31,0);
     lastDrip=drip;
@@ -1412,6 +1465,8 @@ export function createScene(ctx,output=ctx.destination) {
     const now=ctx.currentTime;
     fade(master.gain,open);
     if (!open) {
+      if(lead&&discard)set(spill.gain,0,.009);
+      leaveLead();
       // The menu can resume into Hunt. Keep the previous rack quiet until
       // the first listener update, even if the new view is slow to draw.
       set(rack.gain,0,.009);
@@ -1437,6 +1492,7 @@ export function createScene(ctx,output=ctx.destination) {
     // The master is behind the pause gate here. Reset shared source sends
     // before opening it, rather than one render frame after the first note.
     for(const source of playing)source.stop(ctx.currentTime);
+    leaveLead();
     selectMode(state);
     plantMix?.reset();
     for(const channel of [spill,stall,flame,fan,contact,tyres,rack,plantMix?.bus])if(channel) {
