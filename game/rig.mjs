@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dock, pose, stride, travel } from './motion.mjs';
 import { createFooting, soleOffset } from './footing.mjs';
+import { riseTime } from './hero.mjs';
 import { seeded } from './fabrication.mjs';
 import { readChronograph } from './chronograph.mjs';
 
@@ -1781,7 +1782,7 @@ function onBone(mesh,point) {
 const barAngle = ([u,w]) => atan2(u+w/.63,w/.63-u);
 const dockYaw = barAngle(dock);
 
-function steer(cart,p,state,walk,reset,contact) {
+function steer(cart,p,state,walk,reset,contact,dt) {
   const yaw = state.hero?.cartYaw ?? (p.push ? walk?.bar ?? barAngle(state.offset??dock) : dockYaw);
   const frame = cart.frame;
   const recorded = state.hero?.free && state.footing;
@@ -1807,11 +1808,12 @@ function steer(cart,p,state,walk,reset,contact) {
       wheel.rotation.x=recorded[index+1];
     }
     if (!(recorded && state.replaying) && !reset && distance>.00001) {
-      // A caster trails the swivel in world space and can roll in reverse.
-      // Integrate the change of heading over distance, not render frames.
+      // A trailing axle follows d(angle)/ds = sin(error)/trail. Integrate
+      // over travel and bound the fork speed through abrupt reversals.
       fork.rotation.y -= rotation;
       const error = turn(atan2(dx,dz)-yaw-fork.rotation.y);
-      const steering = .5*turn(2*error)*(1-Math.exp(-distance/.036));
+      const next=2*atan2(sin(error/2)*Math.exp(distance/wheel.position.z),cos(error/2));
+      const steering=clamp(error-next,-13*dt,13*dt);
       const heading = yaw+fork.rotation.y+steering*.5;
       fork.rotation.y += steering;
       wheel.rotation.x += (dx*sin(heading)+dz*cos(heading))/tyre;
@@ -2041,7 +2043,7 @@ function restFoot(f,root,stance) {
 function leaveFixture(legs,from,age) {
   for(const [i,leg] of legs.entries()) {
     const k=7+i*5;
-    const t=ease(.25*i,.25*(i+1),age);
+    const t=ease(.5*i,.5*(i+1),age);
     leg.plant.x=lerp(from[k],leg.plant.x,t);
     leg.plant.z=lerp(from[k+1],leg.plant.z,t);
     leg.angle=from[k+2]+turn(leg.angle-from[k+2])*t;
@@ -2373,7 +2375,7 @@ export function createRig(scene,recorded=false) {
       plan=planWalk(gait.path,legs,root.scale.x,reset ? idle : yaw,reset);
     }
     const walk = state.hero?.free ? {center:v(x,0,z),yaw:state.hero.bodyYaw} : plan?.frame(gait.time,gait.d);
-    const cartYaw = recorded?0:steer(trolley,p,state,walk,reset,contact);
+    const cartYaw = recorded?0:steer(trolley,p,state,walk,reset,contact,dt);
     const free = footing(state,dt,root.scale.x,legs,heavy,trolley.wheels);
     const heading = walk?.heading ?? state.heading ?? (state.away?-PI/2:PI/2);
     const workZ = job.type==='fire' ? 1.01 : .58;
@@ -2430,16 +2432,16 @@ export function createRig(scene,recorded=false) {
       if(!free||reset||!state.servicePose)rising=null;
       else {
         rising??={from:state.servicePose,start:time-dt};
-        const age=time-rising.start;
-        if(age>=.5)rising=null;
+        const {from}=rising;
+        const age=(time-rising.start)/lerp(.5,riseTime,from[3]);
+        if(age>=1)rising=null;
         else {
-          const {from}=rising;
-          const t=ease(0,.5,age);
+          const t=ease(.23*from[3],1,age);
           weight=1-t;
           root.position.x=lerp(from[0],x,t);
           root.position.z=lerp(from[1],z,t);
           yaw=from[2]+turn(yaw-from[2])*t;
-          kneel=from[3]*(1-ease(.035,.45,age));
+          kneel=from[3]*(1-ease(.055,.82,age));
           load=lerp(from[4],load,t);
           check=lerp(from[5],check,t);
           leaveFixture(legs,from,age);
@@ -2472,9 +2474,11 @@ export function createRig(scene,recorded=false) {
     const transfer = free?.transfer ?? cos(cycle)*velocity*(plan?.first??1);
     const support = state.grid ? 0 : .27*(walk?weight:1)*(legs[0].lift-legs[1].lift);
     const effortShift=reach*(reduced?0:sin(state.progress*tau*1.5));
+    const braceValve=p.tool==='Close valve'&&!reduced?reach*ease(.04,.27,state.progress)*
+      (1-ease(.65,.93,state.progress)):0;
     const swayX = shift-(.033+.017*Math.abs(side))*transfer+.016*load+support+.013*effortShift;
-    pelvis.position.set(swayX,lerp(.905-bob,.481,kneel)-.007*Math.abs(effortShift),
-      kneelingHip*kneel-.019*load-.032*grip+.011*effortShift);
+    pelvis.position.set(swayX+.037*braceValve,lerp(.905-bob,.481,kneel)-.007*Math.abs(effortShift)+.014*braceValve,
+      kneelingHip*kneel-.019*load-.032*grip+.011*effortShift-.048*braceValve);
     pelvis.rotation.set(0,-.098*swing*(free ? 1 : forward),.022*transfer);
     const sockets = legs.map(({s})=>onBone(pelvis,v(s*.094,0,0)));
     // Lower the pelvis before extending a leg beyond its real length.

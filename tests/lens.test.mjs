@@ -49,6 +49,26 @@ test('a shoulder orbit at either side of the row never cuts through a cabinet or
   }
 });
 
+test('a compressed cart boom keeps the complete operator in the overhead shot',()=>{
+  for(const [clientWidth,clientHeight] of [[1440,900],[390,844]]){
+    const lens=createLens({clientWidth,clientHeight});
+    const state=createShift(false),job=incident(state);
+    enableHero(state,job);
+    state.phase='walk';
+    state.hero.pushing=true;
+    for(const [z,yaw] of [[.72,Math.PI],[3.16,0]]){
+      state.lane=z*60;
+      const head=new Vector3(state.player/60,1.63,z);
+      for(let i=0;i<64;i++){
+        state.hero.yaw=yaw+.6*Math.sin(i/12);
+        lens.follow(state,job,i/60,1/60,head);
+        assert.ok(lens.camera.position.distanceTo(head)>.4);
+        assert.ok(lens.camera.layers.isEnabled(5),'upper body hidden from a distant camera');
+      }
+    }
+  }
+});
+
 test('backing into the rack does not tilt a level shoulder view down at the helmet',()=>{
   const state=createShift(),job=incident(state);
   const lens=createLens({clientWidth:1280,clientHeight:800});

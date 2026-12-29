@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { MathUtils, Scene, Vector3 } from 'three';
 import { createRig } from '../game/rig.mjs';
 import { createShift, incident } from '../game/shift.mjs';
+import { enableHero, heroStep, stepAway } from '../game/hero.mjs';
 
 const dt=1/60;
 function technician(jo) {
@@ -189,6 +190,30 @@ test('standing up from a repair keeps a support foot and carries the head back i
     assert.ok(Math.abs(root.position.z-state.lane/60)<1e-6);
     rig.update(captured,job,captured.time,0);
     assert.ok(lugs(boots).every((p,i)=>p.distanceTo(pose[i])<1e-6));
+  }
+});
+
+test('a held backstep transfers load through the planted boot before leaving the valve',()=>{
+  for(const jo of [true,false]){
+    const {rig,state,job,root,boots}=technician(jo);
+    state.player=job.target;
+    enableHero(state,job);
+    state.phase='repair';
+    state.hero.free=false;
+    const hip=root.getObjectByName('Utility belt'),at=new Vector3();
+    const frame=n=>{heroStep(state,job,dt);rig.update(state,job,n*dt,dt)};
+    for(let i=0;i<52;i++)frame(i);
+    const start=root.position.clone();
+    stepAway(state);
+    state.hero.keys.add('KeyS');
+    for(let i=52;i<112;i++) {
+      frame(i);
+      if(hip.getWorldPosition(at).y<.8*root.scale.x) {
+        assert.ok(root.position.distanceTo(start)<.33,'walked before unloading the knee');
+        assert.ok(Math.abs(Math.min(...lugs(boots).map(p=>p.y)))<.00001,'lifted both boots');
+      }
+    }
+    assert.ok(root.position.distanceTo(start)>.86,'held input was lost');
   }
 });
 

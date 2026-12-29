@@ -246,6 +246,27 @@ test('looking around does not drive a stationary trolley or push it out of its b
   assert.equal(objective(state,job).ready,true);
 });
 
+test('the cart lags a push and coasts into the grip on release, independent of the display',()=>{
+  const endings=[];
+  for(const fps of [30,60,120]){
+    const s=shift(),h=s.hero;
+    s.phase='walk';
+    s.route='cart';
+    Object.assign(h,{pushing:true,cartX:s.player/60+.87,cartZ:s.lane/60,
+      cartYaw:Math.PI/2,bodyYaw:Math.PI/2,yaw:Math.PI/2});
+    const arm=()=>h.cartX-s.player/60;
+    walk(s,['KeyW'],.13,fps);
+    assert.ok(arm()<.86&&arm()>.804,'bend elbows to start the load');
+    walk(s,['KeyW'],.87,fps);
+    walk(s,[],.13,fps);
+    assert.ok(arm()>.88&&arm()<.937,'resist a rolling cart');
+    walk(s,[],1.87,fps);
+    assert.ok(Math.abs(arm()-.87)<1e-5);
+    endings.push(h.cartX);
+  }
+  assert.ok(Math.max(...endings)-Math.min(...endings)<.00001);
+});
+
 test('a rolling cart rebounds once into its operator instead of hammering a rack every frame',()=>{
   const state=shift();
   const job=incident(state),h=state.hero;

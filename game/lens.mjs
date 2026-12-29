@@ -120,7 +120,9 @@ export function createLens(canvas) {
     lastLook=angle;
     boom=reset?allowed:Math.min(allowed,mix(boom,allowed,1-Math.exp(-dt*8)));
     const high=1-MathUtils.smoothstep(boom,.14,.68);
-    const y=limit(mix(1.24-length*Math.tan(tilt),1.86-.22*tilt,high)+pushing*(.45+.49*high),.76,2.97);
+    // Rise over the helmet when the wall shortens the horizontal arm.
+    // An overhead view is not a visor shot, even with zero rear clearance.
+    const y=limit(mix(1.24-length*Math.tan(tilt),2.14-.16*tilt,high)+pushing*(.45+.49*high),.76,2.97);
     camera.position.set(x+dx*boom,y,z+dz*boom);
     // The cabinet only limits the part of the boom behind the operator;
     // recover lateral clearance along it so the helmet cannot hide the bar.
@@ -136,7 +138,6 @@ export function createLens(canvas) {
     const bar=-Math.atan2(y-1.04,.87+boom*length)+.49*(h.pitch+.3);
     const bias=pushing*Math.atan2(.66*side,boom*length+1.25);
     camera.rotation.set(mix(tilt-.085*high,bar,pushing),-angle+bias,0,'YXZ');
-    if(boom*length<.38)camera.layers.disable(5);
     camera.fov=(narrow?77:59)+high*9;
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();

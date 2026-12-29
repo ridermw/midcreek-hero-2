@@ -9,6 +9,7 @@ const dockYaw=atan2(dock[0]+dock[1]/.63,dock[1]/.63-dock[0]);
 const reach=.87;
 const serviceLane=64/units;
 const crewGap=.59;
+export const riseTime=.66;
 
 export function operatorPosition(p) {
   if(p.servicePose)return p.servicePose;
@@ -32,7 +33,7 @@ export function enableHero(state,job) {
     vx:0,vz:0,turn:0,tilt:0,keys:new Set(),axis:[0,0],
     cartX:state.parked/units+reach*sin(dockYaw),cartZ:64/units+reach*cos(dockYaw),
     cartYaw:dockYaw,pushing:false,aim:null,align:false,turnToUse:false,lamp:false,
-    hit:0,kick:0,recovery:0,
+    hit:0,kick:0,recovery:0,knee:0,flex:0,roll:0,
   };
   state.heading=PI-yaw;
   state.speed=state.distance=0;
@@ -89,6 +90,7 @@ export function engage(state,job) {
   stopHero(state);
   if(h.pushing) {
     h.pushing=false;
+    h.flex=h.roll=0;
     state.parked=state.player;
   } else h.align=true;
   return true;
@@ -141,8 +143,7 @@ function plant(state,job,tick) {
   return goal.distance*t;
 }
 
-function canRoll(state,job,x,z,yaw) {
-  const u=x+reach*sin(yaw),v=z+reach*cos(yaw);
+function canRoll(state,job,u,v) {
   return v>.88&&clearHall(u,v,.09)&&fireClearance(u,v,state,job)>=.12;
 }
 
@@ -154,7 +155,8 @@ function canMove(state,job,x,z,other) {
     const gap=hypot(x-u,z-v);
     if(gap<crewGap&&gap<hypot(state.player/units-u,state.lane/units-v))return false;
   }
-  if(h.pushing?!canRoll(state,job,x,z,h.cartYaw):hypot(x-h.cartX,z-h.cartZ)<.72)return false;
+  if(h.pushing?!canRoll(state,job,h.cartX+x-state.player/units,h.cartZ+z-state.lane/units):
+    hypot(x-h.cartX,z-h.cartZ)<.72)return false;
   // A fire can start beside us between calls. Allow retreat, not re-entry.
   const gap=fireClearance(x,z,state,job);
   return gap>=0||gap>=fireClearance(state.player/units,state.lane/units,state,job);
@@ -202,9 +204,49 @@ function advance(state,job,tick,other) {
   return hypot(h.vx,h.vz)*tick;
 }
 
+function pushCart(state,job,tick,moved,turn) {
+  const h=state.hero;
+  const sx=sin(h.cartYaw),sz=cos(h.cartYaw);
+  // The hands stay on the bar. A damped arm spring drives the load along
+  // its axis; on braking the wheels can outrun the operator by a few cm.
+  const along=h.vx*sx+h.vz*sz;
+  h.roll+=tick*(17*(along-h.roll)-185*h.flex-.65*h.roll);
+  let flex=Math.max(-.056,Math.min(.046,h.flex+tick*(h.roll-along)));
+  if(Math.abs(flex)<1e-6&&Math.abs(h.roll)<1e-4)flex=h.roll=0;
+  const extra=flex-h.flex;
+  h.cartX+=h.vx*tick;
+  h.cartZ+=h.vz*tick;
+  const x=h.cartX+extra*sx,z=h.cartZ+extra*sz;
+  if(canRoll(state,job,x,z)){
+    h.cartX=x;h.cartZ=z;
+    h.flex=flex;
+  } else {
+    const u=state.player/units-extra*sx,v=state.lane/units-extra*sz;
+    if(clearHall(u,v)&&fireClearance(u,v,state,job)>=0) {
+      state.player=u*units;
+      state.lane=v*units;
+      h.flex=flex;
+    } else h.roll=0;
+  }
+  if(!moved)return;
+  // Steer around the axle, never around a stationary look direction.
+  const yaw=h.cartYaw+Math.max(-1.14*moved,Math.min(1.14*moved,turn));
+  const u=h.cartX-(reach+h.flex)*sin(yaw),v=h.cartZ-(reach+h.flex)*cos(yaw);
+  if(clearHall(u,v)&&fireClearance(u,v,state,job)>=0){
+    h.bodyYaw=h.cartYaw=yaw;
+    state.player=u*units;
+    state.lane=v*units;
+  }
+}
+
 export function heroStep(state,job,dt) {
   const h=state.hero;
-  if(!h||!h.free||state.patrol||state.inspect!=null||state.station!=null)return false;
+  if(!h||state.patrol||state.inspect!=null||state.station!=null)return false;
+  if(!h.free) {
+    const low=job.type==='coolant'&&(state.phase==='repair'||state.phase==='work');
+    h.knee=low&&!state.reduced?Math.min(1,h.knee+dt/riseTime):0;
+    return false;
+  }
   const heavy=state.route==='foot'&&(!!state.plant||job.type==='power'||job.type==='thermal');
   const pace=h.pushing?1.32:heavy?1.33:1.62;
   const other=state.partner&&operatorPosition(state.partner);
@@ -243,7 +285,9 @@ export function heroStep(state,job,dt) {
     const across=x*cos(h.yaw)+z*sin(h.yaw);
     const back=Math.max(0,z*cos(h.yaw)-x*sin(h.yaw));
     const lateral=h.pushing?.235*across*across:0;
-    const rate=pace*(1-(h.pushing?.1:.29)*back*back-lateral);
+    h.knee=state.reduced?0:Math.max(0,h.knee-tick/riseTime);
+    const lift=Math.min(1,Math.max(0,(h.knee-.09)/.52));
+    const rate=pace*(1-(h.pushing?.1:.29)*back*back-lateral)*(1-.93*lift*lift*(3-2*lift));
     const response=1-Math.exp(-tick*(h.recovery>.14&&h.pushing?2.25:h.pushing?7.5:state.reduced?34:x||z?13:19));
     h.vx+=(x*rate-h.vx)*response;
     h.vz+=(z*rate-h.vz)*response;
@@ -251,22 +295,8 @@ export function heroStep(state,job,dt) {
     distance+=moved;
     const open=h.pushing?0:1.29*across*(1-.91*back);
     const turn=wrap(PI-h.yaw-open-h.bodyYaw);
-    if(h.pushing) {
-      // Four swivelling casters allow a sideways push. Turning the bar
-      // pivots the operator around the axle only while actually rolling.
-      if(moved>0) {
-        h.cartX+=h.vx*tick;
-        h.cartZ+=h.vz*tick;
-        const steer=Math.max(-1.14*moved,Math.min(1.14*moved,turn));
-        const yaw=h.cartYaw+steer;
-        const u=h.cartX-reach*sin(yaw),v=h.cartZ-reach*cos(yaw);
-        if(clearHall(u,v)&&fireClearance(u,v,state,job)>=0){
-          h.bodyYaw=h.cartYaw=yaw;
-          state.player=u*units;
-          state.lane=v*units;
-        }
-      }
-    } else h.bodyYaw+=Math.max(-6.1*tick,Math.min(6.1*tick,turn*(1-Math.exp(-tick*13))));
+    if(h.pushing)pushCart(state,job,tick,moved,turn);
+    else h.bodyYaw+=Math.max(-6.1*tick,Math.min(6.1*tick,turn*(1-Math.exp(-tick*13))));
   }
   state.speed=h.free?Math.min(1,distance/Math.max(.0001,dt*pace)):0;
   if(state.speed>.01)state.heading=atan2(h.vx,h.vz);
