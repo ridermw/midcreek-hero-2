@@ -97,7 +97,8 @@ export function createWorld(canvas, map) {
     c.drawImage(background,-extent,-800,extent*2,1600);
   }
 
-  function draw(state, time) {
+  function draw(state, ms) {
+    const time=state.reduced ? 0 : ms;
     panels??=['systems','overview','tools'].map(id=>document.getElementById(id).getBoundingClientRect());
     const { player, phase, zoom, step }=state;
     const job=incident(state);

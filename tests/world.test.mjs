@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createShift } from '../game/shift.mjs';
 import { createWorld } from '../game/world.mjs';
 
-function tourCamera(t, width, height, panelBottom, dispatchTop) {
+function worldFixture(t, width, height, panelBottom, dispatchTop) {
   const noop=()=>{};
   let camera;
   const context={
@@ -22,15 +22,32 @@ function tourCamera(t, width, height, panelBottom, dispatchTop) {
   };
   t.after(()=>{ delete globalThis.document; delete globalThis.devicePixelRatio; });
   const world=createWorld(canvas,canvas);
-  return (station,zoom)=>{
+  function tourCamera(station,zoom) {
     world.draw({...createShift(),station,zoom},0);
     return camera;
-  };
+  }
+  return {world,context,tourCamera};
 }
+
+test('reduced motion freezes coolant droplets in live and replay frames',t=>{
+  const {world,context}=worldFixture(t,800,600,100,500);
+  const state=createShift();
+  function frame(time) {
+    const ellipses=[];
+    context.ellipse=(x,y)=>ellipses.push([x,y]);
+    world.draw(state,time);
+    return ellipses;
+  }
+  assert.notDeepEqual(frame(0),frame(200));
+  state.reduced=true;
+  assert.deepEqual(frame(0),frame(200));
+  state.replaying=true;
+  assert.deepEqual(frame(0),frame(200));
+});
 
 for (const [width,height,upper,lower] of [[390,844,212,700],[320,568,180,435],[667,375,115,272]]) {
   test(`tour equipment fits between controls at ${width}x${height}`,t=>{
-    const camera=tourCamera(t,width,height,upper,lower);
+    const {tourCamera:camera}=worldFixture(t,width,height,upper,lower);
     // Projected outer edges of the entrance, cooling plant and perimeter equipment.
     const edges=[[-567,-625,-167,-264],[-924,-493,-498,-14],[165,-628,743,-73]];
     for (const zoom of [.8,1]) {

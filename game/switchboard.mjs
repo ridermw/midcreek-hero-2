@@ -46,8 +46,8 @@ export function switchboard(el, act) {
       {id:'return',label:'Practice',detail:'Return to hall'});
     const key=buttons.map(b=>b.id).join(' ');
     const rebuild=previous!==key || force;
+    const focused=rebuild&&group.contains(document.activeElement)?document.activeElement.value:null;
     if(rebuild) {
-      const focused=group.contains(document.activeElement)?document.activeElement.value:null;
       group.replaceChildren(...buttons.map(({id})=>{
         const b=document.createElement('button');
         b.value=id;
@@ -55,7 +55,6 @@ export function switchboard(el, act) {
         b.onclick=()=>act(id);
         return b;
       }));
-      if(focused)(Array.from(group.children).find(b=>b.value===focused)??group.firstElementChild).focus({preventScroll:true});
       previous=key;
     }
     buttons.forEach(({id,label,detail,disabled},i)=>{
@@ -79,8 +78,9 @@ export function switchboard(el, act) {
       b.classList.toggle('open',g.isolated['ABC'.indexOf(id)]===true);
       b.disabled=Boolean(disabled);
     });
-    if(rebuild&&group.contains(document.activeElement)&&document.activeElement.disabled) {
-      group.querySelector('button:enabled')?.focus({preventScroll:true});
+    if(focused) {
+      const replacement=Array.from(group.children).find(b=>b.value===focused&&!b.disabled);
+      (replacement??group.querySelector('button:enabled'))?.focus({preventScroll:true});
     }
   }
   return show;
