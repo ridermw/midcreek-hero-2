@@ -1,4 +1,15 @@
 import { CylinderGeometry, DoubleSide, Mesh, ShaderMaterial, Vector2 } from 'three';
+import { nominalFlow } from './instruments.mjs';
+import { fittingHeight } from './lighting-layout.mjs';
+
+// Q = A v. Convert the metered flow to m³/s before solving the section
+// of the falling stream. The capsule sweep and surface use the same core.
+const volume=nominalFlow/(60000*Math.PI);
+const horizontal=Math.hypot(.35,1.7);
+export function streamRadius(fraction,age) {
+  const speed=Math.hypot(horizontal*fraction,.44*fraction-9.81*age);
+  return Math.sqrt(volume*fraction/Math.max(.08,speed));
+}
 
 // Fifty 1/120 s sections cover the longest flight from the coupling.
 // Pressure at *launch* controls each parcel, including the tail that falls
@@ -73,30 +84,30 @@ const shape=`
     vec3 tangent=normalize(path(min(${count-1},i+1))-path(max(0,i-1)));
     vec3 across=normalize(cross(tangent,vec3(.98,0.,.2)));
     vec3 normalDir=position.x*across+position.z*cross(across,tangent);
-    float speed=length(vec2(1.736*fraction,.44*fraction-9.81*age));
-    // Q = A v. Constriction and the moving surface waves are independent
-    // of the segment count and the display frame rate.
+    float speed=length(vec2(${horizontal}*fraction,.44*fraction-9.81*age));
     float phase=clock-age;
-    float wave=sin(98.*phase+2.*normalDir.x)+.54*cos(161.*phase+normalDir.y);
-    float radius=.012*sqrt(1.79*fraction/max(.08,speed))*(1.+(.05+.29*age)*wave);
+    float wave=sin(98.*phase+2.*normalDir.x)+.54*cos(161.*phase+normalDir.y+sin(45.*phase));
+    float neck=smoothstep(.05,.34,age);
+    float radius=sqrt(${volume}*fraction/max(.08,speed))*(1.+(.059+.26*neck)*wave);
     site=(modelMatrix*vec4(path(i)+radius*normalDir,1.)).xyz;
-    n=normalDir+tangent*(.14+.26*age)*wave;
+    n=normalDir+tangent*(.11+.27*neck)*wave;
     gl_Position=projectionMatrix*viewMatrix*vec4(site,1.);
   }
 `;
 
 const liquid=`
-  uniform sampler2D sceneColor,solid;
-  uniform float stopAge;
+  uniform sampler2D sceneColor,solid,field,tubes;
+  uniform float stopAge,clock;
   uniform vec2 pixel;
   uniform bool composite;
   varying vec3 site,n;
   varying float age,fraction;
   void main() {
     if(site.y<.009||fraction<.028||age>stopAge)discard;
-    vec3 normal=normalize(n);
+    vec3 eddy=texture2D(field,vec2(.78*(clock-age),.11*n.x+.08*n.y)).rgb-.5;
+    vec3 normal=normalize(n+eddy*(.24+age));
     vec3 eye=normalize(cameraPosition-site);
-    float cosine=dot(normal,eye);
+    float cosine=min(1.,dot(normal,eye));
     if(cosine<=.0)discard;
     vec2 uv=gl_FragCoord.xy*pixel;
     vec3 through=vec3(.09,.24,.27);
@@ -110,22 +121,26 @@ const liquid=`
     }
     vec3 r=reflect(-eye,normal);
     float f=.02+.98*pow(1.-cosine,5.);
-    float top=site.z+r.z*(3.934-site.y)/max(.025,r.y);
-    float strip=abs(mod(top+1.16,2.32)-1.16);
-    float lum=smoothstep(.12,.4,r.y)*(1.-smoothstep(.07,.225,strip));
-    vec3 reflected=vec3(.18,.26,.3)+vec3(2.5,3.21,3.64)*lum;
-    vec3 c=mix(through,reflected,.18+.76*f);
-    c+=vec3(.11,.21,.25)*(.34+age+f);
+    vec2 hit=site.xz+r.xz*(${fittingHeight}-site.y)/max(.025,r.y);
+    vec2 cell=clamp(vec2(floor((hit.x+9.6)/3.28),round(hit.y/2.32)),vec2(0.,-2.),vec2(5.,2.));
+    vec2 offset=abs(hit-vec2(cell.x*3.28-8.07,cell.y*2.32));
+    float lum=smoothstep(.13,.39,r.y)*(1.-smoothstep(.065,.24,offset.y))*(1.-smoothstep(1.47,1.6,offset.x));
+    vec3 lamp=texture2D(tubes,(cell+vec2(.5,2.5))/vec2(6.,5.)).rgb*12.;
+    vec3 reflected=vec3(.11,.16,.21)+.72*lamp*lum;
+    float air=smoothstep(.075,.31,eddy.b+.2*eddy.g+.25*age);
+    vec3 c=mix(through,reflected,.12+.84*f);
+    c+=vec3(.69,.85,.92)*(.037+.12*f+air*(.12+age)*fraction);
     gl_FragColor=vec4(c,composite?.93:.59);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
 `;
 
-export function createJet(parent,clock,separate) {
+export function createJet(parent,clock,separate,field,tubes) {
   const flow=createFlow();
   const uniforms={
-    clock,head:{value:flow.head},composite:{value:false},stopAge:{value:1},
+    clock,field:{value:field},tubes:{value:tubes},
+    head:{value:flow.head},composite:{value:false},stopAge:{value:1},
     sceneColor:{value:null},solid:{value:null},pixel:{value:new Vector2()},
   };
   const material=new ShaderMaterial({

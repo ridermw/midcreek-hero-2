@@ -1,5 +1,6 @@
 import { Matrix4, Vector3, Vector4 } from 'three';
 import { beadCount, drainTime, shield } from './eyewear.mjs';
+import { streamRadius } from './jet.mjs';
 
 // Capsule centres measured in the individual rig parts, in metres.
 const shapes={
@@ -78,7 +79,7 @@ export function jetContacts(scene) {
       if(speed<.04)continue;
       const travel=speed*age;
       point.set(x-.35*travel+.013*age*Math.sin(72*(t-age)),.46+.44*travel-4.905*age*age,.21+1.7*travel);
-      const id=touching(.009);
+      const id=touching(streamRadius(speed,age));
       if(id>=0) {
         normal.normalize();
         return Object.freeze({...stain(id,t,1),age,speed,x:point.x,y:point.y,z:point.z,

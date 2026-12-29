@@ -1,6 +1,6 @@
 import { incident } from './shift.mjs';
 import { nextEdge } from './squall.mjs';
-import { editTake, returnRun, westWindow } from './director.mjs';
+import { editTake, returnRun, spray, westWindow } from './director.mjs';
 
 // Capture simulation state, not pixels. The director can revisit the same
 // physical repair with another lens; playback never calls the shift reducer.
@@ -271,15 +271,29 @@ export function attachReview(el, recorder, request, back) {
   const director=el('director');
   const rate=el('speed');
   const marker=el('timecode');
+  const panel=el('review');
+  let visibleUntil=0;
+  function reveal() {
+    if(panel.hidden)return;
+    visibleUntil=performance.now()+1500;
+    panel.classList.remove('watching');
+  }
+  for(const event of ['pointerdown','pointermove','keydown','focusin'])
+    document.addEventListener(event,reveal,{passive:true});
   function update(job) {
     const duration=recorder.duration();
-    play.textContent=recorder.playing?'Pause':'Play';
+    const watching=recorder.directing&&recorder.playing&&performance.now()>visibleUntil;
+    panel.classList.toggle('watching',watching);
+    const action=recorder.playing?'Pause':'Play';
+    if(play.textContent!==action)play.textContent=action;
     play.disabled=duration<.015;
     rate.textContent=recorder.speed+'×';
     const shot=recorder.shot;
     director.hidden=lens.hidden||!recorder.canDirect;
-    director.setAttribute('aria-pressed',String(recorder.directing));
-    lens.textContent=shot===westWindow?'West':shot===returnRun?'Banks':cameras[shot];
+    const pressed=String(recorder.directing);
+    if(director.getAttribute('aria-pressed')!==pressed)director.setAttribute('aria-pressed',pressed);
+    const view=shot===westWindow?'West':shot===returnRun?'Banks':shot===spray?'Spray':cameras[shot];
+    if(lens.textContent!==view)lens.textContent=view;
     const label=shot===westWindow?'WEST 01':shot===returnRun?'ROW B':shot===6?'B07':
       job?(job.storm?'WATCH':job.grid?'ISLAND':job.rack):'REPLAY';
     marker.textContent=label+'  −'+Math.max(0,duration-recorder.cursor).toFixed(1)+' s';

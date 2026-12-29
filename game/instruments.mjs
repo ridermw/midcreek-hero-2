@@ -8,11 +8,15 @@ function sample(channel, value, unit, scale, reference, extra, target, rule) {
   };
 }
 
+// Nominal flow through the damaged union at 2.8 bar, in litres per minute.
+export const nominalFlow=14;
+export const measuredFlow=bar=>Math.round(nominalFlow*Math.sqrt(bar/2.8));
+
 function loop(bar,play) {
   const rule='Match the logged loop pressure.';
   const test='Play '+play+' mm';
   return [
-    sample('Loop',bar,'bar',6,test,'Flow 14 L/min',bar,rule),
+    sample('Loop',bar,'bar',6,test,'Flow '+measuredFlow(bar)+' L/min',bar,rule),
     sample('Log',bar,'bar',6,test,'Max play 0.5 mm',bar,rule),
   ];
 }

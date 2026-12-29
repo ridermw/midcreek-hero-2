@@ -37,6 +37,28 @@ test('Auto cut restores the manual choice on toggle and C advances from the visi
   assert.equal(r.directing,false);
 });
 
+test('Auto cut leaves the service visor at tool release, not halfway through the reserve hold',()=>{
+  const s=createCascade(true),r=flightRecorder();
+  s.plant.squall=true;
+  startRun(s);
+  s.index=1;
+  s.step=1;
+  for(const [time,phase] of [[15,'repair'],[18,'work'],[19.5,'hold'],[22,'hold'],[23,'done'],[25,'done']]){
+    s.plant.time=time;
+    s.phase=phase;
+    s.hero.free=phase==='hold'||phase==='done';
+    r.remember(s,time);
+  }
+  r.open(false);
+  r.direct();
+  const view=t=>{r.seek(t-15);return r.sample().state.replayAngle};
+  assert.equal(view(19.4),3);
+  assert.notEqual(view(19.5),3);
+  assert.equal(view(19.5),view(22));
+  assert.notEqual(view(22),view(22.9));
+  assert.equal(view(22.9),view(24));
+});
+
 test('Auto cut anticipates the actual utility edges even in a wrapped take and never changes the incident',()=>{
   const s=createCascade(false),r=flightRecorder();
   s.plant.squall=true;

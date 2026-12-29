@@ -956,20 +956,22 @@ function leg(parent,s) {
     })));
     p.bar(alloy,.005,[s*.102,-.162,-.016],[s*.109,-.162,-.016]);
   });
-  let fit,fold;
+  let fit,fold,padCenter;
   const lower = part(parent,'Shin',p=>{
     fold=trousers(p,s);
     const pad=[[-.09,.067,.071,.57],[-.083,.077,.084,.83],[-.072,.081,.088,1.14],
       [-.063,.08,.086,.59],[-.056,.082,.093,1.05],[-.025,.084,.097,1.21],
       [.022,.084,.096,1.14],[.049,.081,.089,.92],[.056,.078,.084,.61],
       [.067,.075,.084,1.13],[.079,.061,.063,.83]];
+    const start=p.pieces.reduce((n,g)=>n+g.attributes.position.count,0);
     fit=hingedPanel(p,0x2b415a,pad.map(([y,w,d,tint])=>samples(11,i=>{
       const u=i/5-1, edge=1-.14*u**8;
       return [w*edge*sin(1.25*u),y*(1-.27*u*u),d*edge*cos(1.25*u),tint];
     })),[.02,.055,.08,.14,.31,.65,.84,.9,.97,1]);
+    padCenter=start+Math.floor(p.pieces.at(-1).attributes.position.count/2);
   });
   const shoe=part(parent,'Boot',boot);
-  return { s,upper,lower,bend:angle=>{fit(lower,angle);fold(lower,angle,shoe);},
+  return { s,upper,lower,padCenter,bend:angle=>{fit(lower,angle);fold(lower,angle,shoe);},
     boot:shoe,plant:v(),from:v(),pitch:0,lift:0 };
 }
 
@@ -2498,11 +2500,14 @@ function footContact(f,root,contact) {
   f.boot.rotation.set(f.pitch,angle,0,'YXZ');
   f.boot.position.copy(local(root,f.plant)).add(v(roll*sin(angle),pivot*sin(f.pitch)+f.lift,roll*cos(angle)));
   f.ankle = onBone(f.boot,v(0,ankle,0));
-  const reach = min(1,Math.abs(f.pitch)*1.8);
-  const shift = lerp(.059,pivot,reach)*root.scale.x;
-  const width = .233*(1-.75*ease(0,.1,f.lift));
+  // Shorten the footprint from the end that lifts off the floor.
+  const tilt = sin(f.pitch);
+  const heel = 1-ease(0,.13,f.lift+(pivot+.063)*tilt);
+  const toe = 1-ease(0,.13,f.lift+(pivot-.189)*tilt);
+  const shift = (roll+lerp(-.063,.189,.5+.5*(toe-heel))*cos(f.pitch))*root.scale.x;
+  const width = .258*root.scale.x*max(heel,toe);
   contact(f.s<0?0:1,f.plant.x+shift*sin(f.angle),f.plant.z+shift*cos(f.angle),
-    width,width*(2.06-reach),f.angle);
+    width,width*(.85+1.18*min(heel,toe)),f.angle);
 }
 
 const over = rot(PI/2,PI);
@@ -2944,9 +2949,14 @@ export function createRig(scene,recorded=false) {
       const open=walk ? .14*Math.abs(sin(f.angle-yaw))+.11*Math.abs(side) : 0;
       solve(f,sockets[i],f.ankle,v(f.s*(.086+open),0,1),thigh,shin);
     });
-    const knee = world(root,legs[0].lower.position);
-    const pressure = 1-ease(.09,.24,knee.y);
-    contact(7,knee.x,knee.z,.274*pressure,.304*pressure,yaw);
+    // Project the pad and follow the low end of the shin as it loads.
+    const {lower,padCenter} = legs[0];
+    const pad = world(root,onBone(lower,v().fromBufferAttribute(lower.geometry.attributes.position,padCenter)));
+    const cuff = world(root,legs[0].ankle);
+    const bearing = atan2(cuff.x-pad.x,cuff.z-pad.z);
+    const spread = root.scale.x*(1-ease(.04,.2,pad.y));
+    pad.lerp(cuff,.16);
+    contact(7,pad.x,pad.z,.33*spread,.54*spread,bearing);
 
     const effort = reach*(state.precision?.009:.021)*force;
     const feed=tool==='Use backup'||tool==='Boot switch';

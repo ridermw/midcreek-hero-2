@@ -203,6 +203,14 @@ test('a wrong tool costs one mistake, leaves the rack active and allows recovery
   assert.equal(state.step,1);
 });
 
+test('the same damaged union passes more coolant at a higher measured pressure',()=>{
+  const low=incident(challengeCall('coolant',false)).sample;
+  const high=incident(challengeCall('coolant',true)).sample;
+  assert.match(low.caption,/2\.3 bar.*13 L\/min/);
+  assert.match(high.caption,/4\.6 bar.*18 L\/min/);
+  assert.match(incident(createShift()).sample.caption,/2\.8 bar.*14 L\/min/);
+});
+
 test('a sampled pressure persists across isolation; untimed credit follows the entire run',()=>{
   const signals=new Set();
   for(const n of [.12,.36,.61,.87]) {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Group, Scene } from 'three';
-import { createFlow, createJet } from '../game/jet.mjs';
+import { createFlow, createJet, streamRadius } from '../game/jet.mjs';
 import { flightRecorder } from '../game/playback.mjs';
 import { createShift, incident } from '../game/shift.mjs';
 import { createRig } from '../game/rig.mjs';
@@ -56,6 +56,17 @@ test('launched coolant continues to hit the floor after the valve is shut',()=>{
   assert.equal(stream.update(.6,0).range,0);
   assert.equal(stream.update(.1,1.4,true).speed,Math.fround(1.4));
   assert.equal(stream.update(0,0).speed,0);
+});
+
+test('the stream narrows in free fall without inventing coolant or leaking through a closed valve',()=>{
+  const flow=createFlow();
+  const impact=flow.update(0,1);
+  const bore=streamRadius(1,0),foot=streamRadius(1,impact.age);
+  assert.ok(foot<bore);
+  const litres=(r,v)=>Math.PI*r*r*v*60000;
+  assert.ok(Math.abs(litres(bore,1.791)-14)<.01);
+  assert.ok(Math.abs(litres(foot,Math.sqrt(1.791**2+2*9.81*.46))-14)<.01);
+  assert.equal(streamRadius(0,.1),0);
 });
 
 test('one linear valve stroke produces the same jet at four display rates',()=>{

@@ -35,7 +35,7 @@ import { createBufferBank } from './buffer.mjs';
 import { createImager } from './imager.mjs';
 import { westSun } from './lighting-layout.mjs';
 import { frontWeather, gridDown, returnAge } from './squall.mjs';
-import { returnRun, westWindow } from './director.mjs';
+import { returnRun, spray, westWindow } from './director.mjs';
 
 const { clamp, smoothstep } = MathUtils;
 
@@ -347,7 +347,7 @@ export async function createStage(canvas,map,marker,context) {
   await yieldFrame();
   const lead=createRig(second,true);
   const leadTracks=createTracks(second);
-  const calls=createIncidents(damage,floor.reflection,compact);
+  const calls=createIncidents(damage,floor.reflection,compact,ceiling.radiance);
   const scanner=createTracer(hall);
   const path=routeLines(hall);
   const limits=safetyMarks(hall);
@@ -451,8 +451,8 @@ export async function createStage(canvas,map,marker,context) {
     const moving=lens.follow(state,job,time,cameraDt,crew.visor,lead.visor);
     const eye=Boolean(state.patrol)&&!lens.transitioning();
     const direct=inAisle(state);
-    const utility=state.replayAngle===westWindow||state.replayAngle===returnRun;
-    const interior=eye||direct||usesVisor(state)||lens.watchLevel()||state.replayAngle===4||state.replayAngle===6||utility;
+    const insert=state.replayAngle===westWindow||state.replayAngle===returnRun||state.replayAngle===spray;
+    const interior=eye||direct||usesVisor(state)||lens.watchLevel()||state.replayAngle===4||state.replayAngle===6||insert;
     const twoShot=state.replayAngle===5;
     const ceilingVisible=interior||state.replayAngle===1&&station==null;
     if(ceilingVisible)lens.camera.layers.enable(2);
@@ -463,7 +463,7 @@ export async function createStage(canvas,map,marker,context) {
     if(!state.replaying&&!reduced&&((direct?state.speed>.01:phase==='walk')||phase==='work'||state.storm?.remaining>0||state.patrol?.speed>.1))adapt(dt);
     mainRow.visible=station==null;
     hall.visible=mainRow.visible&&!search;
-    exhaust.visible=Boolean(state.patrol||direct||state.replayAngle===4||state.replayAngle===6||utility);
+    exhaust.visible=Boolean(state.patrol||direct||state.replayAngle===4||state.replayAngle===6||insert);
     damage.visible=!circuit;
     foreground.visible=interior||!twoShot&&!lens.transitioning()&&station==null && lens.camera.position.y>2.26 && !(job.type==='fire'&&
       (phase==='repair'||phase==='work'));

@@ -1,6 +1,7 @@
 import { createShift, incident, arrive } from './shift.mjs';
 import { enableHero, stopHero } from './hero.mjs';
 import { valveStops } from './drive.mjs';
+import { measuredFlow } from './instruments.mjs';
 import { gridDown, nextEdge, returnAt } from './squall.mjs';
 
 const memory=['step','jobErrors','locked','traced','surveyed','precision','attempted','prepared','hint'];
@@ -17,10 +18,7 @@ export function createCascade(ponytail,random=Math.random) {
   state.phase='brief';
   // A 12 L local reserve. Scale orifice flow with the measured head;
   // the two readings on the technician's panel are sample-and-hold.
-  const sample=state.signals[0][0];
-  const flow=Math.round(14*Math.sqrt(sample.target/2.8));
-  sample.extra='Flow '+flow+' L/min';
-  sample.caption=[sample.channel+' '+sample.reading,sample.reference,sample.extra].join(' · ');
+  const flow=measuredFlow(state.signals[0][0].target);
   state.plant={sites:jobs.map(()=>remember(state)),time:0,charge:100,low:100,water:100,temp:27,
     deficit:0,shed:false,trip:'',load:.76,peak:27,alert:0,teeth:0,leakRate:100*flow/(12*60)};
   return state;

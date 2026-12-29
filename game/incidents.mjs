@@ -584,7 +584,7 @@ function coolant(parent, kit) {
     };
   }
   const landing = new THREE.Vector2();
-  const jet=createJet(parent,kit.flow.clock,Boolean(reflection));
+  const jet=createJet(parent,kit.flow.clock,Boolean(reflection),kit.flow.field.value,kit.tubes);
   const ripples = createRipples(), read = createRippleReader();
   const drags = [];
   water.ripples = {value:ripples.map};
@@ -668,27 +668,45 @@ function coolant(parent, kit) {
   return animate;
 }
 
-// Shade the swept area at one depth just behind the grille. The shutter
-// integrates a curved vane and its neighbour, not spaced ghost copies.
 function impeller(fan, field) {
+  // One sector per vane, from the trailing hem over the crown and rolled
+  // leading edge. The margins meet behind the blade to carry the shutter.
+  const pitch = tau/7, spans = 28, parts = [];
+  const profile = [[null,.173],[1,.179],[.97,.182],[.9,.184],[.55,.194],
+    [0,.204],[-.5,.21],[-.86,.211],[-.94,.21],[-.98,.208],[-1,.201],[null,.173]];
+  for (let i=-3; i<=3; i++) {
+    const vane = new THREE.PlaneGeometry(1,1,spans,profile.length-1);
+    const { position, uv } = vane.attributes;
+    for (let j=0; j<position.count; j++) {
+      const s = uv.getX(j), r = .055+.182*s;
+      const [u, z] = profile[Math.floor(j/(spans+1))];
+      const chord = .14+.12*sin(2.84*s)+.07*sqrt(1-s**12);
+      const angle = i*pitch + (u === null ? (uv.getY(j)-.5)*pitch : u*chord);
+      const bend = .08+s*(1.06-s*(.69+.56*s));
+      position.setXYZ(j,r*cos(angle+bend),r*sin(angle+bend),z);
+      uv.setXY(j,angle,chord);
+    }
+    vane.computeVertexNormals();
+    parts.push(vane);
+  }
   const shutter = { value:0 };
   const material = new THREE.MeshStandardMaterial({ roughness:.48, metalness:.16 });
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, { shutter, field });
-    const varyings = 'varying vec2 disc; varying vec3 tangentV;\n';
+    const varyings = 'uniform float shutter; varying vec2 disc, blade; varying vec3 swept; varying float blur;\n';
     shader.vertexShader = varyings + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       disc=position.xy/.238;
-      tangentV=normalMatrix*vec3(-disc.y,disc.x,0.);
+      blade=uv;
+      swept=normalMatrix*vec3(-.22*disc.y,.22*disc.x,1.);
+      blur=smoothstep(.018,.23,shutter);
+      transformed.z=mix(position.z,.194,blur);
     `);
-    shader.fragmentShader = varyings + 'uniform float shutter; uniform sampler2D field;\n' +
+    shader.fragmentShader = varyings + 'uniform sampler2D field;\n' +
       shader.fragmentShader.replace('#include <color_fragment>', `
         const float pitch=6.2831853/7.;
         float r=length(disc);
-        float span=clamp((r-.29)*1.41,0.,1.);
-        float bend=.18+span*(1.38+span*(-2.01+.74*span));
-        float chord=.264+.18*(1.-smoothstep(-.08,.45,span));
-        float angle=atan(disc.y,disc.x)-bend-.5*shutter;
+        float angle=blade.x, chord=blade.y;
         float vane=mod(angle+.5*pitch,pitch)-.5*pitch;
         float aperture=min(.41,shutter+length(fwidth(disc))/max(.18,r));
         float sector=1.-smoothstep(-aperture,aperture,abs(vane)-chord);
@@ -697,21 +715,22 @@ function impeller(fan, field) {
         float indexVane=1.-smoothstep(-aperture,aperture,abs(angle)-chord);
         vec3 enamel=mix(vec3(.31,.428,.46),vec3(.003,.343,.354),indexVane/max(.001,coverage));
         vec3 grain=texture2D(field,disc*1.74).rgb-.5;
-        float lip=1.-smoothstep(.007,.024+aperture,abs(abs(vane)-chord));
-        float polish=1.+(.36*grain.b+.13*grain.r-.54*lip*sin(7.*vane))/(1.+14.*shutter);
+        float lip=1.-smoothstep(.005,.022+aperture,abs(vane+.9*chord));
+        float polish=1.+(.26*grain.b+.12*grain.r+.54*lip+.33*cos(7.*vane+.82))*(1.-blur)/(1.+14.*shutter);
         diffuseColor.rgb=enamel*polish*(1.-.48*smoothstep(.83,1.,r));
       `).replace('#include <normal_fragment_maps>', `
-        normal=normalize(normal+tangentV*(.22-.111*sin(7.*vane)/(1.+12.*shutter)));
+        normal=normalize(mix(normal,swept,blur));
       `).replace('#include <opaque_fragment>', `
+        if(coverage<.001)discard;
         outgoingLight=mix(vec3(.003,.006,.008),outgoingLight,coverage);
         #include <opaque_fragment>
       `);
   };
-  const wheel = mount(fan, new THREE.Mesh(new THREE.CircleGeometry(.238,80), material), 0, 0, .215);
+  const wheel = mount(fan, new THREE.Mesh(mergeGeometries(parts), material));
   wheel.receiveShadow = true;
   return (angle, speed, spin) => {
-    wheel.rotation.z = angle;
     shutter.value = speed * (.008 + .018*spin);
+    wheel.rotation.z = angle + .5*shutter.value;
   };
 }
 
@@ -1095,13 +1114,13 @@ const stations = { coolant, thermal, power, fire };
 const points = { coolant:.63, thermal:1.48, power:1.16, fire:1.12 };
 const locked = [.11,1.71,1.32], inspection = [.04,.65,1.23];
 
-export function createIncidents(scene, reflection, compact) {
+export function createIncidents(scene, reflection, compact, tubes) {
   const group = mount(scene, new THREE.Group());
   const flow = { field: { value: turbulence() }, clock: { value: 0 } };
   const random = seeded(4771);
   const steps = wetSteps(scene);
   const kit = {
-    finish: finishes(), flow, reflection, compact, wash:jetContacts(scene),
+    finish: finishes(), flow, reflection, compact, tubes, wash:jetContacts(scene),
     seeds: Array.from({length:232}, () => ({a:random(), b:random(), c:random(), d:random()})),
     debris: particles(group, flow, sweeps*flakes+motes, tumble, flake, 2),
     sparks: particles(group, flow, 32, tracer, spark, 4, true),

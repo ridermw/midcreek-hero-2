@@ -2,7 +2,7 @@ import { MathUtils, PerspectiveCamera, Vector3 } from 'three';
 import { clearHall, patrolView } from './patrol.mjs';
 import { controlPoint, createVisor, usesVisor } from './visor.mjs';
 import { operatorPosition } from './hero.mjs';
-import { returnRun, westWindow } from './director.mjs';
+import { returnRun, spray, westWindow } from './director.mjs';
 import { returnAge } from './squall.mjs';
 
 const mix = MathUtils.lerp;
@@ -101,6 +101,13 @@ export function createLens(canvas) {
     if(!state.hero||state.inspect!=null||state.station!=null)return trackside(state);
     const x=state.player/60,z=state.lane/60;
     const narrow=camera.aspect<.85;
+    if(state.replayAngle===spray) {
+      // Stay on the actual leak as the leg passes and the operator walks on.
+      const pipe=state.wash?.bay??job.bay;
+      const at=pipe*.8+.4;
+      target.set(at-.075,.345,.473);
+      return frameAt(at+(narrow?1.2:.91),.39,.396,narrow?56:48);
+    }
     if(state.phase==='repair'||state.phase==='work'){
       controlPoint(target,state,job);
       const valve=job.type==='coolant';
