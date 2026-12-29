@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { dock, pose } from './motion.mjs';
+import { dock, pose, stride, travel } from './motion.mjs';
 import { seeded } from './fabrication.mjs';
 
 // All lengths are metres. Bones point down -Y; the technician looks along +Z.
@@ -710,24 +710,31 @@ function onBone(mesh,point) {
   return point.multiply(mesh.scale).applyQuaternion(mesh.quaternion).add(mesh.position);
 }
 
-function steer(cart,p,state,reset,contact) {
-  // motion.offset is in the original aisle projection (u-v, .63*(u+v)).
-  // Undo the projection, keeping a fixed drawbar length through each corner.
-  const [u,w] = p.push && state.offset ? p.offset : dock;
-  const yaw = atan2(u+w/.63,w/.63-u);
+// motion.offset is in the original aisle projection (u-v, .63*(u+v)).
+const barAngle = ([u,w]) => atan2(u+w/.63,w/.63-u);
+const dockYaw = barAngle(dock);
+
+function steer(cart,p,state,walk,reset,contact) {
+  const yaw = p.push ? walk?.bar ?? barAngle(state.offset??dock) : dockYaw;
   const frame = cart.frame;
-  const x = p.push ? state.player : state.parked??state.player;
+  const base = p.push ? walk?.center ?? v(state.player/60,0,state.lane/60)
+    : v((state.parked??state.player)/60,0,64/60);
+  const rotation = turn(yaw-frame.rotation.y);
   frame.rotation.y = yaw;
-  frame.position.set(x/60+.87*sin(yaw),0,(p.push?state.lane:64)/60+.87*cos(yaw));
+  frame.position.copy(base).add(v(.87*sin(yaw),0,.87*cos(yaw)));
   contact(2,frame.position.x,frame.position.z,.97,1.09,yaw);
   cart.wheels.forEach(({fork,wheel,last},i)=>{
     const current = onBone(frame,fork.position.clone());
     const dx = current.x-last.x, dz = current.z-last.z;
     const distance = hypot(dx,dz);
     if (!reset && distance>.00001) {
-      const steering = turn(atan2(dx,dz)-yaw-fork.rotation.y);
-      fork.rotation.y += steering*(1-Math.exp(-distance/.036));
-      const heading = yaw+fork.rotation.y;
+      // A caster trails the swivel in world space and can roll in reverse.
+      // Integrate the change of heading over distance, not render frames.
+      fork.rotation.y -= rotation;
+      const error = turn(atan2(dx,dz)-yaw-fork.rotation.y);
+      const steering = .5*turn(2*error)*(1-Math.exp(-distance/.036));
+      const heading = yaw+fork.rotation.y+steering*.5;
+      fork.rotation.y += steering;
       wheel.rotation.x += (dx*sin(heading)+dz*cos(heading))/tyre;
     }
     last.copy(current);
@@ -737,6 +744,152 @@ function steer(cart,p,state,reset,contact) {
   return yaw;
 }
 
+// Round the rig's centre of mass through the seams without moving any of
+// the route markers. A technician on the bypass steps around a parked cart.
+function centerline(path) {
+  const bends=[], passes=[];
+  for (const [i,leg] of path.legs.entries()) {
+    const previous=path.legs[i-1];
+    if (previous && leg.start!==path.pickup) {
+      const radius=min(25,previous.length*.5,leg.length*.5);
+      const x=leg.du/leg.length-previous.du/previous.length;
+      const z=leg.dv/leg.length-previous.dv/previous.length;
+      bends.push({at:leg.start,radius,x,z});
+    }
+    const shift=path.runs[i].dodge;
+    if (!shift) continue;
+    const sign=Math.sign(leg.dv), cross=path.legs[i+sign];
+    const room=cross && shift*sign*cross.du>0 ? min(100,cross.length) : 0;
+    const base=leg.start+(sign<0 ? leg.length : 0);
+    passes.push({base,sign,length:leg.length,shift,room});
+  }
+  for (const {base,sign,length,shift,room} of passes) {
+    const corner=bends.find(b=>b.at===base+sign*length);
+    if (corner && !room && Math.abs(shift)>.4) corner.radius=0;
+  }
+  return d=>{
+    const {player,lane}=travel(path,d/path.distance);
+    const center=v(player/60,0,lane/60);
+    for (const {at,radius,x,z} of bends) {
+      if (!radius) continue;
+      const bend=max(0,radius-Math.abs(d-at))**2/(4*radius*60);
+      center.x+=bend*x;
+      center.z+=bend*z;
+    }
+    for (const {base,sign,length,shift,room} of passes) {
+      const along=(d-base)*sign;
+      if (along<0 || along>length+room) continue;
+      if (along>length) center.x+=shift*(1-ease(length,length+room,along));
+      else {
+        const t=along/length;
+        center.x+=shift*sin(PI*(room ? min(.5,t) : t));
+        center.z+=(room ? -t*(1-t)**2 : ease(0,1,t)-t)*length/60*min(1,Math.abs(shift)/.5);
+      }
+    }
+    return center;
+  };
+}
+
+// Test the heel, instep and toe in the walking frame. Only adjust a
+// prospective landing or a swinging foot, never the one bearing weight.
+const sole=[-.034,.061,.156];
+function clearSole(point,angle,planted,side,yaw,scale,weight=1) {
+  const gap=point.clone().sub(planted.position).applyAxisAngle(up,-yaw).divideScalar(scale);
+  const a=angle-yaw, b=planted.angle-yaw;
+  let spread=0;
+  for (const p of sole) for (const q of sole) {
+    const x=gap.x+p*sin(a)-q*sin(b);
+    const z=gap.z+p*cos(a)-q*cos(b);
+    spread=max(spread,(.15-side*x)*(1-ease(.075,.16,Math.abs(z))));
+  }
+  point.addScaledVector(v(cos(yaw),0,-sin(yaw)),side*scale*weight*min(.24,spread));
+}
+
+function planWalk(path,legs,scale,startYaw,reset) {
+  const {distance,pickup,cart,steps}=path;
+  const aisle=cart && path.legs.find(l=>l.start>=pickup && l.du);
+  const take=cart ? path.runs[path.legs.findIndex(l=>l.start===pickup)].time : 0;
+  const centerAt=centerline(path);
+  const forward=centerAt(min(distance,18)).sub(centerAt(0));
+  const start=cart && !pickup ? dockYaw : atan2(forward.x,forward.z);
+  const rotate=.5+.27*ease(1.5,2.7,Math.abs(turn(start-startYaw)));
+  function frame(time,d) {
+    const push=cart && d>=pickup;
+    const center=centerAt(d);
+    const before=centerAt(max(push ? pickup : 0,d-18));
+    const after=centerAt(min(cart && !push ? pickup : distance,d+18));
+    const heading=atan2(after.x-before.x,after.z-before.z);
+    let bar=dockYaw;
+    if (push && aisle) {
+      // Overlapping turns make a shallow sweep on a short cross-aisle.
+      const enter=aisle.start, exit=enter+aisle.length;
+      const arc=ease(enter-62,enter+62,d)*(1-ease(exit-62,exit+62,d));
+      bar=lerp(dockYaw,Math.sign(aisle.du)*1.49,arc);
+    }
+    let facing=push ? bar+.13*sin(2*(heading-bar))*ease(0,18,min(d-pickup,distance-d)) : heading;
+    if (cart && !push) facing+=turn(dockYaw-facing)*ease(take-.7,take-.16,time);
+    const yaw=startYaw+turn(facing-startYaw)*ease(0,rotate,time);
+    return {center,heading,yaw,bar,push};
+  }
+
+  // Plan both ends of a swing at the actual contact times. Sampling a
+  // future stance rather than extrapolating the current heading keeps the
+  // outside foot on the bend, even if a frame skips over heel strike.
+  const at=time=>frame(time,stride(path,time*1000/path.duration).gait.d);
+  // Step out, not across the planted foot, on the push-to-pull turn.
+  const exitTime=aisle && path.runs[path.legs.indexOf(aisle)].end;
+  const cross=steps.findIndex(({heel},i)=>!steps[i+1] || exitTime<(heel+steps[i+1].heel)*.5);
+  const first=aisle ? Math.sign(aisle.du)*(cross%2 ? -1 : 1) : 1;
+  const prints=[first,-first].map(s=>{
+    const f=legs[s<0?0:1];
+    const position=v(s*.121,0,s*.046).multiplyScalar(scale)
+      .applyAxisAngle(up,startYaw).add(centerAt(0));
+    return {position:reset ? position : f.plant.clone(),angle:reset ? startYaw+s*.125 : f.angle,
+      roll:s===first ? 0 : cos(at(steps[0].heel).heading-startYaw)};
+  });
+  for (const [i,{lift,heel}] of steps.entries()) {
+    const s=i%2 ? -first : first;
+    const next=steps[i+2];
+    const off=next ? lerp(next.lift,next.heel,.1) : path.duration/1000;
+    const mid=at((heel+off)*.5);
+    const relative=mid.heading-mid.yaw;
+    const angle=mid.yaw+.16*sin(2*relative)+s*.065;
+    const down=at(heel), upAt=at(off);
+    const position=v(s*.109*scale,0,mid.push ? -.075 : -.027)
+      .applyAxisAngle(up,mid.yaw).add(down.center.clone().lerp(upAt.center,.5));
+    // Keep the whole support interval on this side of the hips, with
+    // room for the toe and the rear casters as the bar sweeps past.
+    for (const foot of [down,upAt]) {
+      position.sub(foot.center).applyAxisAngle(up,-foot.yaw);
+      const narrow=1-ease(.14,.41,Math.abs(position.z));
+      position.x+=s*max(0,.094*scale-s*position.x)*narrow;
+      position.applyAxisAngle(up,foot.yaw).add(foot.center);
+    }
+    // Limit the footprint against both hip sockets in the support window,
+    // allowing more reach behind the body where the heel can come up.
+    for (const foot of [down,upAt,down]) {
+      const hip=v(s*.094,0,foot.push ? -.032 : 0).multiplyScalar(scale)
+        .applyAxisAngle(up,foot.yaw).add(foot.center);
+      position.sub(hip);
+      const back=-position.x*sin(foot.yaw)-position.z*cos(foot.yaw);
+      position.clampLength(0,scale*(.337+.14*ease(.06,.32,back))).add(hip);
+    }
+    clearSole(position,angle,prints[i+1],s,down.yaw,scale);
+    for (const foot of [down,upAt]) if (foot.push) {
+      const axis=v(sin(foot.bar),0,cos(foot.bar));
+      const front=position.clone().sub(foot.center).dot(axis);
+      position.addScaledVector(axis,min(0,.274-front));
+    }
+    const pass=at(lerp(lift,heel,.55));
+    const open=(i ? .045 : .13)*ease(.6,1.23,Math.abs(turn(down.yaw-prints[i].angle)));
+    const through=v(s*(.119+open)*scale,0,pass.push ? -.075 : 0)
+      .applyAxisAngle(up,pass.yaw).add(pass.center);
+    const arc=through.sub(prints[i].position.clone().lerp(position,.5));
+    prints.push({position,angle,arc,roll:cos(relative)});
+  }
+  return {path,frame,prints,first,take};
+}
+
 function startStep(f) {
   f.from.copy(f.plant);
   f.startAngle = f.angle;
@@ -744,70 +897,52 @@ function startStep(f) {
   f.startPitch = f.pitch;
 }
 
-// Each heel strike records a world-space footprint. During contact the sole
-// rolls around this point instead of sliding backwards with the animation.
-function walkFoot(f,root,p,state,job,heading,reset) {
-  const phase = (p.cycle/tau+.26+(f.s>0?.5:0))%1;
-  const down = phase<.53;
-  const stride = 82/60;
-  const relative = turn(heading-root.rotation.y);
-  const forward = cos(relative);
-  const toe = root.rotation.y+clamp(turn(2*relative)*.5,-.34,.34)+f.s*.062;
-  const start = !f.walking;
-  const base = world(root,v(f.s*.106,0,0));
-  const remaining = !p.push || Math.abs(job.target-state.player)<1
-    ? hypot(job.target-state.player,64-state.lane)/60 : Infinity;
-  const lead = min(remaining,(.26-phase+(down?0:1))*stride);
-  const landing = base.clone().addScaledVector(v(sin(heading),0,cos(heading)),lead);
-  const speed = state.speed??1;
-  if (down) {
-    if (!f.down || reset) {
-      if (reset || !start || phase<.17) f.plant.copy(landing);
-      f.angle = toe;
-    }
-    f.lift = 0;
-    f.pitch = speed*forward*(-.22*(1-ease(0,.12,phase))+.44*ease(.38,.53,phase));
-  } else {
-    if (start || f.down || reset) {
-      if (reset) {
-        f.angle = toe;
-        f.plant.copy(base).addScaledVector(v(sin(heading),0,cos(heading)),-.26*stride);
-      }
-      startStep(f);
-      f.toeOff = start && !reset ? phase : .53;
-    }
-    const step = clamp((phase-f.toeOff)/(1-f.toeOff),0,1);
-    const swing = ease(0,1,step);
-    f.plant.lerpVectors(f.from,landing,swing);
-    f.angle = f.startAngle+turn(toe-f.startAngle)*swing;
-    f.lift = .088*sin(PI*step)*speed;
-    f.pitch = lerp(f.startPitch,-.22*forward*speed,swing)+.32*sin(tau*step)*speed*forward;
+// Ten percent double support. Roll heel-to-toe when pushing, toe-to-heel
+// when backing out. Only the airborne boot moves between world footprints.
+function walkFoot(f,root,{prints,first},beat,speed) {
+  const step=Math.floor(beat);
+  const i=step-(f.s===(step%2 ? first : -first) ? 0 : 1);
+  const phase=beat-i;
+  const from=prints[i+1], to=prints[i+3];
+  const strike=roll=>roll*(roll<0 ? -.44 : -.19);
+  const release=roll=>roll*(roll<0 ? .19 : .44);
+  f.plant.copy(from.position);
+  f.angle=from.angle;
+  f.lift=0;
+  f.pitch=strike(from.roll)*(1-ease(0,.2,phase))+release(from.roll)*ease(.77,1.1,phase);
+  if (phase>1.1 && to) {
+    const swing=ease(1.1,2,phase);
+    const arc=4*swing*(1-swing);
+    f.plant.lerp(to.position,swing).addScaledVector(to.arc,arc);
+    f.angle+=turn(to.angle-from.angle)*swing;
+    clearSole(f.plant,f.angle,prints[i+2],f.s,root.rotation.y,root.scale.x,ease(0,.23,arc));
+    f.lift=min(.067,.015+.05*from.position.distanceTo(to.position))*arc;
+    f.pitch=lerp(release(from.roll),strike(to.roll),swing);
   }
-  f.walking = true;
-  f.down = down;
-  f.stance = null;
+  f.pitch*=speed;
+  // A trailing ankle unloads through the toe before the knee locks.
+  const trailing=-local(root,f.plant).z;
+  if (trailing>.23) f.pitch=max(f.pitch,.58*ease(.23,.49,trailing));
 }
 
-function restFoot(f,root,stance,target,angle,kneel,reset,dt) {
+function restFoot(f,root,stance,target,angle,kneel,reset,dt,lead,grid) {
   const back = kneel && f.s<0;
   const position = v(f.s*(kneel?.138:.121),0,kneel?(back?-.546:.259):f.s*.046)
     .multiplyScalar(root.scale.x).applyAxisAngle(up,angle).add(target);
   const footAngle = angle+f.s*(back?.057:.125);
   if (stance!==f.stance) {
     startStep(f);
-    f.delay = f.s<0 ? .16 : 0;
+    f.delay = grid ? (f.s<0 ? .16 : 0) : (f.s===lead ? 0 : .28);
     f.elapsed = 0;
     f.stance = stance;
   }
   f.elapsed += dt;
-  const t = reset ? 1 : ease(f.delay,f.delay+.31,f.elapsed);
+  const t = reset ? 1 : ease(f.delay,f.delay+(grid?.31:.28),f.elapsed);
   if (reset) f.elapsed = 1;
   f.plant.lerpVectors(f.from,position,t);
   f.angle = t===1 ? footAngle : f.startAngle+turn(footAngle-f.startAngle)*t;
   f.lift = reset ? 0 : f.startLift*(1-t)+.074*sin(t*PI);
   f.pitch = lerp(f.startPitch,back?1.37:0,t);
-  f.walking = false;
-  f.down = false;
 }
 
 function footContact(f,root,contact) {
@@ -966,6 +1101,7 @@ export function createRig(scene) {
   const contact = shade(scene);
   let previousTime, approach = 0, lowering = 0, speed = 0, load = 0, check = 0;
   let yaw = 0, grip = 0, sway = 0, pendulum = 0;
+  let plan, lastStance, turnFrom, settling;
 
   function update(state,job,time,dt) {
     const p = pose(state,job);
@@ -978,52 +1114,72 @@ export function createRig(scene) {
     const reduced = state.reduced;
     const reset = previousTime==null || time<previousTime || reduced ||
       hypot(x-root.position.x,z-root.position.z)>1.25;
-    dt = previousTime===time ? 0 : clamp(dt,0,.067);
+    dt = previousTime===time ? 0 : clamp(dt,0,state.grid?.067:.1);
     previousTime = time;
     if (reduced) time = 0;
     const smooth = (old,value,rate) => reset ? value : lerp(old,value,1-Math.exp(-dt*rate));
     const move = (old,value,rate) => reset ? value : old+clamp(value-old,-rate*dt,rate*dt);
-    const cartYaw = steer(trolley,p,state,reset,contact);
-    const heading = state.heading??(p.away?-PI/2:PI/2);
+    root.scale.setScalar(jo?1:1.066);
+    const gait = p.walk && state.gait;
+    if (!gait) plan=null;
+    else if (reset || plan?.path!==gait.path) {
+      const idle=job.target<gait.path.legs[0].u ? -.91 : 1.19;
+      plan=planWalk(gait.path,legs,root.scale.x,reset ? idle : yaw,reset);
+    }
+    const walk = plan?.frame(gait.time,gait.d);
+    const cartYaw = steer(trolley,p,state,walk,reset,contact);
+    const heading = walk?.heading ?? state.heading ?? (state.away?-PI/2:PI/2);
     const workZ = job.type==='fire' ? 1.01 : .58;
     const idleYaw = job.target<state.player ? -.91 : 1.19;
     const stanceYaw = state.grid? -2.78 : atan2(target.x-x,target.z-workZ)+.12;
-    const facing = p.push ? cartYaw : p.walk ? heading : service ? stanceYaw : idleYaw;
+    const facing = walk?.yaw ?? (p.push ? cartYaw : p.walk ? heading : service ? stanceYaw : idleYaw);
     const reach = ease(0,1,p.reach);
     const arriving = p.tool ? ease(0,.18,state.progress) : 0;
-    approach = max(arriving,move(approach,+service,2.27));
-    lowering = max(coolant?arriving:0,move(lowering,+(service&&coolant),1.72));
+    approach = max(arriving,move(approach,+service,state.grid ? 2.27 : 1.78));
+    lowering = max(coolant?arriving:0,move(lowering,+(service&&coolant),state.grid ? 1.72 : 1.47));
     const kneel = ease(.1,1,lowering);
     const delta = turn(facing-yaw);
-    yaw += reset ? delta : delta*(1-(1-arriving)*Math.exp(-dt*(p.push?21:12)));
+    const stance = walk ? null : [x,service,jo,facing].join(':');
+    if (reset || stance!==lastStance) {
+      turnFrom=yaw;
+      settling=reset ? 1 : 0;
+      lastStance=stance;
+    }
+    settling+=dt;
+    const lead=turn(facing-turnFrom)<0 ? -1 : 1;
+    if (walk || reset) yaw+=delta;
+    else if (state.grid || p.walk) yaw+=delta*(1-(1-arriving)*Math.exp(-dt*12));
+    else yaw=turnFrom+turn(facing-turnFrom)*max(arriving,ease(0,.58,settling));
     const velocity = p.walk ? state.speed??1 : 0;
-    const acceleration = velocity-speed;
-    speed = smooth(speed,velocity,9);
-    grip = move(grip,+p.push,p.push?5:7);
-    load = move(load,+(heavy&&p.walk),3.8);
+    const acceleration = gait ? clamp(gait.acceleration/3,-1,1) : velocity-speed;
+    const forward = walk ? cos(heading-yaw) : 1;
+    speed = gait ? velocity : smooth(speed,velocity,9);
+    grip = gait && p.push ? (plan.take ? ease(-.16,.1,gait.time-plan.take) : ease(.04,.4,gait.time))
+      : move(grip,+p.push,p.push?5:7);
+    load = gait && heavy ? ease(0,.36,gait.time) : move(load,+(heavy&&p.walk),3.8);
     const idle = !p.walk && !p.tool && state.phase!=='lost';
     const beat = time%8.7;
     const look = ease(2.4,3,beat)*(1-ease(4.08,4.69,beat));
     check = move(check,idle ? (state.scan?1:look) : 0,5);
     const breathing = sin(3.05*time)+.22*sin(6.1*time-.32);
-    const swing = sin(p.cycle)*velocity;
+    const swing = sin(p.cycle)*velocity*(plan?.first??1);
     const shock = reduced ? 0 : (state.shock??0)*sin((state.shock??0)*PI*2);
-    const shift = .012*sin(time*1.46)*(1-kneel);
-    root.scale.setScalar(jo?1:1.066);
-    root.position.set(x,0,lerp(z,workZ,ease(0,1,approach)));
+    const shift = .012*sin(time*1.46)*(1-kneel)*(1-velocity);
+    if (walk) root.position.copy(walk.center);
+    else root.position.set(x,0,lerp(z,workZ,ease(0,1,approach)));
     root.rotation.y = yaw;
 
-    const stance = [x,service,jo,facing].join(':');
     const rest = v(x,0,service?workZ:z);
     for (const f of legs) {
-      if (p.walk) walkFoot(f,root,p,state,job,heading,reset);
-      else restFoot(f,root,stance,rest,facing,service&&coolant,reset,dt);
+      if (walk) walkFoot(f,root,plan,gait.beat,velocity);
+      else restFoot(f,root,stance,rest,facing,service&&coolant,reset,dt,lead,state.grid);
       footContact(f,root,contact);
     }
     const bob = velocity*(.015+.018*(1-cos(2*p.cycle)));
-    const swayX = shift-.025*cos(p.cycle)*velocity+.016*load;
-    pelvis.position.set(swayX,lerp(.905-bob,.481,kneel),-.065*kneel-.019*load);
-    pelvis.rotation.set(0,.098*swing,.022*cos(p.cycle)*velocity);
+    const transfer = cos(p.cycle)*velocity*(plan?.first??1);
+    const swayX = shift-.033*transfer+.016*load;
+    pelvis.position.set(swayX,lerp(.905-bob,.481,kneel),-.065*kneel-.019*load-.032*grip);
+    pelvis.rotation.set(0,-.098*swing*forward,.022*transfer);
     const sockets = legs.map(({s})=>onBone(pelvis,v(s*.094,0,0)));
     // Lower the pelvis before extending a leg beyond its real length.
     let drop = 0;
@@ -1043,17 +1199,17 @@ export function createRig(scene) {
     contact(7,knee.x,knee.z,.274*pressure,.304*pressure,yaw);
 
     const effort = reach*(state.precision?.009:.021)*p.angle;
-    const lean = .024+.055*velocity+.038*load+.068*acceleration+.18*kneel+
-      p.lean*PI/180*.82+check*.066+effort-.093*shock+(state.phase==='lost'?.21:0);
+    const lean = .024+(.055*velocity+.081*acceleration)*forward+.038*load+.18*kneel+.107*grip+
+      (p.push ? 0 : p.lean*PI/180*.82)+check*.066+effort-.093*shock+(state.phase==='lost'?.21:0);
     torso.position.copy(pelvis.position);
     torso.scale.set(jo?1:1.093,1+.006*breathing,1+.012*breathing);
-    torso.rotation.set(lean,-.126*swing*(1-grip)-.13*reach+.14*check,
+    torso.rotation.set(lean,.126*swing*(1-grip)-.13*reach+.14*check,
       .014*sin(time*1.46)+.055*load+.021*swing+effort,'YXZ');
     head.node.position.copy(onBone(torso,v(0,.64,.034)));
     head.node.scale.x = jo ? 1 : 1.049;
     const focus = local(root,target).sub(head.node.position);
     const gaze = service ? clamp(atan2(focus.x,focus.z),-.61,.61)
-      : p.walk ? clamp(turn(heading-yaw),-.75,.75) : .13*sin(time*1.4);
+      : p.walk ? .73*sin(heading-yaw) : .13*sin(time*1.4);
     const dip = service ? clamp(atan2(-focus.y,hypot(focus.x,focus.z))*.63,-.32,.55)
       : p.walk ? .053+grip*.103 : state.phase==='lost' ? .48 : .026;
     head.node.rotation.set(lerp(dip,.54,check)+.016*breathing-.06*shock,

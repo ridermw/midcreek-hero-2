@@ -73,7 +73,7 @@ export function createShift(ponytail = true, challenge = false, random = Math.ra
     energy:challenge ? 32 : null, cartCharges:2, route:null, lane:64,
     history:[], scan:false, pressure:0, elapsed:0, jobErrors:0,
     precise:0, locked:0, precision:false, attempted:false, shock:0,
-    traced:false, traces:0, restoredAt:null, marks:0, prepared:false,
+    traced:false, surveyed:false, traces:0, restoredAt:null, marks:0, prepared:false,
   };
 }
 
@@ -238,7 +238,7 @@ export function respond(state,choice) {
     state.route=null;
     state.pressure=state.locked=state.jobErrors=state.shock=0;
     state.attempted=state.precision=false;
-    state.traced=false;
+    state.traced=state.surveyed=false;
     state.prepared=false;
     state.restoredAt=null;
     state.phase='ready';

@@ -3,6 +3,7 @@ import {
   MeshStandardMaterial, Quaternion, Vector3,
 } from 'three';
 import { bays } from './hall.mjs';
+import { createInserts } from './inserts.mjs';
 import { fabricate, painted, seeded, stencil } from './fabrication.mjs';
 
 const U = .04445;
@@ -11,77 +12,6 @@ const boot = 0x141e26;
 const sheath = 0x17232b;
 const onFloor = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
 
-function backplane(variant) {
-  const random = seeded(381 + variant * 715);
-  const base = painted(512, 1536, (c, w, h) => {
-    c.fillStyle = '#080f15';
-    c.fillRect(0, 0, w, h);
-    const grille = painted(16, 12, tile => {
-      tile.fillStyle = '#35434b';
-      tile.fillRect(0, 0, 16, 12);
-      for (const [x, y] of [[4, 3], [12, 9]]) {
-        tile.beginPath();
-        tile.arc(x, y, 2.8, 0, 2 * Math.PI);
-        tile.fillStyle = '#090e12';
-        tile.fill();
-      }
-    });
-    const holes = c.createPattern(grille.image, 'repeat');
-    const stripe = (x, y, l, d, color) => {
-      c.fillStyle = color;
-      c.fillRect(x, y, l, d);
-    };
-    for (let unit = 0; unit < 42; unit++) {
-      const y = Math.floor(unit * h / 42);
-      for (const x of [2, 492]) {
-        stripe(x, y, 17, 35, '#505b62');
-        for (let j = 0; j < 3; j++) stripe(x + 4, y + 2 + j * 12, 9, 7, '#10181e');
-      }
-      if (unit % 2) continue;
-      const cold = (unit / 2 + variant) % 6 === 0;
-      const patch = variant === 1 && unit < 18;
-      const fan = variant === 2 && unit % 6 === 0;
-      stripe(26, y + 3, 459, 67, cold ? '#4b565a' : '#1e2930');
-      stripe(27, y + 3, 457, 2, cold ? '#a6b3b3' : '#52616a');
-      stripe(27, y + 64, 457, 4, '#080b0f');
-      for (let i = 0; i < (patch ? 12 : 6); i++) {
-        const x = 66 + i * (patch ? 31 : 61);
-        if (patch) {
-          stripe(x, y + 12, 27, 47, '#737d80');
-          stripe(x + 3, y + 15, 21, 38, '#070f16');
-          if (random() > .18) stripe(x + 5, y + 17, 16, 30, ['#ffa83c','#24989a','#eee3c0'][unit % 3]);
-          continue;
-        }
-        stripe(x, y + 8, 58, 53, '#0c171b');
-        stripe(x + 3, y + 10, 52, 45, holes);
-        if (fan) continue;
-        stripe(x + 2, y + 10, 6, 43, '#222a30');
-        stripe(x + 5, y + 51, 48, 2, '#616d70');
-        const latch = random() > .16 ? '#526877' : '#16818c';
-        stripe(x + 39, y + 12, 11, 35, latch);
-        stripe(x + 39, y + 12, 11, 3, '#97acaf');
-        stripe(x + 43, y + 20, 3, 19, '#11181b');
-        stripe(x + 7, y + 10, 17, 5, random() < .11 ? '#0e181b' : '#61bca1');
-      }
-      stripe(443, y + 12, 27, 20, '#090f12');
-      stripe(441, y + 38, 30, 15, '#c2c8c6');
-      for (let x = 443; x < 469; x += 3 + Math.floor(random() * 3)) {
-        stripe(x, y + 39, 1 + random() * 2, 12, '#424747');
-      }
-      c.font = '12px monospace';
-      c.fillStyle = '#bbcccf';
-      c.fillText(String(42 - unit).padStart(2, '0'), 31, y + 24);
-      stripe(35, y + 35, 11, 17, cold ? '#ffb726' : '#77868c');
-    }
-    const shade = c.createLinearGradient(0, 0, w, 0);
-    for (const [position, color] of [[0, '#000b'], [.13, '#0002'], [.58, '#0000'], [.92, '#0001'], [1, '#0009']]) {
-      shade.addColorStop(position, color);
-    }
-    stripe(0, 0, w, h, shade);
-    grille.dispose();
-  });
-  return new MeshStandardMaterial({map: base, bumpMap: base, bumpScale: .0015, metalness: .38, roughness: .5});
-}
 
 function bayNumbers() {
   const plate = painted(4096, 128, (c, w, h) => {
@@ -247,12 +177,12 @@ function indicators(group, entries, rand) {
   };
 }
 
-export function rackRow(group, worn) {
+export async function rackRow(group, worn, compact) {
   const f = fabricate(group);
   const random = seeded(450);
   f.enamel.roughnessMap = worn;
   f.metal.roughnessMap = worn;
-  const inserts = [0,1,2].map(backplane);
+  const inserts = await createInserts({compact});
   const leds = [];
   for (const bay of bays) {
     const x = .8*bay+.4;

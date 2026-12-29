@@ -14,8 +14,18 @@
     <div id="beacon" aria-hidden="true" hidden><b>!</b><span></span></div>
     <div id="crosshair" aria-hidden="true" hidden></div>
     <div id="move" role="group" aria-label="Move along the aisle" hidden><i></i></div>
-    <div id="grip" hidden aria-hidden="true"><b></b></div>
+    <div id="grip" hidden aria-hidden="true"></div>
     <div id="loading" role="status">Powering up Hall 01</div>
+    <aside id="review" class="panel" aria-label="Shift replay" hidden>
+      <div class="strip"><span>SHIFT REPLAY</span><output id="timecode"></output></div>
+      <input id="scrub" type="range" min="0" max="18" step=".01" aria-label="Replay position">
+      <div class="row">
+        <button id="play" class="primary">Play</button>
+        <button id="speed" aria-label="Change replay speed">0.5×</button>
+        <button id="angle" title="Change camera">Follow</button>
+        <button id="back">Back</button>
+      </div>
+    </aside>
     <section id="systems" class="panel" aria-label="Facility status">
       <h1><svg viewBox="0 0 32 24" aria-hidden="true"><path d="M10 1h8L9 23H1zm11 0h9l-9 22h-9z"/></svg>CEL<span>SHIFT</span></h1>
       <div id="gauges"></div>
@@ -60,17 +70,20 @@
       <small>MIDCREEK &nbsp; / &nbsp; OPERATIONS</small>
       <h2 id="heading">Shift paused</h2>
       <p>Follow the rack alarm, choose a route and use the readings to restore service. The magnifier opens inspection and the facility tour.</p>
-      <p id="advanced"><strong>Floor (F)</strong> puts you in the aisle. Walk with WASD or the pad; drag or use arrows to look. Q/E tilt down/up. Tap racks to sample them. <strong>Trace (T)</strong> reveals system flow. Select the percentage to recenter.</p>
+      <p id="advanced"><strong>Floor (F):</strong> walk as the other technician with WASD or the pad. Drag to look, Q/E to tilt. Tap a rack to sample it without losing marks. <strong>Trace (T)</strong> reveals flow. Press the zoom percentage to recenter.</p>
       <p><strong>Marks:</strong> diagnose without mistakes or Trace for one mark. Earn another by locking both steps in the mint band (Space or Lock). Number keys choose actions.</p>
       <label class="pref"><input type="checkbox" id="untimed"> Use untimed setpoints instead of the lock meter</label>
       <label class="pref"><input type="checkbox" id="manual"> Hands-on tools: hold or drag, release in the mint band</label>
       <p><strong>Practice:</strong> four calls, unlimited retries. <strong>Challenge:</strong> six calls, 32 energy and two cart charges. Each repair step costs 1 energy, a mistake costs 2.</p>
       <p><strong>Black start:</strong> restore the banks. Each switch costs one unit per dark bank. Bypass cuts losses but spends reserve. Waiting is free. Three trips end the run.</p>
+      <p><strong>Grid drill:</strong> predict the next surge. Here only commands advance time, and each dark bank costs one point per simulated second.</p>
       <p id="record"></p>
       <button class="primary" id="resume" autofocus>Resume</button>
+      <button id="reviewLast">Replay last 18 seconds</button>
       <button id="practice">Restart practice</button>
       <button id="challenge">Start challenge</button>
       <button id="grid">Black start</button>
+      <button id="drill">Grid drill</button>
     </dialog>
     <noscript>Turn on JavaScript to play Cel Shift.</noscript>
   </main>

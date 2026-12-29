@@ -1,4 +1,5 @@
 import { gridControls } from './grid.mjs';
+import { drillControls } from './drill.mjs';
 
 const telemetry=[
   ['Bus', 'V', '#ffcc54', 480],
@@ -27,17 +28,18 @@ export function switchboard(el, act) {
         row.querySelector('i').style.width=Math.min(100,read[i]/max*100)+'%';
       }
     }
-    const status=g.phase==='stable'?'Black start · '+g.banks+'/3 banks':
-      'Black start · '+Math.ceil(g.demand)+' kW · '+g.trips+'/3 trips';
+    const status=g.drill ? 'Drill · '+g.loss+' bank-s · '+g.trips+'/3 trips' :
+      g.phase==='stable'?'Black start · '+g.banks+'/3 banks':
+        'Black start · '+Math.ceil(g.demand)+' kW · '+g.trips+'/3 trips';
     if(el('call').textContent!==status)el('call').textContent=status;
     if(previousHint!==g.hint||force) {
       message.innerHTML=`<strong>${g.stage}</strong><small>${g.hint}</small>`;
       message.classList.toggle('bad',g.phase==='tripped'||g.phase==='locked');
       previousHint=g.hint;
     }
-    const buttons=gridControls(g);
+    const buttons=g.drill?drillControls(g):gridControls(g);
     if(g.phase==='stable'||g.phase==='locked')buttons.push(
-      {id:'again',label:'Run again',detail:'Cold start'},
+      {id:'again',label:'Run again',detail:g.drill?'Drill':'Cold start'},
       {id:'return',label:'Practice',detail:'Return to hall'});
     const key=buttons.map(b=>b.id).join(' ');
     const rebuild=previous!==key || force;
@@ -56,7 +58,16 @@ export function switchboard(el, act) {
     buttons.forEach(({id,label,detail,disabled},i)=>{
       const b=group.children[i];
       if(b.firstChild.textContent!==label)b.firstChild.textContent=label;
-      if(b.lastChild.textContent!==detail)b.lastChild.textContent=detail;
+      const echo=g.spin===null&&id.length===1?'ABC'.indexOf(id):-1;
+      if(echo>=0) {
+        const n=g.echoes[echo];
+        if(b.dataset.echo!==String(n)){
+          b.dataset.echo=n;
+          const curve=['M3 14H77','M3 14H22l4-9 5 17 5-8H77','M3 14H13l4-9 5 17 5-8H42l4-9 5 17 5-8H77'][n];
+          b.lastChild.innerHTML=`<svg aria-hidden="true" viewBox="0 0 80 26"><path d="${curve}"/></svg>`;
+        }
+        b.setAttribute('aria-label',label+', '+detail);
+      }else if(b.lastChild.textContent!==detail)b.lastChild.textContent=detail;
       b.classList.toggle('primary',!disabled&&['reset','start','sync','again','release'].includes(id));
       b.classList.toggle('open',g.isolated['ABC'.indexOf(id)]===true);
       b.disabled=Boolean(disabled);

@@ -21,6 +21,8 @@ import { createSubstation } from './substation.mjs';
 import { createCeiling } from './ceiling.mjs';
 import { createUmbilicals } from './umbilicals.mjs';
 import { indirectLight } from './radiance.mjs';
+import { createHandset } from './handset.mjs';
+import { createHandover } from './handover.mjs';
 
 const { clamp, smoothstep } = MathUtils;
 
@@ -209,6 +211,8 @@ export async function createStage(canvas,map,marker) {
   scene.environment.mapping=EquirectangularReflectionMapping;
   scene.environmentIntensity=.85;
   const lens=createLens(canvas);
+  scene.add(lens.camera);
+  const handset=createHandset(lens.camera);
   lens.camera.layers.enable(1);
   const bounce=bouncePass(renderer,lens.camera,compact);
   const mainRow=new Group();
@@ -224,7 +228,7 @@ export async function createStage(canvas,map,marker) {
   await yieldFrame();
   const floor=raisedFloor(scene,renderer,worn,compact);
   await yieldFrame();
-  const cabinets=rackRow(mainRow,worn);
+  const cabinets=await rackRow(mainRow,worn,compact);
   await yieldFrame();
   const looms=createUmbilicals(mainRow);
   const roof=new Group();
@@ -233,6 +237,7 @@ export async function createStage(canvas,map,marker) {
   roof.traverse(node=>node.layers.set(2));
   await yieldFrame();
   const service=createService(structure);
+  const handover=createHandover(scene);
   finishPlant(mainRow,worn,illumination);
   finishPlant(structure,worn,illumination);
   await yieldFrame();
@@ -296,7 +301,7 @@ export async function createStage(canvas,map,marker) {
   const textures=new Set();
   scene.traverse(({material})=>{
     if(!material)return;
-    for(const item of [material.map,material.roughnessMap,material.bumpMap,material.metalnessMap]){
+    for(const item of [material.map,material.roughnessMap,material.bumpMap,material.metalnessMap,material.normalMap]){
       if(item&&!item.isRenderTargetTexture)textures.add(item);
     }
   });
@@ -312,15 +317,20 @@ export async function createStage(canvas,map,marker) {
     const time=reduced?0:ms/1000;
     const restored=fixed?reduced?10:Math.max(0,time-(state.restoredAt??time)):Infinity;
     const moving=lens.follow(state,job,time,dt);
-    if(state.patrol)lens.camera.layers.enable(2);
+    const eye=Boolean(state.patrol)&&!lens.transitioning();
+    const ceilingVisible=eye||state.replayAngle===1;
+    if(ceilingVisible)lens.camera.layers.enable(2);
     else lens.camera.layers.disable(2);
+    if(eye)lens.camera.layers.enable(3);
+    else lens.camera.layers.disable(3);
+    handset.update(state,job,time,dt);
     if(!reduced && (phase==='walk'||phase==='work'||state.patrol?.speed>.1))adapt(dt);
     mainRow.visible=hall.visible=station==null;
     exhaust.visible=Boolean(state.patrol);
     damage.visible=!state.grid;
-    foreground.visible=Boolean(state.patrol)||station==null && lens.camera.position.y>2.26 && !(job.type==='fire'&&
+    foreground.visible=eye||!lens.transitioning()&&station==null && lens.camera.position.y>2.26 && !(job.type==='fire'&&
       (phase==='repair'||phase==='work'));
-    otherAisles.visible=Boolean(state.patrol)||station==null && lens.camera.position.y>3.84 &&
+    otherAisles.visible=eye||!lens.transitioning()&&station==null && lens.camera.position.y>3.84 &&
       !(inspect!=null||phase==='repair'||phase==='work'||phase==='walk');
     const scan=scanner(state,job,time,dt);
     const circuit=substation(state.grid,time,dt,reduced);
@@ -331,6 +341,7 @@ export async function createStage(canvas,map,marker) {
     ceiling.update(state,job,time,dt);
     looms.update(state,job,time,dt);
     service.update(state,job,time,dt);
+    handover.update(state,job,time,dt);
     if(circuit) {
       const pressing=circuit.pulse>0&&circuit.pulse<1;
       crew.update({...state,phase:pressing?'work':'repair',progress:circuit.pulse,step:0},

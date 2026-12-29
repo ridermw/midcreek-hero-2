@@ -6,9 +6,11 @@ import { toolIcon } from './tools.mjs';
 import { journey, stride } from './motion.mjs';
 import { toggleSound, cue, pauseSound, updateSound } from './audio.mjs';
 import { createGrid, advanceGrid, gridAction } from './grid.mjs';
+import { createDrill, drillAction } from './drill.mjs';
 import { switchboard } from './switchboard.mjs';
 import { look, patrolStep, pointAt, resetPatrol, steer, stopPatrol } from './patrol.mjs';
 import { driveFor, driveStep, stroke } from './drive.mjs';
+import { flightRecorder, attachReview } from './playback.mjs';
 
 const el = id => document.getElementById(id);
 let canvas = el('hall');
@@ -17,6 +19,9 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 let state = createShift();
 const menu=el('settings');
 const gridPanel=switchboard(el,act);
+const recorder=flightRecorder();
+const review=attachReview(el,recorder,invalidate,leaveReview);
+let replaying=false;
 let sound=false;
 let best=-1;
 let marks=-1;
@@ -79,9 +84,9 @@ function patrolControls(job,force=false) {
   const rack=focus!=null?'B'+String(focus+7).padStart(2,'0'):null;
   const active=focus===job.bay && !['clear','done'].includes(state.phase);
   el('crosshair').classList.toggle('found',Boolean(rack));
-  el('call').textContent='Floor · '+(state.scan?'Trace':'Hall 01');
+  el('call').textContent='Survey · '+(state.ponytail?'Max':'Jo')+' · '+(state.scan?'Meter':'Hall 01');
   const note=p.sample!=null?active?job.telemetry:'Stable power and airflow.':rack?
-    active?'Call located. Sample to trace, or return to dispatch.':'Sample the rack or pull a cable loop.':
+    active?'Sample the fault or return to dispatch.':'Sample the rack or drag a cable loop.':
     'Move with WASD or the pad. Drag to look.';
   el('message').innerHTML=`<strong>${rack??'Service aisle'}${active?' · Alarm':''}</strong><small>${note}</small>`;
   const group=el('actions');
@@ -106,7 +111,7 @@ function sample(bay) {
   pointAt(p,bay);
   p.sample=bay;
   state.scan=true;
-  trace(state,bay);
+  if(incident(state).bay===bay&&!['clear','done','lost'].includes(state.phase))state.surveyed=true;
   state.inspect=null;
   feedback('sample');
   controls();
@@ -167,11 +172,20 @@ function frame(time) {
   if (!world || menu.open || document.hidden) return;
   const dt=previous==null?1/60:Math.max(0,Math.min(.1,(time-previous)/1000));
   previous=time;
+  if(replaying){
+    recorder.tick(dt);
+    const sample=recorder.sample();
+    if(sample.state.replayAngle)sample.state.patrol=null;
+    const easing=world.draw(sample.state,sample.time*1000,recorder.playing?dt*recorder.speed:dt);
+    review(sample.state.grid?{grid:true}:sample.job);
+    if(recorder.playing||easing)scheduled=requestAnimationFrame(frame);
+    return;
+  }
   state.reduced=reduced.matches;
   clock+=dt;
   if (state.grid) {
     state.shock=Math.max(0,state.shock-dt);
-    advanceGrid(state.grid,dt);
+    if(!state.grid.drill)advanceGrid(state.grid,dt);
     gridPanel(state.grid,clock);
   } else advancePlant(state,dt);
   if (animation) {
@@ -207,6 +221,7 @@ function frame(time) {
   if (active || time-lastPaint>=32) {
     const visualStep=lastPaint===-Infinity?dt:Math.min(.1,Math.max(0,time-lastPaint)/1000);
     moving=world.draw(state,clock*1000,visualStep);
+    recorder.remember(state,clock);
     gaugesFor(job);
     lastPaint=time;
   }
@@ -214,7 +229,8 @@ function frame(time) {
     const listener=state.patrol?.speed>.02 ? {...state,phase:'walk',survey:true,route:'foot',cycle:state.patrol.cycle,speed:state.patrol.speed} : state;
     updateSound(listener,job.action===job.solution?job:{...job,solution:job.action},clock,dt);
   }
-  if (!state.reduced||animation||sound||walking||state.shock>0||(state.grid?.spin!=null&&state.grid.phase==='running')) scheduled=requestAnimationFrame(frame);
+  const liveGrid=state.grid?.spin!=null&&!state.grid.drill&&state.grid.phase==='running';
+  if (!state.reduced||animation||sound||walking||state.shock>0||liveGrid) scheduled=requestAnimationFrame(frame);
 }
 
 function act(choice) {
@@ -244,14 +260,14 @@ function act(choice) {
     return;
   }
   if(choice==='grid'||state.grid&&choice==='again') {
-    startMode('grid');
+    startMode(state.grid?.drill?'drill':'grid');
     return;
   }
   if(state.grid) {
     if(choice==='return')return startMode('practice');
-    const result=gridAction(state.grid,choice);
+    const result=state.grid.drill?drillAction(state.grid,choice):gridAction(state.grid,choice);
     if(!result)return;
-    if(choice!=='wait'){
+    if(choice!=='wait'&&choice!=='wait4'){
       state.grid.actionAt=clock;
       state.grid.focus=({A:0,B:1,C:2,pump:0,fan:1,start:1,reset:1,bank1:0,bank2:1,bank3:2})[choice]??2;
     }
@@ -259,7 +275,7 @@ function act(choice) {
       state.restoredAt=clock;
       try {
         const grid=state.grid;
-        const key='midcreek.outage.'+grid.route;
+        const key=(grid.drill?'midcreek.drill.':'midcreek.outage.')+grid.route;
         const saved=Number(localStorage.getItem(key));
         if(!saved||grid.loss<saved)localStorage.setItem(key,String(grid.loss));
       } catch { /* Playing offline never requires storage. */ }
@@ -371,7 +387,7 @@ function controls() {
     return;
   }
   if(grid) {
-    el('sector').textContent='ISLAND';
+    el('sector').textContent=state.grid.drill?'DRILL':'ISLAND';
     el('meter').hidden=true;
     gridPanel(state.grid,clock,true);
     invalidate();
@@ -400,7 +416,7 @@ function controls() {
   const dial=calibration(state);
   const workTools=job.choices.map(label=>[label,label]);
   if(untimed())workTools.push(['setpoint',state.prepared===false?'Setpoint':state.prepared+' '+dial.unit]);
-  const diagnosis=state.traced?job.telemetry:state.challenge?job.symptom:job.clue;
+  const diagnosis=state.traced||state.surveyed?job.telemetry:state.challenge?job.symptom:job.clue;
   const [title,description,buttons]=setting?[
     'Choose a setpoint', dial.clue,
     [...dial.choices.map(n=>[String(n),n+' '+dial.unit]),['cancel','Back']],
@@ -505,6 +521,7 @@ pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=()=>{
 };
 function bindScene() {
   canvas.onpointerdown=e=>{
+    if(replaying)return;
     if(dragging||e.button!==0)return;
     if(animation?.drive&&!animation.drive.finish) {
       const [cx,cy]=world.contact?.(state,incident(state))??[canvas.clientWidth/2,canvas.clientHeight/2];
@@ -563,6 +580,7 @@ function bindScene() {
     } else if(state.phase==='ready' && world.hitsRack(e.offsetX,e.offsetY)) act('dispatch');
   };
   canvas.onwheel=e=>{
+    if(replaying)return;
     if(e.ctrlKey||!e.deltaY)return;
     e.preventDefault();
     zoom(state.zoom-Math.sign(e.deltaY)*.1);
@@ -631,28 +649,54 @@ function openMenu() {
   stopMoving();
   refreshBest();
   pauseSound(true);
+  el('reviewLast').disabled=recorder.duration()<.1;
   el('record').textContent=best<0?'No challenge cleared yet.':`Best finish: ${best} energy left.`+(marks<0?'':` Best marks: ${marks}/12.`);
   try {
     const staged=Number(localStorage.getItem('midcreek.outage.staged'));
     const bypass=Number(localStorage.getItem('midcreek.outage.bypass'));
     if(staged||bypass)el('record').textContent+=` Best loss: staged ${staged||'—'} / bypass ${bypass||'—'}.`;
+    const timed=Number(localStorage.getItem('midcreek.drill.staged'));
+    const fast=Number(localStorage.getItem('midcreek.drill.bypass'));
+    if(timed||fast)el('record').textContent+=` Drill: staged ${timed||'—'} / bypass ${fast||'—'} bank-s.`;
   } catch { /* Storage is optional. */ }
   menu.showModal();
 }
 el('menu').onclick=openMenu;
+function leaveReview() {
+  if(!replaying)return;
+  replaying=false;
+  canvas.parentElement.classList.remove('replaying');
+  el('review').hidden=true;
+  world.home?.();
+  previous=null;
+  pauseSound(document.hidden);
+  controls();
+  el('menu').focus({preventScroll:true});
+}
+el('reviewLast').onclick=()=>{
+  if(!recorder.open(reduced.matches))return;
+  replaying=true;
+  menu.close();
+  canvas.parentElement.classList.add('replaying');
+  el('review').hidden=false;
+  review();
+  el('play').focus({preventScroll:true});
+  invalidate();
+};
 el('resume').onclick=()=>menu.close();
 menu.onclose=()=>{
   previous=null;
-  pauseSound(document.hidden);
+  pauseSound(document.hidden||replaying);
   invalidate();
 };
 function startMode(mode) {
+  recorder.clear();
   animation=null;
   setting=false;
   state=createShift(state.ponytail,mode==='challenge');
   state.reduced=reduced.matches;
-  if(mode==='grid') {
-    state.grid=createGrid(Math.random);
+  if(mode==='grid'||mode==='drill') {
+    state.grid=mode==='drill'?createDrill():createGrid(Math.random);
     state.phase='grid';
     state.player=-342;
     state.parked=-312;
@@ -664,7 +708,7 @@ function startMode(mode) {
   controls();
   el('actions').firstElementChild.focus({preventScroll:true});
 }
-for (const mode of ['practice','challenge','grid']) el(mode).onclick=()=>startMode(mode);
+for (const mode of ['practice','challenge','grid','drill']) el(mode).onclick=()=>startMode(mode);
 el('sound').onclick=()=>{
   sound=toggleSound();
   el('sound').setAttribute('aria-pressed',String(sound));
@@ -673,6 +717,11 @@ el('sound').onclick=()=>{
 el('sound').hidden=!window.AudioContext&&!window.webkitAudioContext;
 document.addEventListener('keydown',event=>{
   if(!world||event.repeat||event.altKey||event.ctrlKey||event.metaKey)return;
+  if(replaying){
+    if(event.key==='Escape'){event.preventDefault();leaveReview()}
+    else if(event.code==='KeyC')el('angle').click();
+    return;
+  }
   if(!menu.open && event.code==='KeyF') {
     el('floor').click();
     return;
@@ -728,7 +777,7 @@ window.addEventListener('resize',()=>{world?.resize();invalidate();});
 document.addEventListener('visibilitychange',()=>{
   previous=null;
   stopMoving();
-  pauseSound(document.hidden||menu.open);
+  pauseSound(document.hidden||menu.open||replaying);
   invalidate();
 });
 el('untimed').onchange=motionPreference;

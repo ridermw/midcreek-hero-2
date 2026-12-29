@@ -1,7 +1,7 @@
 import { bays } from './hall.mjs';
 
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-const walkSpeed=1.66;
+const walkSpeed=1.48;
 const motionKeys=['KeyW','KeyA','KeyS','KeyD','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','KeyQ','KeyE'];
 
 export function createPatrol(state,job) {
@@ -9,7 +9,7 @@ export function createPatrol(state,job) {
   return {
     x,z:2.45, yaw:Math.atan2(job.bay*.8+.4-x,2.4), pitch:-.152,
     vx:0,vz:0,distance:0,keys:new Set(),axis:[0,0],lamp:true,selected:null,
-    sample:null,cycle:0,previousInspect:state.inspect??null,
+    sample:null,cycle:0,speed:0,previousInspect:state.inspect??null,
   };
 }
 
@@ -36,7 +36,7 @@ export function look(patrol,dx,dy) {
 // production meshes, with a small standing radius included in the bounds.
 export function canStand(x,z,state,job) {
   if (x< -6.39||x>8.69||z< -2.91||z>3.16)return false;
-  if(z> -1.47&&z<.72&&x> -5.19&&x<8.4)return false;
+  if(z> -1.57&&z<.72&&x> -5.19&&x<8.4)return false;
   if(z< -2.57&&x> -5.16&&x< -3.14)return false;
   if(z>2.73&&x> -4.87&&x< -3.29)return false;
   if(Math.hypot(x+5.93,z-.52)<.535)return false;
@@ -66,7 +66,7 @@ export function patrolStep(state,job,dt) {
   for(let remaining=dt;remaining>0;) {
     const tick=Math.min(1/120,remaining);
     remaining-=tick;
-    const drag=1-Math.exp(-tick*(state.reduced?75:15));
+    const drag=1-Math.exp(-tick*(state.reduced?75:(forward||right)?9.6:13));
     p.vx+=(aimX-p.vx)*drag;
     p.vz+=(aimZ-p.vz)*drag;
     const dx=p.vx*tick,dz=p.vz*tick;
@@ -82,6 +82,8 @@ export function patrolStep(state,job,dt) {
   const offset=job.bay*.8+.4-p.x;
   state.soundDistance=Math.hypot(offset,p.z);
   state.soundPan=clamp((offset*cf-p.z*sf)/Math.max(.6,state.soundDistance),-1,1);
+  p.front=(offset*sf+p.z*cf)/Math.max(.6,state.soundDistance);
+  p.occluded=p.z<-.1;
   if(p.sample==null&&p.z>0&&cf>.065) {
     const span=p.z/cf;
     const bay=Math.floor((p.x+span*sf)/.8);

@@ -190,11 +190,22 @@ function createScene(ctx) {
   voice(plant,59.3,-40);
   voice(plant,118.9,-44);
 
-  const rackPan=pan(hall), occlusion=filter(rackPan,'lowpass',12000,0);
+  const planar=gain(hall), rackPan=pan(planar), occlusion=filter(rackPan,'lowpass',12000,0);
+  const direct=gain(hall,0);
+  const binaural=ctx.createPanner?.();
+  if(binaural) {
+    binaural.panningModel='HRTF';
+    binaural.rolloffFactor=0;
+    binaural.connect(direct);
+    occlusion.connect(binaural);
+  }
   const rack=gain(occlusion);
   const fan=gain(rack), spill=gain(rack,0), flame=gain(rack,0), stall=gain(rack,0);
   voice(fan,635,-38,0,{q:6});
   voice(fan,2260,-41,0,{q:.66});
+  voice(fan,3680,-44,0,{q:.81});
+  voice(left,2790,-46,0,{q:.78});
+  voice(right,3120,-46,0,{q:.87});
   voice(spill,370,-35,0,{q:1});
   voice(spill,3940,-38,0,{q:.8});
   voice(flame,146,-27,0,{q:.75});
@@ -610,9 +621,19 @@ function createScene(ctx) {
     const dx=(job.bay*48+24-state.player)/60, dz=state.lane/60;
     const distance=state.soundDistance ?? Math.hypot(dx,dz);
     const direction=clamp(state.soundPan ?? (dx+dz)/4,-1,1);
-    const blocked=state.station!=null || (state.inspect!=null && state.inspect!==job.bay);
+    const blocked=state.patrol?.occluded || state.station!=null || (state.inspect!=null && state.inspect!==job.bay);
+    const rear=state.patrol?.front<0;
     set(rackPan.pan,direction*(1-.25*direction*direction));
-    set(occlusion.frequency,blocked?940:15000/(1+.18*distance));
+    if(binaural) {
+      const height={coolant:.46,thermal:1.48,power:1.18,fire:.94}[job.type]??1;
+      const depth=state.patrol?.front??.93;
+      set(binaural.positionX,direction*distance,.039);
+      set(binaural.positionY,height-1.605,.039);
+      set(binaural.positionZ,-depth*distance,.039);
+      set(planar.gain,state.patrol ? .31 : 1);
+      set(direct.gain,state.patrol ? .98 : 0);
+    }
+    set(occlusion.frequency,blocked?940:(rear?7220:15000)/(1+.18*distance));
     set(rack.gain,(blocked ? .33 : 1)/Math.hypot(1,distance/3.7));
     set(crew.pan,-.24*direction);
     set(cart.pan,clamp((state.offset?.[0] ?? -42)/180,-.42,.42));

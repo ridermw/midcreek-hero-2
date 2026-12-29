@@ -14,6 +14,7 @@ export function createLens(canvas) {
   const ray = new Vector3();
   const stationTargets = [-5,0,5];
   let yaw, pitch, radius, width, height, focus, lastStation;
+  let onFloor=false,cut;
   let orbitX = 0, orbitY = 0;
   const velocity=new Float64Array(7);
 
@@ -35,14 +36,39 @@ export function createLens(canvas) {
     camera.aspect = width/height;
     camera.updateProjectionMatrix();
     yaw = undefined;
+    cut=null;
   }
   resize();
 
+  function crossAisle(dt) {
+    if(!cut)return false;
+    cut.elapsed+=dt;
+    if(cut.elapsed>=.53){cut=null;return false}
+    const weight=MathUtils.smoothstep(cut.elapsed,0,.53);
+    camera.position.lerp(cut.position,1-weight);
+    camera.quaternion.slerp(cut.rotation,1-weight);
+    camera.fov=mix(cut.fov,camera.fov,weight);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    return true;
+  }
+
   function follow(state, job, seconds, dt) {
-    if(state.patrol) {
+    const nextMode=Boolean(state.patrol&&!state.replayAngle);
+    if(nextMode!==onFloor) {
+      // The outer aisle is separated by solid cabinets. Do not fly the lens
+      // through a row when leaving an observer who went around to the rear.
+      const accessible=(onFloor?camera.position.z:state.patrol.z)>.52;
+      cut=!state.reduced&&!state.replaying&&accessible?{
+        position:camera.position.clone(),rotation:camera.quaternion.clone(),fov:camera.fov,elapsed:0,
+      }:null;
+      onFloor=nextMode;
+    }
+    if(state.reduced||state.replaying)cut=null;
+    if(onFloor) {
       patrolView(camera,state,state.reduced?0:seconds);
       yaw=undefined;
-      return state.patrol.speed>.015;
+      return crossAisle(dt)||state.patrol.speed>.015;
     }
     const {phase,station,inspect,reduced} = state;
     const inspecting = inspect!=null;
@@ -141,6 +167,22 @@ export function createLens(canvas) {
     }
     if (compact && !touring) frame=Math.max(frame,working||inspecting?4.56:6.4);
     if (height<520 && !touring) frame=Math.max(frame,working||inspecting?4.15:6.45);
+    if(state.replaying&&!touring){
+      if(state.replayAngle===1){
+        target.set(player,.98,foot*.72);
+        azimuth=player< -4.5?.46:-.87;
+        elevation=.167;
+        frame=compact?4.1:3.18;
+        fov=41;
+        if(state.grid)target.set(-5.9,1.08,.72);
+      }else if(state.replayAngle===2){
+        target.set(mix(player,tx,.54),.75,1.05);
+        azimuth=.31;
+        elevation=.976;
+        frame=Math.max(6.91,Math.abs(player-tx)/camera.aspect+1.25);
+        fov=28;
+      }
+    }
     const shift=height<520?-.031:compact?.002:-.04;
     const distance=frame/(2*Math.tan(fov*Math.PI/360))/state.zoom;
     const hand = (working&&!reduced?.00165:.00052);
@@ -168,7 +210,7 @@ export function createLens(canvas) {
     lastStation=touring;
     state.soundDistance=Math.hypot(job.bay*.8+.4-player,foot);
     state.soundPan=limit(((job.bay*.8+.4-player)*Math.cos(yaw)+foot*sin(yaw))/3,-1,1);
-    return Math.abs(yaw-azimuth)+Math.abs(radius-distance)+Math.abs(pitch-elevation)+aim.distanceTo(target)>.012;
+    return crossAisle(dt)||Math.abs(yaw-azimuth)+Math.abs(radius-distance)+Math.abs(pitch-elevation)+aim.distanceTo(target)>.012;
   }
 
   function project(x,y,z) {
@@ -188,7 +230,7 @@ export function createLens(canvas) {
     orbitY=limit(orbitY+dy*1.8/height,-.4,.55);
   }
   function home() { orbitX=orbitY=0; }
-  return { camera, resize, follow, project, onRack, orbit, home };
+  return { camera, resize, follow, project, onRack, orbit, home, transitioning:()=>Boolean(cut) };
 }
 
 function smoothRelease(progress) {
