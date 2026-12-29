@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#162837">
+  <title>Cel Shift | Midcreek Hero</title>
+  <link rel="icon" href="data:,">
+  <script type="module" crossorigin src="/midcreek-hero-2/assets/index-DCA6Flq0.js"></script>
+  <link rel="stylesheet" crossorigin href="/midcreek-hero-2/assets/index-B2imLXlP.css">
+</head>
+<body>
+  <main>
+    <canvas id="hall" aria-label="Midcreek data hall. Use the dispatch controls below to reach the marked rack."></canvas>
+    <section id="systems" class="panel" aria-label="Facility status">
+      <h1>CEL <em>SHIFT</em></h1>
+      <div id="gauges"></div>
+    </section>
+    <aside class="panel" id="overview">
+      <strong>HALL 01</strong>
+      <canvas width="320" height="150" id="map" aria-label="Rack row map. Blue marks your position."></canvas>
+      <div class="row">
+        <button id="out" aria-label="Zoom out">−</button>
+        <button id="zoom" aria-label="Reset zoom, currently 100%">100%</button>
+        <button id="in" aria-label="Zoom in">+</button>
+      </div>
+    </aside>
+    <section class="panel" id="dispatch" aria-label="Dispatch">
+      <div id="message" aria-live="polite" aria-atomic="true"></div>
+      <div class="row" id="actions"></div>
+    </section>
+    <nav id="tools" class="panel" aria-label="Shift tools">
+      <button id="inspect" aria-label="Inspect racks" title="Inspect racks" aria-pressed="false">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="3"/><path d="M16 20l4-4 11 11-4 4zM7 9h10v2H7zm0 5h10v2H7z"/></svg>
+      </button>
+      <button id="menu" aria-label="Shift menu" aria-haspopup="dialog">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 6h24v5H4zm0 9h24v4H4zm0 8h24v4H4z"/></svg>
+      </button>
+      <button id="sound" aria-label="Sound" aria-pressed="false">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 12h5l9-8v24l-9-8H2z"/><path fill="none" stroke="currentColor" stroke-width="3" d="M20 11q5 5 0 10m4-15q10 10 0 20"/><path class="mute" stroke="#ff8366" stroke-width="4" d="M4 29 28 3"/></svg>
+      </button>
+    </nav>
+    <dialog id="settings" aria-labelledby="heading">
+      <h2 id="heading">Midcreek dispatch</h2>
+      <p>Follow the red alarm, choose a route and pick a tool for each clue. Use the magnifier to inspect racks or tour the facility. Blue marks your crew.</p>
+      <p><strong>Practice:</strong> four calls, unlimited retries.</p>
+      <p><strong>Challenge:</strong> six shuffled calls, 32 energy and two cart charges. Save the cart for heavy kits. Each repair step costs 1 energy, a mistake costs 2.</p>
+      <p id="record"></p>
+      <button class="primary" id="resume" autofocus>Resume</button>
+      <button id="practice">Restart practice</button>
+      <button id="challenge">Start challenge</button>
+    </dialog>
+    <noscript>Turn on JavaScript to play Cel Shift.</noscript>
+  </main>
+</body>
+</html>
