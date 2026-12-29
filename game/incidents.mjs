@@ -978,15 +978,15 @@ export function createIncidents(scene, reflection, compact) {
       if (!fixed && (state.scan || state.precision || state.shock > 0)) {
         const remote = type === 'fire';
         const tint = state.precision ? locked : state.scan ? inspection : orange;
-        const intensity = state.precision || state.scan ? .28 : .31*state.shock;
+        const intensity = state.precision && state.hero ? .09 : state.precision || state.scan ? .28 : .31*state.shock;
         kit.sparks.emit(remote ? item.target/60-.23 : x, points[type], remote ? .54 : .259,
           remote ? .177 : .303, 0, 0, 0, 0, tint, intensity);
       }
     }
     for (const item of state.history ?? []) if (item.bay !== job.bay) show(item, false);
     show(job, true);
-    const p=state.patrol;
-    const step=p?Math.floor(p.distance/.68):-1;
+    const p=state.patrol??state.hero;
+    const step=p?Math.floor(p.distance/.68+(p===state.hero?.52:0)):-1;
     if(p&&step>0&&step!==lastStep&&p.speed>.1){
       const side=step%2?.11:-.11;
       splashAt(p.x+side*cos(p.yaw)+.15*p.vx,p.z+side*sin(p.yaw)+.15*p.vz,.92,true);

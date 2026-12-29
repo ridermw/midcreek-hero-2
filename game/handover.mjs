@@ -423,8 +423,9 @@ export function createHandover(parent) {
       const dz=(state.lane??64)/60+.87*Math.cos(yaw)-tag.position.z;
       draft-=.275*(state.speed??1)*Math.exp(-dx*dx-.11*dz*dz);
     }
-    if(state.patrol?.vz) {
-      const {x,z,vz}=state.patrol;
+    const walker=state.patrol??state.hero;
+    if(walker?.vz) {
+      const {x,z,vz}=walker;
       draft+=.12*(vz||0)*Math.exp(-3*((x-tag.position.x)**2+(z-tag.position.z)**2));
     }
     // Damped pendulum with the centre of mass about 8 cm below the ring.

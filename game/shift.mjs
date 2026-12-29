@@ -104,8 +104,9 @@ export function routes(state) {
   const heavy=type==='power'||type==='thermal';
   // An outlying cart can be collected via the bypass, but never walk back
   // into the affected bay. A blocked light-kit cart isn't needed to win.
-  const blocked=type==='fire' && state.parked!=null &&
-    state.parked!==state.player && Math.abs(state.parked-(bay*48+24))<46;
+  const blocked=type==='fire' && state.parked!=null && (state.hero?
+    Math.hypot(state.parked/60-.18-bay*.8-.4,1.92-.11)<2.11:
+    state.parked!==state.player && Math.abs(state.parked-(bay*48+24))<46);
   return { foot:heavy?6:2, cart:3, load:heavy?'Heavy kit':'Light kit', blocked };
 }
 

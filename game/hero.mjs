@@ -4,7 +4,7 @@ import { incident, routes } from './shift.mjs';
 export function takeControl(state) {
   state.parked=state.player;
   state.hero={
-    x:state.player/60,z:state.lane/60,yaw:Math.PI/2,pitch:-.14,
+    x:state.player/60,z:state.lane/60,yaw:Math.PI/2,pitch:-.14,orbit:0,
     vx:0,vz:0,turn:0,tilt:0,distance:0,cycle:0,speed:0,keys:new Set(),axis:[0,0],
   };
   stepHero(state,incident(state),0);
@@ -22,8 +22,32 @@ export function objective(state,job) {
   const near=cart?distance<=1.28:p.z>=.72&&p.z<=(fire?1.21:.96)&&Math.abs(x-p.x)<=.32;
   const ready=near&&Math.abs(bearing)<.76;
   const name=cart?'Cart':fire?'Exit console':job.rack;
-  const direction=Math.abs(bearing)<.16?'Ahead':bearing<0?'Left':'Right';
+  const direction=Math.abs(bearing)<.32?'Approach':bearing<0?'Turn left':'Turn right';
   return {ready,near,name,distance,bearing,direction};
+}
+
+// A pass across the source gives two independent readings. A single stop,
+// a view change or a sample from behind the cabinets cannot earn the bonus.
+function listen(state,job) {
+  const p=state.hero;
+  if(p.call!==state.index) {
+    p.call=state.index;
+    p.side=0;
+    p.crossed=false;
+  }
+  if(p.z<.72||p.z>1.78)p.side=0;
+  if(job.type==='fire'||state.step||state.surveyed||p.z<.72||p.z>1.78||
+    !['ready','route','walk'].includes(state.phase))return;
+  const offset=p.x-(job.bay*.8+.4);
+  if(Math.abs(offset)<.32||Math.abs(offset)>1.1)return;
+  if(!p.side)p.side=Math.sign(offset);
+  else if(p.side*offset<0)state.surveyed=p.crossed=true;
+}
+
+export function signal(state,job,time) {
+  const hz={coolant:1.8,thermal:2.4,power:1.2,fire:2}[job.type];
+  const pulse=.5+.5*Math.cos(time*2*Math.PI*hz);
+  return (state.reduced?.65:pulse*pulse)*(state.step?.2:1);
 }
 
 export function engage(state) {
@@ -38,22 +62,39 @@ export function engage(state) {
 export function stepHero(state,job,dt) {
   const p=state.hero;
   const loaded=state.route==='foot'&&routes(state).foot===6;
-  const moving=patrolStep(state,job,dt,p,loaded?1.24:1.72);
+  const rate=loaded?1.24:1.72;
+  const start=p.distance,elapsed=dt;
+  let moving=false;
+  // Turn and sweep at the same cadence, including on a slow display.
+  do {
+    const tick=Math.min(dt,1/120);
+    moving=patrolStep(state,job,tick,p,rate)||moving;
+    dt-=tick;
+    listen(state,job);
+  } while(dt>1e-8);
+  p.speed=Math.min(1,(p.distance-start)/Math.max(.001,elapsed*rate));
   state.player=p.x*60;
   state.lane=p.z*60;
   state.heading=Math.PI-p.yaw;
   state.cycle=p.cycle;
   state.speed=p.speed;
   state.distance=p.distance*60;
-  if(state.phase==='repair'&&(p.speed>.001||!objective(state,job).ready))state.phase='walk';
+  if(state.phase==='repair'&&(p.distance>start||!objective(state,job).ready))state.phase='walk';
   return moving;
 }
 
 export function followHero(camera,state,job,head,dt) {
   const p=state.hero;
   const helmet=state.replayAngle?state.replayAngle===3:state.visor;
-  const sin=Math.sin(p.yaw),cos=Math.cos(p.yaw);
+  const yaw=p.yaw+(helmet?0:p.orbit);
+  const sin=Math.sin(yaw),cos=Math.cos(yaw);
+  const target=objective(state,job);
+  const working=state.phase==='repair'||state.phase==='work';
+  const focus=!p.tilted&&!state.collecting&&job.type==='coolant'&&p.z>0?
+    Math.max(0,1-Math.abs(target.bearing)/.95)*Math.max(0,Math.min(1,(1.55-target.distance)/.87)):0;
+  const pitch=p.pitch-(helmet?.81:.13)*focus;
   let reach=0;
+  let offset=0;
   if(!helmet) {
     // Sweep the boom from the body, never from the previous camera position.
     for(let d=.04;d<=2.32;d+=.04) {
@@ -67,11 +108,15 @@ export function followHero(camera,state,job,head,dt) {
   if(arm<.55) {
     camera.layers.disable(5);
     camera.position.copy(head);
-    camera.rotation.set(p.pitch,-p.yaw,0,'YXZ');
+    camera.rotation.set(pitch,-yaw,0,'YXZ');
   } else {
+    for(let side=.025;side<=(working?.56:.41);side+=.025) {
+      if(!canStand(p.x-arm*sin-side*cos,p.z+arm*cos-side*sin,state,job,true))break;
+      offset=side;
+    }
     camera.layers.enable(5);
-    camera.position.set(p.x-arm*sin,1.72+.24*arm,p.z+arm*cos);
-    camera.rotation.set(p.pitch-.22,-p.yaw,0,'YXZ');
+    camera.position.set(p.x-arm*sin-offset*cos,1.72+.24*arm,p.z+arm*cos-offset*sin);
+    camera.rotation.set(pitch-.22,-yaw,0,'YXZ');
   }
   camera.fov=Math.min(96,(camera.aspect<.85?82:67)/state.zoom);
   camera.updateProjectionMatrix();

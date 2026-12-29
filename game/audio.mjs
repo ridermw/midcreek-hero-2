@@ -1,3 +1,5 @@
+import { signal } from './hero.mjs';
+
 const db = level => 10 ** (level/20);
 const clamp = (x,min,max) => Math.max(min,Math.min(max,x));
 let scene, enabled=false, paused=false;
@@ -276,7 +278,7 @@ export function createScene(ctx,output=ctx.destination) {
   voice(board,2050,-42,0,{q:.88});
   let lastStation, nextRattle=0;
   function serviceWall(state,flow,standby,time,x,z,yaw) {
-    const {patrol,station}=state;
+    const {station}=state,patrol=state.patrol??state.hero;
     const tour=station!=null, back=patrol?.occluded;
     if (tour) {
       x=(station-1)*5;
@@ -415,7 +417,8 @@ export function createScene(ctx,output=ctx.destination) {
     if (p) sole[side]=Math.max(0,wet-.34);
     const metal=grille(x,z)*(1-.58*wet);
     const pitch=random(.89,1.12)*weight*(side ? 1.04 : .97);
-    const load=random(-1.7,.65)-5*(1-pace);
+    const heavy=state.hero&&!state.patrol&&state.route==='foot'&&['thermal','power'].includes(job.type);
+    const load=random(-1.7,.65)-5*(1-pace)+(heavy?2:0);
     const toe=Math.max(.01,random(.043,.071)-late);
     voice(foot,154*pitch,load-19-2*wet,.185,{q:1.35,to:89});
     voice(foot,103*pitch,load-24,.17,{q:3.1,to:72,delay:.011});
@@ -1070,7 +1073,7 @@ export function createScene(ctx,output=ctx.destination) {
     const fixed=!hunt && (phase==='clear' || phase==='done' || state.survey && state.history?.at(-1)?.bay===job.bay);
     const type=hunt || fixed ? null : job.type;
     const listener=state.patrol??state.hero;
-    const walking=listener?listener.speed>.01:phase==='walk'&&!state.reduced;
+    const walking=state.hero&&!state.patrol?listener.speed>.01:phase==='walk'&&(!state.reduced||!!state.patrol);
     const rolling=walking && !state.hero && state.route==='cart' && !state.collecting;
     const wet=state.patrol ? 0 : clamp(state.wet??0,0,1);
     const weight=(state.patrol ? !state.ponytail : state.ponytail) ? 1.04 : .93;
@@ -1138,7 +1141,7 @@ export function createScene(ctx,output=ctx.destination) {
     const visor=state.visor && !hunt && !state.patrol && state.station==null && state.inspect==null;
     const atTool=visor && (working || phase==='repair');
     const earX=state.patrol?.x ?? (state.player??0)/60;
-    const dz=atTool ? job.type==='fire' ? 1.01 : .58 : state.patrol?.z ?? (state.lane??64)/60;
+    const dz=listener?.z ?? (atTool ? job.type==='fire' ? 1.01 : .58 : (state.lane??64)/60);
     const sourceX=hunt ? earX : job.bay*.8+.4, dx=sourceX-earX;
     const distance=hunt ? 0 : state.soundDistance ?? Math.hypot(dx,dz);
     const direction=hunt ? 0 : clamp(state.soundPan ?? (dx+dz)/4,-1,1);
@@ -1160,7 +1163,8 @@ export function createScene(ctx,output=ctx.destination) {
     const clearHz=(rear?7220:15000)/(1+.18*distance);
     set(occlusion.frequency,clearHz+(920-clearHz)*shadow);
     const presence=state.station!=null ? .065 : (1-.69*shadow)*(state.patrol && type ? 1.11 : 1);
-    set(rack.gain,hunt ? 0 : presence/Math.hypot(1,distance/3.7),hunt ? .006 : .055);
+    const beatGain=state.hero&&!state.patrol&&type? .81+.46*signal(state,job,time):1;
+    set(rack.gain,hunt ? 0 : beatGain*presence/Math.hypot(1,distance/3.7),hunt ? .006 : .055);
     const west=2*westWall-sourceX-earX, east=2*eastWall-sourceX-earX;
     const wetRoom=hunt ? 0 : .08+.1*ramp(.48,5,distance)+.09*shadow;
     const cos=Math.cos(yaw), lateral=dz*Math.sin(yaw);

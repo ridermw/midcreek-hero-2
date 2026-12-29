@@ -1750,7 +1750,8 @@ export function createRig(scene) {
     const jo = !!p.ponytail;
     const service = state.phase==='repair' || !!p.tool;
     const coolant = job.type==='coolant';
-    const heavy = state.route==='foot' && ['power','thermal'].includes(job.type);
+    const powered=Boolean(state.hero&&state.route==='cart'&&!state.collecting);
+    const heavy = (state.route==='foot'||powered) && ['power','thermal'].includes(job.type);
     const x = state.player/60, z = state.lane/60;
     const target = station(job);
     const reduced = state.reduced;
@@ -1804,7 +1805,8 @@ export function createRig(scene) {
     speed = gait ? velocity : smooth(speed,velocity,9);
     grip = gait && p.push ? (plan.take ? ease(-.16,.1,gait.time-plan.take) : ease(.04,.4,gait.time))
       : move(grip,+p.push,p.push?5:7);
-    load = gait && heavy ? ease(0,.36,gait.time) : move(load,+(heavy&&p.walk),3.8);
+    const carrying=heavy&&(p.walk||Boolean(state.hero)&&state.phase==='walk');
+    load = gait && heavy ? ease(0,.36,gait.time) : move(load,Number(carrying),3.8);
     const idle = !p.walk && !p.tool && state.phase!=='lost';
     const beat = time%8.7;
     const look = ease(2.4,3,beat)*(1-ease(4.08,4.69,beat));
@@ -1880,7 +1882,7 @@ export function createRig(scene) {
     for (const tool of Object.values(tools)) tool.visible = false;
     const work = p.tool && workHands(root,tools,p,state,target,pelvis,job);
     const board = work && rot(0,PI-root.rotation.y);
-    kit.visible = heavy && (state.hero || p.walk || service || state.phase==='clear');
+    kit.visible = Boolean(heavy && (state.hero || p.walk || service || state.phase==='clear'));
     // Place the watch arm first so the pointing finger can find its dial.
     for(let i=arms.length-1;i>=0;i--) {
       const limb=arms[i];

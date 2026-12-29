@@ -8,7 +8,7 @@ const period=1/fps;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const fields=['player','lane','cycle','progress','speed','distance','pressure','shock','wet','heading','elapsed',
   'rotorTurns','pulse','traceGain','busLight','tagAngle'];
-const patrolFields=['x','z','vx','vz','pitch','yaw','speed','cycle','distance'];
+const patrolFields=['x','z','vx','vz','pitch','yaw','speed','cycle','distance','orbit','front'];
 const gridFields=['spin','power','frequency','voltage','temp','charge','surge','demand'];
 const stormFields=['time','remaining','flash','rain','charge','power','temp','flywheel','loss','service'];
 const gaitFields=['time','beat','d','acceleration'];
@@ -18,6 +18,7 @@ const cuts=['phase','index','step','route','collecting','station','inspect','sca
 // A switch, survey or repair can change between two ordinary motion samples.
 // Capture that instant even at high frame rates, and never blend across it.
 function sameScene(a,b) {
+  if(!!a.hero!==!!b.hero)return false;
   for(const key of cuts)if(a[key]!==b[key])return false;
   if(a.sweep&&(a.pulse>b.pulse||a.pulse<0&&b.pulse>=0))return false;
   const p=a.patrol,q=b.patrol,g=a.grid,h=b.grid;

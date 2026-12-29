@@ -17,7 +17,7 @@ import { flightRecorder, attachReview } from './playback.mjs';
 import { replayCapture } from './capture.mjs';
 import { duration as testDuration, probeAction, runPulse } from './thermal.mjs';
 import { probePanel } from './probe-panel.mjs';
-import { takeControl, objective, engage, stepHero } from './hero.mjs';
+import { takeControl, objective, engage, stepHero, signal } from './hero.mjs';
 
 const el = id => document.getElementById(id);
 let canvas = el('hall');
@@ -48,7 +48,9 @@ function driver() {
 function guidance(job) {
   const target=objective(state,job);
   const button=el('actions').firstElementChild;
-  const label=target.ready?(state.collecting?'Load kit':'Engage')+' [R]':target.direction+' · '+target.distance.toFixed(1)+' m';
+  const direction=target.near?(target.bearing<0?'Turn left':'Turn right'):
+    target.direction==='Approach'&&target.distance<1.25?'Step closer':target.direction;
+  const label=target.ready?(state.collecting?'Load kit':'Engage')+' [R]':direction+' · '+target.distance.toFixed(1)+' m';
   if(button.textContent!==label)button.textContent=label;
   button.disabled=!target.ready;
   button.setAttribute('aria-disabled',String(button.disabled));
@@ -165,6 +167,7 @@ function leaveFloor() {
   controls();
 }
 function progressMeter() {
+  if(state.hero&&state.attempted)return;
   const travel=animation.drive?.travel??state.progress;
   el('meter').lastElementChild.style.left=`${travel*100}%`;
   const button=el('actions').firstElementChild;
@@ -181,7 +184,8 @@ function positionGrip(job) {
   if(hand.hidden)return;
   hand.style.left=center[0]+'px';
   hand.style.top=center[1]+'px';
-  hand.style.setProperty('--turn',drive.travel*360+'deg');
+  if(hand.classList.contains('seat'))hand.style.setProperty('--travel',drive.travel*100+'%');
+  else hand.style.setProperty('--turn',drive.travel*360+'deg');
   hand.style.setProperty('--give',1-.067*drive.load);
   hand.classList.toggle('window',drive.travel>=band.start&&drive.travel<=band.end);
   hand.classList.toggle('active',Boolean(dragging?.tool||drive.held));
@@ -240,6 +244,10 @@ function frame(time) {
     if(sample.state.replayAngle)sample.state.patrol=null;
     // Redraws for captures and camera changes must not advance the plant.
     const elapsed=recorder.cursor-cursor;
+    if(sound&&state.hero) {
+      pauseSound(!recorder.playing);
+      if(elapsed>0)updateSound(sample.state,{...sample.job,solution:sample.job.action},sample.time,elapsed);
+    }
     sample.state.frozen=elapsed===0;
     const easing=world.draw(sample.state,sample.time*1000,elapsed,dt);
     capture.draw(sample);
@@ -306,8 +314,23 @@ function frame(time) {
     }
   }
   const job=incident(state);
-  const phase=state.phase;
+  const phase=state.phase,surveyed=state.surveyed;
   const walking=state.patrol?patrolStep(state,job,dt):driver()&&stepHero(state,job,dt);
+  if(!surveyed&&state.surveyed){
+    state.listening=false;
+    feedback('sample');
+    controls();
+    return;
+  }
+  if(state.listening&&driver()===state.hero) {
+    const p=state.hero;
+    const strength=Math.max(0,1-state.soundDistance/5)*(p.occluded?.15:1);
+    const bars=Math.round(8*strength*(.65+.35*signal(state,job,clock)));
+    const side=p.front<-.35?'Behind':Math.abs(state.soundPan)<.32?'Ahead':state.soundPan<0?'Left':'Right';
+    const label=side+'  '+'▮'.repeat(bars)+'·'.repeat(8-bars);
+    const meter=el('message').firstElementChild;
+    if(meter.textContent!==label)meter.textContent=label;
+  }
   if(phase!==state.phase){controls();return}
   if(state.hero&&driver()===state.hero&&state.phase==='walk')guidance(job);
   if(state.patrol)patrolControls(job);
@@ -429,6 +452,11 @@ function act(choice,bay) {
     return;
   }
   if (animation) return;
+  if(choice==='listen'){
+    state.listening=!state.listening;
+    controls();
+    return;
+  }
   if(choice==='engage'){
     if(engage(state)){feedback('menu');controls()}
     return;
@@ -475,6 +503,7 @@ function act(choice,bay) {
   } else if (choice==='crew') {
     state.ponytail=!state.ponytail;
   } else {
+    if(state.hero)state.listening=false;
     respond(state,choice);
     const { target }=incident(state);
     feedback(state.hint?'wrong':choice==='dispatch'?choice:state.phase);
@@ -483,19 +512,22 @@ function act(choice,bay) {
       const path=journey(state.player,target,state.route==='cart',state.parked,routes(state).foot>2,bypass);
       animation={elapsed:0, path, duration:path.duration};
     } else if (state.phase==='work') {
-      stopMoving();
+      if(state.hero)stopMoving();
       const band=lockBand(state);
       animation={elapsed:0,duration:actionDuration[incident(state).action],band};
       const zone=el('meter').firstElementChild;
       zone.style.left=band.start*100+'%';
       zone.style.width=(band.end-band.start)*100+'%';
       if(el('manual').checked&&!untimed()){
-        animation.drive=driveFor(incident(state));
+        animation.drive=driveFor(incident(state),Boolean(state.hero));
         animation.discharge=choice==='Suppress';
         state.handsOn=true;
         const grip=el('grip');
-        grip.style.setProperty('--start',band.start*360+'deg');
-        grip.style.setProperty('--end',band.end*360+'deg');
+        const seat=Boolean(state.hero&&choice==='Fit seal');
+        grip.classList.toggle('seat',seat);
+        const position=value=>seat?value*100+'%':value*360+'deg';
+        grip.style.setProperty('--start',position(band.start));
+        grip.style.setProperty('--end',position(band.end));
         grip.dataset.action=grips[animation.drive.kind][0];
       }
     }
@@ -525,7 +557,7 @@ function controls() {
   canvas.parentNode.classList.toggle('patrol',patrol);
   el('move').hidden=el('crosshair').hidden=!patrol;
   if(state.hero) {
-    el('move').hidden=!driver();
+    el('move').hidden=!patrol&&Boolean(animation||setting||state.inspect!=null||state.station!=null);
     if(state.inspect!=null||state.station!=null||setting)stopMoving();
   }
   canvas.dataset.control=state.hero?'technician':'guided';
@@ -572,6 +604,8 @@ function controls() {
   }
   const job=incident(state);
   const current=`${job.rack} · ${job.name}`;
+  const listen=state.hero&&!state.surveyed&&job.type!=='fire';
+  const sampleNote=state.hero?.call===state.index&&state.hero.crossed?'Pass logged · Wider lock band':null;
   const tasks=state.jobs.length;
   const path=routes(state);
   const cost=key=>state.challenge?` · ${path[key]}`:'';
@@ -591,6 +625,10 @@ function controls() {
   const workTools=job.choices.map(label=>[label,label]);
   if(untimed())workTools.push(['setpoint',state.prepared===false?'Setpoint':state.prepared+' '+dial.unit]);
   const diagnosis=state.traced?job.telemetry:state.challenge||state.hunt?job.symptom:job.clue;
+  const score=state.history.at(-1)?.marks;
+  const result=state.hero&&score&&score.score<2?
+    `${score.score}/2 marks · ${score.direct?'':state.traced?'Trace used. ':'Wrong tool. '}${score.clean?'':state.usedSetpoint?'Match both setpoints.':'Lock both steps.'}`:
+    `${state.locked}/2 ${state.usedSetpoint?'calibrations':'locks'} · ${score?.score??0}/2 marks`;
   const [title,description,buttons]=setting?[
     'Choose a setpoint', state.challenge||state.hunt?job.symptom+' · '+dial.clue:dial.clue,
     [...dial.choices.map(n=>[String(n),n+' '+dial.unit]),['cancel','Back']],
@@ -601,18 +639,19 @@ function controls() {
     active?state.traced?'Trace: '+job.telemetry:job.symptom:'No active faults on this rack.',
     [['previous','Previous'],['next','Next'],['tour','Tour'],['return','Return']],
   ]:{
-    ready:[current,state.scan?'Tap the warm rack for help (costs a mark).':state.hero?'WASD / pad · Drag or ← → to turn · H Visor · C level':job.type==='fire'?'Use the remote panel at the exit.':
+    ready:state.listening?['Listening','Follow the pulse past both sides of the fault for a wider lock band.',[['listen','Show alarm']]]:
+      [current,state.scan?'Tap the warm rack for help (costs a mark).':state.hero?sampleNote||'WASD / pad · Drag or ← → to turn · H Visor · C level':job.type==='fire'?'Use the remote panel at the exit.':
       state.challenge?state.surveyed?'Sample logged. Wide lock band.':world.orbit?'Floor: sample for a wider lock band.':'Inspect to read the instruments.':'Tap the alarm to dispatch.',
-      [['dispatch',state.hero?'Dispatch':job.type==='fire'?'Go to console':'Go to rack'],['crew',state.ponytail?'Crew: Jo':'Crew: Max']]],
-    route:[`${job.rack} · ${path.load}`,path.blocked?'Cart inside the cordon. Take the outer aisle.':state.challenge?`${state.cartCharges} cart charges left. Choose a route.`:job.type==='fire'?'Use the outer aisle to reach the exit.':'Walk directly or take the cart ramp.',
+      [['dispatch',state.hero?'Dispatch':job.type==='fire'?'Go to console':'Go to rack'],['crew',state.ponytail?'Crew: Jo':'Crew: Max'],...listen?[['listen','Listen']]:[]]],
+    route:[`${job.rack} · ${path.load}`,path.blocked?'Cart inside the cordon. Take the outer aisle.':state.hero?`Walk or collect a powered kit at the cart${state.challenge?' · '+state.cartCharges+' left':''}.`:state.challenge?`${state.cartCharges} cart charges left. Choose a route.`:job.type==='fire'?'Use the outer aisle to reach the exit.':'Walk directly or take the cart ramp.',
       [['foot','On foot'+cost('foot')],['cart',path.blocked?'Cordon':(state.hero?'Cart kit':'Cart ramp')+cost('cart')]]],
-    walk:state.hero?[objective(state,job).name+' · '+job.name,state.collecting?'Face the cart to take the powered kit.':job.type==='fire'?'Use the outer aisle. Face the exit panel.':'WASD · Face the cabinet up close · R to engage',[['engage','Approach']]]:
+    walk:state.hero?[objective(state,job).name+' · '+job.name,state.collecting?'Face the cart to take the powered kit.':job.type==='fire'?'Use the outer aisle. Face the exit panel.':sampleNote||'WASD · Face the cabinet up close · R to engage',[['engage','Approach']]]:
       [current,job.type==='fire'?'Heading to the exit panel.':state.route==='cart'?'Taking the cart ramp.':'Taking the service aisle.',[['busy','Walking…']]],
     repair:[current,state.hint||diagnosis,workTools],
     work:untimed()?[job.solution,state.precision?'Setpoint matched.':'Automatic calibration.',[['busy','Working…']]]
       :drive?[job.solution,(world.contact?grips[drive.kind][1]+' or hold':'Hold')+' '+drive.label+'. Release on mint.',[['drive',drive.label],['auto','Auto']]]
       :[job.solution,'Lock in the mint band for precision.',[['lock','Lock']]],
-    clear:[`${job.rack} restored`,`${state.locked}/2 ${state.usedSetpoint?'calibrations':'locks'} · ${state.history.at(-1)?.marks.score??0}/2 marks`,[['next','Next job']]],
+    clear:[`${job.rack} restored`,result,[['next','Next job']]],
     lost:['Reserve depleted',`${state.index} of ${tasks} restored. Save the cart for heavy kits.`,[['again','Try again']]],
     done:['Hall stable',`${state.usedSetpoint?'Setpoints':'Timed'} · ${state.marks}/${tasks*2} marks · ${state.errors===0?'No mistakes':`${state.errors} mistake${state.errors===1?'':'s'}`}`,[['again','Play again'],['grid','Black start'],['storm','Storm watch']]],
   }[state.phase];
@@ -623,7 +662,7 @@ function controls() {
   const controls=buttons.map(([choice,label],index)=>{
     const button=document.createElement('button');
     if ((inspecting || station) ? choice==='return' : !index && !['repair','work','walk'].includes(state.phase)) button.className='primary';
-    if (!setting && !inspecting && !station && !['lock','setpoint','drive','auto'].includes(choice)) button.innerHTML=toolIcon(choice);
+    if (!setting && !inspecting && !station && !['lock','setpoint','drive','auto','listen','engage'].includes(choice)) button.innerHTML=toolIcon(choice);
     if (choice==='setpoint')button.className='setpoint';
     button.append(label);
     button.value=choice;
@@ -650,6 +689,7 @@ function controls() {
 
 el('visor').onclick=()=>{
   if(el('visor').hidden)return;
+  if(state.hero)state.hero.orbit=0;
   state.visor=!state.visor;
   world.home?.();
   feedback('menu');
@@ -658,7 +698,8 @@ el('visor').onclick=()=>{
 el('floor').onclick=()=>{
   if(state.patrol)return leaveFloor();
   if(el('floor').hidden||el('floor').disabled)return;
-  stopMoving();
+  if(state.hero)stopMoving();
+  state.listening=false;
   resetPatrol(state,incident(state));
   state.inspect=null;
   state.scan=false;
@@ -750,7 +791,12 @@ function bindScene() {
     if(state.patrol) {
       state.patrol.sample=null;
       look(state.patrol,dx*2.37/canvas.clientWidth,dy*1.87/canvas.clientHeight);
-    } else if(driver())look(state.hero,-dx*4/canvas.clientWidth,-dy*2/canvas.clientHeight);
+    } else if(driver()){
+      const p=state.hero;
+      if(e.shiftKey&&!state.visor)p.orbit+=dx*4/canvas.clientWidth;
+      else look(p,-dx*4/canvas.clientWidth,-dy*2/canvas.clientHeight);
+      if(Math.abs(dy)>1)p.tilted=true;
+    }
     else world.orbit(dx,dy);
     invalidate();
   };
@@ -772,6 +818,7 @@ function bindScene() {
     }
     const bay=world.pickRack(e.offsetX,e.offsetY);
     if(state.patrol)return sample(bay);
+    if(state.listening)return;
     if(state.inspect!=null||state.scan) {
       if(bay==null)return;
       state.inspect=bay;
@@ -790,7 +837,7 @@ function bindScene() {
 function resetCamera() {
   world.home?.();
   if(state.patrol)resetPatrol(state,incident(state));
-  else if(state.hero)state.hero.pitch=-.14;
+  else if(state.hero)Object.assign(state.hero,{pitch:-.14,orbit:0,tilted:false});
   zoom(1);
 }
 function fallback() {
@@ -804,6 +851,8 @@ function fallback() {
   el('guideMode').hidden=true;
   if(state.hero){
     delete state.hero;
+    state.listening=false;
+    state.collecting=false;
     if(state.phase==='walk')arrive(state);
   }
   el('visor').hidden=el('visorGuide').hidden=true;
@@ -981,6 +1030,7 @@ document.addEventListener('keydown',event=>{
     if(event.code==='KeyL'){act('lamp');return}
   }
   if(state.hero&&driver()===state.hero) {
+    if(event.code==='KeyQ'||event.code==='KeyE')state.hero.tilted=true;
     if(event.code==='KeyR'&&state.phase==='walk'){act('engage');return}
     if(event.code==='KeyC'){resetCamera();return}
     if(steer(state.hero,event.code,true)){event.preventDefault();invalidate();return}

@@ -16,8 +16,10 @@ const operations={
   'Suppress':     ['Press',  'press', .88,3,    23,[.27,.44]],
 };
 
-export function driveFor(job) {
-  const [label,kind,speed,gain,drag,notches]=operations[job.solution]??operations[job.action];
+export function driveFor(job,direct=false) {
+  const operation=direct&&job.solution==='Fit seal'?['Seat','press',1.15,3.5,22,[.28,.56]]:
+    operations[job.solution]??operations[job.action];
+  const [label,kind,speed,gain,drag,notches]=operation;
   return {label,kind,speed,gain,drag,notches,held:false,finish:false,
     velocity:0,travel:0,effort:0,shaft:seat,load:0,detent:0};
 }

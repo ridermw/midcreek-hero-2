@@ -9,6 +9,7 @@ import { overview } from './world.mjs';
 import { incident, createShift, routes } from './shift.mjs';
 import { createLens } from './lens.mjs';
 import { controlPoint, usesVisor } from './visor.mjs';
+import { signal } from './hero.mjs';
 import { createRig } from './rig.mjs';
 import { createTracks } from './tracks.mjs';
 import { createService } from './service.mjs';
@@ -95,6 +96,8 @@ function luminaires(scene, compact, illumination) {
       (job.type==='coolant'?.38:job.type==='power'?.47:.82)*(.9+.12*Math.sin(time*4))*
       (step?.53:1)*(1+state.pressure*.66);
     fault.intensity=fire&&boot?0:(on*strength+shock*.45)*(usesVisor(state)&&!fire?.109:1);
+    const beat=state.hero&&!boot&&!fire?signal(state,job,time):0;
+    if(state.hero&&!fire&&!boot)fault.intensity*=.78+.68*beat;
     bridge.position.set(x,1.41,.8);
     bridge.color.setHex(0xa1eaff);
     bridge.intensity=scan*.91;
@@ -138,7 +141,8 @@ function luminaires(scene, compact, illumination) {
       color.setHex(fire?0xf17336:power?0x75ccfc:0x91dddb);
       if(circuit)color.setHex(circuit.energy<.25?0xffa246:0x6cfde4);
       const live=!storm||storm.live[Math.floor(n%18/6)];
-      ticks.setColorAt(n,color.multiplyScalar(live?.25+.46*power+.41*fire+1.56*pulse:.015));
+      const echo=beat*Math.exp(-distance*1.9);
+      ticks.setColorAt(n,color.multiplyScalar(live?.25+.46*power+.41*fire+1.56*pulse+2*echo:.015));
     }
     ticks.instanceColor.needsUpdate=true;
   };
@@ -186,13 +190,14 @@ function beacon(marker,lens,canvas) {
   return {
     reset() {safe=null},
     position(state,job) {
-      const visible=!state.patrol&&state.station==null&&state.inspect==null&&
+      const visible=!state.patrol&&!(state.hero&&state.collecting)&&!state.listening&&state.station==null&&state.inspect==null&&
         ['ready','route','walk'].includes(state.phase);
       marker.hidden=!visible;
       if(!visible) {position=undefined;return}
       const remote=job.type==='fire'&&state.phase!=='ready';
       const x=remote?job.target/60-.23:job.bay*.8+.4;
-      const [u,v]=lens.project(x,remote?1.31:2.22,remote?.5:.02);
+      const [u,v,depth]=lens.project(x,remote?1.31:2.22,remote?.5:.02);
+      if(state.hero&&(depth>1||depth< -1||u<0||u>canvas.clientWidth)){marker.hidden=true;position=undefined;return}
       const w=canvas.clientWidth,h=canvas.clientHeight;
       const px=clamp(u,48,w-48);
       const stamp=state.phase+':'+w+':'+h;
@@ -402,9 +407,9 @@ export async function createStage(canvas,map,marker,context) {
     else renderer.render(scene,lens.camera);
     const markerPosition=state.patrol?state.patrol.x*60:player;
     const selected=state.patrol?state.patrol.selected:inspect;
-    const key=[Math.round(markerPosition),job.bay,fixed,selected,!!search,state.grid?.event,state.storm?.live.join('')].join('/');
+    const key=[Math.round(markerPosition),job.bay,fixed,selected,!!search,state.grid?.event,state.storm?.live.join(''),state.listening].join('/');
     if (lastMap!==key) {
-      overview(map,markerPosition,job.bay,fixed||circuit||search,selected,state.grid||state.storm);
+      overview(map,markerPosition,job.bay,fixed||circuit||search||state.listening,selected,state.grid||state.storm);
       lastMap=key;
     }
     return moving;

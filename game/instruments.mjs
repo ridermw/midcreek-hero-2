@@ -68,6 +68,6 @@ const detents={
 export function lockBand(state) {
   const [type]=state.jobs[state.index];
   const center=state.challenge?detents[type][state.step]:.61;
-  const margin=state.challenge?(state.surveyed?.142:.104):.15;
+  const margin=state.challenge?(state.surveyed?.142:.104):state.hero?.crossed?.18:.15;
   return {start:Math.round(1000*(center-margin))/1000,end:Math.round(1000*(center+margin))/1000};
 }

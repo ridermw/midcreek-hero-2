@@ -8,6 +8,16 @@ Turn on the speaker for sound. Choose Jo or Max, tap the red alarm or **Go to ra
 
 The four Practice calls cover cooling, airflow, power and remote suppression. Fire routes use the outer aisle to reach the exit console, not the burning rack. Practice has unlimited retries. **New shift** replaces the current run; **Resume** does not.
 
+### Owner build: walk the shift
+
+Run `OWNER_TECHNICIAN=1 npm run dev` or `OWNER_TECHNICIAN=1 npm run build:offline`. The build flag defaults to off. It is not a URL setting or an access control. The 3D canvas reports `data-control="technician"` in direct Practice and Challenge. For automatic travel, select **Guided travel** in the menu and start a new shift. Other modes and Canvas use the original controls.
+
+Walk with WASD or the pad before or after dispatch. Drag or use Left/Right to turn. Use Q/E to tilt. Shift-drag to orbit in third person. C or the zoom percentage recenters the camera. H switches to the helmet. Floor (F) still sends the other technician to survey the hall.
+
+Try **Listen** with sound on. Follow the pulse along the front of the row. Walk past the fault to sample both sides and widen the lock band. Turn back, select **Dispatch**, then **On foot**. A **Cart kit** requires a stop at the parked cart. Face it and press R to collect the powered kit. Follow the bearing to the cabinet or the remote fire console. Turn toward the work point and step close. Press R or **Engage**. Walk away between steps to disengage. Re-engage without paying for the route again.
+
+For manual B07, enable **Manual tools**. Turn the valve grip, then press the seal down. Alternatively, hold Space for each tool. Release on mint. To earn both marks, make both locks and avoid wrong tools and Trace assistance.
+
 ## Controls
 
 | Action | Controls |

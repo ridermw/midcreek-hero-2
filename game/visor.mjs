@@ -57,7 +57,7 @@ export function createVisor(camera) {
     const walk=phase==='walk',operating=phase==='repair'||phase==='work';
     const remote=job.type==='fire';
     const consoleDesk=Boolean(state.grid||state.storm);
-    const release=remote&&state.step&&phase==='work'&&!state.handsOn?smoothstep(state.progress,.12,.42):0;
+    const release=!state.hero&&remote&&state.step&&phase==='work'&&!state.handsOn?smoothstep(state.progress,.12,.42):0;
     const fresh=previous!==state || seconds<time || Math.abs(seconds-time)>.24;
     const snap=reduced||state.frozen||fresh;
     previous=state;
@@ -106,7 +106,7 @@ export function createVisor(camera) {
     turnTo(yaw,pitch,dt,snap);
     const hand=reduced?0:.0019*Math.sin(seconds*2.1);
     camera.rotation.set(dip+hand,-bearing,.24*sway,'YXZ');
-    const wide=small?88:68;
+    const wide=small?88:state.hero?74:68;
     const lens=clamp((wide+(operating?6:0)-release*14)/state.zoom,small?64:45,102);
     camera.fov=snap?lens:lerp(camera.fov,lens,1-Math.exp(-dt*9));
     camera.updateProjectionMatrix();
