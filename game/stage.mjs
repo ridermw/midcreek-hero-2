@@ -221,11 +221,11 @@ function beacon(marker,lens,canvas) {
       position=[px,py-20];
       marker.style.transform='translate3d('+px.toFixed(1)+'px,'+py.toFixed(1)+'px,0) translate(-50%,-100%)';
       const value=goal?goal.label+(goal.close?'':' · '+goal.distance.toFixed(1)+' m'):remote?'EXIT':job.rack;
-      const arrow=goal&&!goal.ready?'↑':'!';
+      const arrow=goal&&!goal.close?'↑':'!';
       const flag=marker.firstElementChild;
       if(flag.textContent!==arrow)flag.textContent=arrow;
       flag.style.transform=arrow==='↑'?'rotate('+goal.bearing.toFixed(2)+'rad)':'';
-      marker.classList.toggle('near',Boolean(goal?.ready));
+      marker.classList.toggle('near',Boolean(goal?.close));
       if(value!==label) {
         label=value;
         marker.querySelector('span').textContent=label;

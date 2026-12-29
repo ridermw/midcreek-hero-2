@@ -160,6 +160,9 @@ button.primary:hover:enabled { background-color: #ffdc80; }
 }
 #readout { flex: 1 1 308px; min-width: 230px; }
 #call { margin-bottom: 5px; color: var(--brass); font-size: .69rem; }
+#callLine { display: flex; align-items: center; gap: 5px; }
+#retryShift { min-height: 44px; padding: 4px 8px; font-size: .75rem; }
+#callLine:has(#retryShift:not([hidden])) { margin-bottom: 5px; }
 #message strong { display: block; font-size: 1.16rem; letter-spacing: -.016em; line-height: 1.23; }
 #message small { display: block; color: #d1e0e6; font-size: .865rem; margin-top: 3px; }
 #message.bad small { color: #ffac8f; }

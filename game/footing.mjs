@@ -128,7 +128,7 @@ export function createFooting() {
     // A side step opens with the leading boot and closes with the other.
     // Shorten its beat so neither hip needs to pass the supporting ankle.
     const pivot=smoothstep(abs(rotation)/(dt||1),2.4,8);
-    const length=min(.64,.324*scale/hypot(.5*forward,side),speed*.5)*(1-.47*pivot);
+    const length=min(forward<0?.48:.64,.303*scale/hypot(.5*forward,side),speed*.5)*(1-.47*pivot);
     if (!step) {
       const error=boots.map(({s,position,angle})=>position.distanceTo(neutral(s,center,yaw,scale))+
         .11*abs(turn(angle-yaw-s*.115)));
@@ -161,7 +161,7 @@ export function createFooting() {
       const facing=yaw+spin*(.55-.33*t);
       const angle=facing+s*(.114-.05*coast+.068*abs(side)*pace)+.22*side*forward;
       const advance=forward*length*.47+scale*lerp(s*.039,h.pushing ? -.052 : -.021,coast);
-      const width=s*(scale*(.119-.015*coast)+max(0,s*side*length));
+      const width=s*(scale*(.119-.015*coast)+max(0,s*side*length)*.85);
       const landing=v(width,advance).applyAxisAngle(up,facing).add(center)
         .addScaledVector(direction,min(room,stride*(1-t)));
       landing.add(soleOffset(landing,angle,planted,s,facing,scale));
@@ -200,7 +200,8 @@ export function createFooting() {
     const counter=clamp(spread/(.55*scale)+.26*abs(side)*counterStep,-1,1)*pace;
     swing=lerp(swing,counter,1-Math.exp(-dt*22));
     rest=clamp(rest+(step || grip || load ? -5 : 1)*dt,0,1);
-    const frame=[beat+(step?.phase??0),pace,forward,side,thrust.dot(ahead),thrust.dot(across),
+    const compression=state.reduced?0:(h.kick??0)*(h.pushing?.78:.29);
+    const frame=[beat+(step?.phase??0),pace,forward,side,thrust.dot(ahead)+compression,thrust.dot(across),
       spin,swing,transfer,grip,load,rest];
     for (const {fork,wheel} of wheels) frame.push(fork.rotation.y,wheel.rotation.x);
     for (const f of boots) frame.push(f.position.x,f.position.z,f.angle,f.lift,f.pitch);

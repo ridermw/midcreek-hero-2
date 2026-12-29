@@ -45,13 +45,14 @@ export function reelMix(context,output) {
         else if(previous.phase==='hunt'&&phase==='ready')scene.play('precision',state,task);
         else if(phase!==previous.phase)scene.play(phase==='route'?'dispatch':phase,state,task);
         if(errors>previous.errors)scene.play('wrong',state,task);
+        if(state.hero?.hit>previous.hit)scene.play('impact',state,task);
         if(attempted&&!previous.attempted)scene.play(state.precision?'precision':'miss',state,task);
         const probe=phase==='hunt'&&previous.phase==='hunt'&&pulse!==previous.pulse&&
           (previous.pulse<0||pulse<previous.pulse||pulse===testDuration);
         if(probe||(sample!=null&&sample!==previous.sample)||(traced&&!previous.traced))scene.play('sample',state,task);
         else if(phase===previous.phase&&(scan!==previous.scan||infrared!==previous.infrared))scene.play('scan',state,task);
       }
-      previous={phase,errors,attempted,traced,scan,sample,pulse,infrared,pins:state.echo?.pins.length};
+      previous={phase,errors,attempted,traced,scan,sample,pulse,infrared,pins:state.echo?.pins.length,hit:state.hero?.hit};
       if(patrol?.speed>.02)listener={...state,phase:'walk',survey:true,route:'foot',cycle:patrol.cycle,speed:patrol.speed};
     }
     scene.update(listener,task,time,dt);

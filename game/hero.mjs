@@ -25,7 +25,8 @@ export function enableHero(state,job) {
     yaw,pitch:-.12,bodyYaw:PI-yaw,free:true,
     vx:0,vz:0,turn:0,tilt:0,keys:new Set(),axis:[0,0],
     cartX:state.parked/units+reach*sin(dockYaw),cartZ:64/units+reach*cos(dockYaw),
-    cartYaw:dockYaw,pushing:false,aim:null,align:false,lamp:false,
+    cartYaw:dockYaw,pushing:false,aim:null,align:false,turnToUse:false,lamp:false,
+    hit:0,kick:0,recovery:0,
   };
   state.heading=PI-yaw;
   state.speed=state.distance=0;
@@ -62,6 +63,7 @@ export function stopHero(state) {
   stopPatrol(state.hero);
   state.speed=0;
   state.hero.aim=null;
+  state.hero.turnToUse=false;
 }
 
 export function faceGoal(state,job) {
@@ -83,6 +85,18 @@ export function engage(state,job) {
     h.pushing=false;
     state.parked=state.player;
   } else h.align=true;
+  return true;
+}
+
+export function requestUse(state,job) {
+  const h=state.hero;
+  if(!h||state.phase!=='walk'||h.align||h.turnToUse)return false;
+  const goal=objective(state,job);
+  if(!goal.close)return false;
+  if(goal.ready)return engage(state,job);
+  stopHero(state);
+  faceGoal(state,job);
+  h.turnToUse=true;
   return true;
 }
 
@@ -139,6 +153,7 @@ function advance(state,job,tick) {
   const h=state.hero;
   const x=state.player/units,z=state.lane/units;
   const dx=x-h.cartX,dz=z-h.cartZ;
+  const vx=h.vx,vz=h.vz;
   // Slide around the parked cart as a pair of axes. Treating them separately
   // can pin a technician between the curved trolley and a fresh cordon.
   if(!h.pushing&&hypot(dx+h.vx*tick,dz+h.vz*tick)<.72) {
@@ -149,6 +164,22 @@ function advance(state,job,tick) {
   if(!canMove(state,job,x+h.vx*tick,z+h.vz*tick)) {
     if(!canMove(state,job,x+h.vx*tick,z))h.vx=0;
     if(!canMove(state,job,x+h.vx*tick,z+h.vz*tick))h.vz=0;
+  }
+  const lost=hypot(vx-h.vx,vz-h.vz);
+  if(lost>.48&&h.recovery<=0) {
+    const wheeled=h.pushing||hypot(dx,dz)<.745;
+    h.contact=wheeled?'cart':z<.82?'rack':'stop';
+    h.strength=Math.min(1,lost/1.32);
+    h.kick=h.strength;
+    h.hit++;
+    h.recovery=.24;
+    if(h.pushing) {
+      const reboundX=h.vx-(vx-h.vx)*.24,reboundZ=h.vz-(vz-h.vz)*.24;
+      if(canMove(state,job,x+reboundX*tick,z+reboundZ*tick)){
+        h.vx=reboundX;
+        h.vz=reboundZ;
+      }
+    }
   }
   state.player+=h.vx*tick*units;
   state.lane+=h.vz*tick*units;
@@ -164,6 +195,18 @@ export function heroStep(state,job,dt) {
   for(let left=dt;left>1e-9;){
     const tick=Math.min(left,1/120);
     left-=tick;
+    h.recovery=Math.max(0,h.recovery-tick);
+    h.kick*=Math.exp(-tick*14);
+    if(h.turnToUse) {
+      if(h.keys.size||h.axis[0]||h.axis[1]||h.aim==null){
+        h.turnToUse=false;
+        h.aim=null;
+      } else if(state.reduced||Math.abs(wrap(h.yaw-h.aim))<.24) {
+        if(state.reduced)h.yaw=h.aim;
+        h.turnToUse=false;
+        engage(state,job);
+      }
+    }
     if(h.align){
       distance+=plant(state,job,tick);
       if(!h.align)break;
@@ -178,7 +221,7 @@ export function heroStep(state,job,dt) {
       if(t===1)h.aim=null;
     }
     const {x,z}=walkInput(h,tick,state.reduced);
-    const response=1-Math.exp(-tick*(state.reduced?90:h.pushing?7.5:x||z?13:19));
+    const response=1-Math.exp(-tick*(h.recovery>.14&&h.pushing?2.25:h.pushing?7.5:state.reduced?34:x||z?13:19));
     h.vx+=(x*pace-h.vx)*response;
     h.vz+=(z*pace-h.vz)*response;
     const moved=advance(state,job,tick);
@@ -211,6 +254,6 @@ export function heroStep(state,job,dt) {
   state.soundPan=(dx*cos(h.yaw)+dz*sin(h.yaw))/depth;
   h.front=(dx*sin(h.yaw)-dz*cos(h.yaw))/depth;
   h.occluded=state.lane<0;
-  return state.speed>.01||h.keys.size>0||h.aim!=null||h.align||
+  return state.speed>.01||h.keys.size>0||h.aim!=null||h.align||h.kick>.002||
     Math.abs(h.turn)+Math.abs(h.tilt)>.002||(!h.pushing&&Math.abs(wrap(PI-h.yaw-h.bodyYaw))>.002);
 }

@@ -125,7 +125,7 @@ export function createScene(ctx,output=ctx.destination) {
     return Math.abs(x)<=.7 ? x : Math.sign(x)*(.7+.18*Math.tanh((Math.abs(x)-.7)/.18));
   });
   guard.connect(master);
-  const mix=filter(guard,'highpass',28,0);
+  const mix=filter(gain(guard,db(4.5)),'highpass',28,0);
   const ui=gain(mix,db(-2));
   const roomBus=gain(mix,db(4)), hall=gain(roomBus);
   const set=(param,value,tau=.055)=>param.setTargetAtTime(value,ctx.currentTime,tau);
@@ -1004,6 +1004,20 @@ export function createScene(ctx,output=ctx.destination) {
         voice(ui,1620,-25,.19,{q:1.8});
         pip(659,.025); pip(988,.112); break;
       case 'menu': clack(ui,485,-26); break;
+      case 'impact': {
+        const level=-31+12*state.hero.strength;
+        fabric(.01,level-6);
+        if(state.hero.contact==='cart') {
+          voice(cart,137,level,.21,{q:2.3,to:73});
+          clack(cart,749,level-2,.013);
+          clack(cart,1255,level-7,.062);
+          voice(cart,313,level-11,.39,{q:13,delay:.04});
+        }else{
+          voice(crew,330,level-5,.13,{q:.76,to:130});
+          if(state.hero.contact==='rack')clack(crew,582,level-6,.04);
+        }
+        break;
+      }
       case 'ping': {
         const {pins}=state.echo;
         const hz=pins.length===1?690:1035;

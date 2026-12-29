@@ -49,6 +49,20 @@ test('a shoulder orbit at either side of the row never cuts through a cabinet or
   }
 });
 
+test('backing into the rack does not tilt a level shoulder view down at the helmet',()=>{
+  const state=createShift(),job=incident(state);
+  const lens=createLens({clientWidth:1280,clientHeight:800});
+  enableHero(state,job);
+  state.hero.yaw=Math.PI;
+  state.hero.pitch=0;
+  for(let j=0;j<=80;j++){
+    state.lane=60*(2.32-j*.02);
+    lens.follow(state,job,j/60,1/60,new Vector3(state.player/60,1.58,state.lane/60));
+    assert.ok(lens.camera.getWorldDirection(new Vector3()).y>-.44);
+    assert.ok(lens.camera.position.z>=.5);
+  }
+});
+
 test('entering a storm from above the roof cuts inside the lane, including a restart after a trip',()=>{
   const lens=createLens({clientWidth:1440,clientHeight:900});
   const state=createShift(),job=incident(state);

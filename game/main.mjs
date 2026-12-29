@@ -12,7 +12,7 @@ import { switchboard } from './switchboard.mjs';
 import { createStorm, advanceStorm, stormAction, wheelTurns } from './storm.mjs';
 import { watchPanel } from './watch.mjs';
 import { look, patrolStep, pointAt, resetPatrol, steer, stopPatrol } from './patrol.mjs';
-import { enableHero, heroStep, objective, engage, faceGoal, stepAway, stopHero } from './hero.mjs';
+import { enableHero, heroStep, objective, requestUse, faceGoal, stepAway, stopHero } from './hero.mjs';
 import { dragStroke, driveFor, driveStep, stroke } from './drive.mjs';
 import { flightRecorder, attachReview } from './playback.mjs';
 import { replayCapture } from './capture.mjs';
@@ -25,6 +25,7 @@ const el = id => document.getElementById(id);
 let canvas = el('hall');
 let world;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+const touch = matchMedia('(pointer: coarse)');
 let state = createShift();
 const menu=el('settings');
 const forecast=el('forecast');
@@ -115,23 +116,24 @@ function inControl() {
 function pilotControls(job,force=false) {
   const h=state.hero;
   const goal=objective(state,job);
-  const key=[goal.kind,goal.close,goal.ready,h.align,h.lamp,h.cartZ<1.83,h.cartZ>2.34,state.lane<0].join('/');
+  const busy=h.align||h.turnToUse;
+  const key=[goal.kind,goal.close,goal.ready,busy,h.lamp,h.cartZ<1.83,h.cartZ>2.34,state.lane<0].join('/');
   if(!force&&key===pilotKey)return;
   pilotKey=key;
   const take=goal.kind==='take',park=goal.kind==='park';
   const action=take?'Take cart':park?'Brake':job.type==='fire'?'Console':'Repair';
-  const hint=h.align?'Taking position.':goal.ready?'Press Space or tap '+action+'.':
-    goal.close?'Turn to face '+goal.label+' with R or Face.':
+  const hint=busy?'Taking position.':goal.close?(touch.matches?'Tap ':'Press Space or select ')+action+'.':
     state.lane<0?'Go around the end of the row.':
     take?'Walk to the handle on the rack side.':
     park?h.cartZ<1.83?'Wheel the cart away from the racks.':
       h.cartZ>2.34?'Pull back toward the racks. Leave room to pass.':'Park the cart in the mint box.':
-    job.type==='fire'?'Stay in the outer aisle to the exit.':'Walk to '+job.rack+'. Drag to look or press R.';
+    job.type==='fire'?'Stay in the outer aisle to the exit.':
+    'Walk to '+job.rack+'. '+(touch.matches?'Drag to look or tap Face.':'Drag to look or press R.');
   el('message').lastElementChild.textContent=hint;
   const [use,face,lamp]=el('actions').children;
   use.lastChild.textContent=action;
-  use.setAttribute('aria-disabled',String(!goal.ready||h.align));
-  face.disabled=lamp.disabled=h.align;
+  use.setAttribute('aria-disabled',String(!goal.close||busy));
+  face.disabled=lamp.disabled=Boolean(busy);
   lamp.setAttribute('aria-pressed',String(h.lamp));
   el('crosshair').classList.toggle('found',goal.ready);
 }
@@ -148,7 +150,7 @@ function patrolControls(job,force=false) {
   el('call').textContent='Survey · '+(state.ponytail?'Max':'Jo')+' · '+(state.scan?'Meter':'Hall 01');
   const note=p.sample!=null?active?job.symptom:'Stable power and airflow.':rack?
     active?state.challenge?'Sample for a wider lock band.':'Sample the fault or return to dispatch.':'Sample the rack or drag a cable loop.':
-    'Move with WASD or the pad. Drag to look.';
+    touch.matches?'Use the pad to move. Drag to look.':'Use WASD to move. Drag to look.';
   el('message').innerHTML=`<strong>${rack??'Service aisle'}${active?' · Alarm':''}</strong><small>${note}</small>`;
   const group=el('actions');
   const focused=group.contains(document.activeElement)?document.activeElement.value:null;
@@ -330,9 +332,11 @@ function frame(time) {
     }
   }
   const job=incident(state);
-  const aligning=state.hero?.align;
+  const aligning=state.hero?.align||state.hero?.turnToUse;
+  const hit=state.hero?.hit;
   const walking=state.patrol?patrolStep(state,job,dt):heroStep(state,job,dt);
-  if(aligning&&!state.hero.align) {
+  if(hit!==state.hero?.hit)feedback('impact');
+  if(aligning&&!state.hero.align&&!state.hero.turnToUse) {
     feedback(state.phase);
     controls();
     return;
@@ -440,11 +444,11 @@ function act(choice,bay) {
     return;
   }
   if(inControl()&&state.hero.free) {
-    if(state.hero.align)return;
+    if(state.hero.align||state.hero.turnToUse)return;
     if(choice==='face'||choice==='engage'||choice==='lamp') {
       const job=incident(state);
       if(choice==='engage') {
-        if(!engage(state,job))return;
+        if(!requestUse(state,job))return;
         feedback('menu');
       } else if(choice==='face')faceGoal(state,job);
       else {
@@ -582,6 +586,8 @@ function controls() {
   const listening=state.phase==='listen';
   if(!listening)el('gauges').removeAttribute('aria-label');
   el('call').classList.remove('deficit');
+  el('retryShift').hidden=!(state.challenge&&state.phase!=='lost'&&!state.patrol&&
+    !animation&&!setting&&state.inspect==null&&state.station==null&&reservePlan(state).margin<0);
   const patrol=Boolean(state.patrol);
   if(state.hero)state.hero.free=listening||['ready','route','walk','clear','done'].includes(state.phase);
   const direct=inControl()&&(state.hero.free||state.phase==='repair');
@@ -665,7 +671,7 @@ function controls() {
   const plan=state.challenge&&reservePlan(state);
   const short=plan&&plan.margin<0&&state.phase!=='lost';
   const choosing=state.phase==='route'&&!inspecting&&!station;
-  const reserve=short?` · Short ${-plan.margin}`:choosing?` · Need ${plan.minimum}`:'';
+  const reserve=short?` · Short ${-plan.margin}`:choosing?` · Need ${plan.minimum} · Spare ${plan.margin}`:'';
   const call=state.challenge?`Challenge · ${state.energy} energy · ${state.index+1}/${tasks}${reserve}`:
     `${state.echo?'Echo shift':state.hunt?'Heat hunt':'Practice'} · Call 0${state.index+1} / 0${tasks}`;
   el('call').classList.toggle('deficit',Boolean(short));
@@ -685,12 +691,13 @@ function controls() {
     active?state.traced?'Trace: '+job.telemetry:job.symptom:'No active faults on this rack.',
     [['previous','Previous'],['next','Next'],['tour','Tour'],['return','Return']],
   ]:{
-    ready:[current,state.scan?'Tap the warm rack for help (costs a mark).':direct?'WASD or pad to move. Drag to look.':
+    ready:[current,state.scan?'Tap the warm rack for help (costs a mark).':
+      direct?touch.matches?'Use the pad to walk. Drag to look.':'WASD to walk. Drag to look. H for Visor.':
       job.type==='fire'?'Use the remote panel at the exit.':
       state.challenge?state.surveyed?'Sample logged. Wide lock band.':world.orbit?'Floor: sample for a wider lock band.':'Inspect to read the instruments.':'Tap the alarm to dispatch.',
       [['dispatch',direct?'Dispatch':job.type==='fire'?'Go to console':'Go to rack'],['crew',state.ponytail?'Crew: Jo':'Crew: Max']]],
     route:[`${job.rack} · ${path.load}`,path.blocked?'Cart inside the cordon. Take the outer aisle.':state.challenge?
-      short?'Not enough to finish. Keep practicing or restart.':`${plan.heavy} heavy kits left · ${state.cartCharges} cart charges`:
+      short?'Not enough to finish. Menu to restart.':`${plan.heavy} heavy kits left · ${state.cartCharges} cart charges`:
       job.type==='fire'?'Use the outer aisle to reach the exit.':direct?'Carry the kit or collect the cart.':'Walk directly or take the cart ramp.',
       [['foot','On foot'+cost('foot')],['cart',path.blocked?'Cordon':(direct?'Cart':'Cart ramp')+cost('cart')]]],
     walk:piloting?[current,'',[['engage','Repair'],['face','Face'],['lamp','Lamp']]]:
@@ -879,7 +886,7 @@ function bindScene() {
     const tap=dragging&&!dragging.used;
     dragging=null;
     if(!tap||state.station!=null||animation||setting)return;
-    if(inControl()&&state.phase==='walk'&&objective(state,incident(state)).ready&&
+    if(inControl()&&state.phase==='walk'&&objective(state,incident(state)).close&&
         world.hitsRack(e.offsetX,e.offsetY))return act('engage');
     if(state.sweep)return act('select',world.pickRack(e.offsetX,e.offsetY));
     if(world.ripple?.(e.offsetX,e.offsetY)) {
@@ -1014,6 +1021,7 @@ function openMenu() {
   menu.showModal();
 }
 el('menu').onclick=openMenu;
+el('retryShift').onclick=()=>startMode('challenge');
 forecast.addEventListener('close',()=>{
   previous=null;
   pauseSound(document.hidden);

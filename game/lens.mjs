@@ -62,14 +62,16 @@ export function createLens(canvas) {
     return true;
   }
 
-  function shoulder(state,dt) {
+  function shoulder(state,job,dt) {
     const h=state.hero;
     const sideShot=state.replayAngle===1;
     const angle=h.yaw+(sideShot?1.22:0);
     const x=state.player/60,z=state.lane/60;
     const narrow=camera.aspect<.85;
-    const side=sideShot?0:narrow?.34:.57;
-    const tilt=limit(h.pitch-.18,-.89,.31);
+    const nearJob=state.phase==='walk'&&!h.pushing&&!state.collecting?
+      1-MathUtils.smoothstep(Math.hypot(x-job.target/60,z-64/60),.44,1.5):0;
+    const side=sideShot?0:narrow?.34:.57+.19*nearJob;
+    const tilt=limit(h.pitch*.7-.18,-.76,.28);
     const length=(narrow?2.05:2.32)*Math.cos(tilt)/state.zoom;
     const dx=side*Math.cos(angle)-length*sin(angle);
     const dz=side*sin(angle)+length*Math.cos(angle);
@@ -83,11 +85,12 @@ export function createLens(canvas) {
       break;
     }
     boom=boom==null||state.reduced||state.replaying?allowed:Math.min(allowed,mix(boom,allowed,1-Math.exp(-dt*8)));
-    const high=1-MathUtils.smoothstep(boom,.06,.82);
-    const y=limit(1.24-length*Math.tan(tilt)+high*.84,.76,2.97);
+    const high=1-MathUtils.smoothstep(boom,.14,.68);
+    const y=limit(mix(1.24-length*Math.tan(tilt),1.86-.22*tilt,high),.76,2.97);
     camera.position.set(x+dx*boom,y,z+dz*boom);
-    camera.rotation.set(mix(tilt,-.91,high),-angle,0,'YXZ');
-    camera.fov=(narrow?77:59)+high*13;
+    camera.rotation.set(tilt-.085*high,-angle,0,'YXZ');
+    if(boom*length<.38)camera.layers.disable(5);
+    camera.fov=(narrow?77:59)+high*9;
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
     return allowed-boom>.002;
@@ -115,7 +118,7 @@ export function createLens(canvas) {
       cut=null;
       onFloor=false;
       yaw=undefined;
-      return shoulder(state,dt);
+      return shoulder(state,job,dt);
     }
     const nextMode=Boolean(state.patrol&&!state.replayAngle);
     if(nextMode!==onFloor) {

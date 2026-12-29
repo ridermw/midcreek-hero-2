@@ -9,7 +9,7 @@ const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const fields=['player','lane','cycle','progress','speed','distance','pressure','shock','wet','heading','elapsed',
   'rotorTurns','pulse','traceGain','busLight','tagAngle','soundPan','soundDistance'];
 const patrolFields=['x','z','vx','vz','pitch','yaw','speed','cycle','distance','draw','dial','sway','bob'];
-const heroFields=['vx','vz','pitch','yaw','bodyYaw','cartX','cartZ','cartYaw','front'];
+const heroFields=['vx','vz','pitch','yaw','bodyYaw','cartX','cartZ','cartYaw','front','kick'];
 const gridFields=['spin','power','frequency','voltage','temp','charge','surge','demand'];
 const stormFields=['time','remaining','flash','rain','charge','power','temp','flywheel','loss','service'];
 const gaitFields=['time','beat','d','acceleration'];
@@ -20,7 +20,7 @@ const cuts=['phase','index','step','route','collecting','station','inspect','sca
 // Capture that instant even at high frame rates, and never blend across it.
 function sameScene(a,b) {
   for(const key of cuts)if(a[key]!==b[key])return false;
-  if(a.echo!==b.echo)return false;
+  if(a.echo!==b.echo||a.hero?.hit!==b.hero?.hit)return false;
   if(a.sweep&&(a.pulse>b.pulse||a.pulse<0&&b.pulse>=0))return false;
   const p=a.patrol,q=b.patrol,g=a.grid,h=b.grid;
   if(a.history.length!==b.history.length || !!p!==!!q || !!g!==!!h)return false;

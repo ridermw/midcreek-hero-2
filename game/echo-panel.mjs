@@ -48,6 +48,7 @@ function draws(c,pins,x,z,time) {
 
 export function echoPanel(el,act) {
   const group=el('actions'),panel=el('gauges'),message=el('message');
+  const touch=matchMedia('(pointer: coarse)');
   let key,scope,bars,last=-1;
   return (state,time,force=false)=>{
     if(!force&&time>=last&&time-last<.061)return;
@@ -78,12 +79,12 @@ export function echoPanel(el,act) {
     const wrong=n===2&&near&&rejected===bay;
     const title=n===2&&near?'At '+rack(bay):signal[state.index];
     const hint=z<.72?'Return to the front aisle to listen.':
-      !n?'Place a receiver at your feet. Space or tap A.':
+      !n?touch.matches?'Tap Place A to drop a receiver.':'Place a receiver at your feet with Space.':
       n===1?gap>0?'Move '+separation+' m along the row, then place B.':'Place B to intersect the two returns.':
       wrong?'No match. Follow the crossing waves.':
-      near&&!facing&&target!==bay?'Follow the crossing. Press R to turn.':
-      near?facing?'Verify this rack or keep walking.':'Face the rack with R or Face.':
-      'Walk to the crossing on row B. R faces the signal.';
+      near&&facing?'Verify this rack or keep walking.':
+      near&&target===bay?touch.matches?'Tap Face to turn to the rack.':'Press R to face the rack.':
+      touch.matches?'Tap Face, then walk to the crossing.':'Walk to the crossing on row B. R faces the signal.';
     if(message.firstElementChild?.textContent!==title||message.lastElementChild?.textContent!==hint){
       message.replaceChildren(document.createElement('strong'),document.createElement('small'));
       message.firstElementChild.textContent=title;

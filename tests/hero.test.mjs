@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { arrive, createShift, incident, respond } from '../game/shift.mjs';
 import { steer, stopPatrol } from '../game/patrol.mjs';
-import { enableHero, heroStep, engage, stepAway, faceGoal, objective } from '../game/hero.mjs';
+import { enableHero, heroStep, engage, stepAway, faceGoal, objective, requestUse } from '../game/hero.mjs';
 import { flightRecorder } from '../game/playback.mjs';
 
 function shift(challenge=false) {
@@ -229,4 +229,45 @@ test('looking around does not drive a stationary trolley or push it out of its b
   assert.deepEqual([h.cartX,h.cartZ,state.player,state.lane],start);
   walk(state,['KeyW'],1.8);
   assert.equal(objective(state,job).ready,true);
+});
+
+test('a rolling cart rebounds once into its operator instead of hammering a rack every frame',()=>{
+  const state=shift();
+  const job=incident(state),h=state.hero;
+  state.phase='walk';
+  state.route='cart';
+  state.lane=60*2.75;
+  Object.assign(h,{pushing:true,cartX:state.player/60,cartZ:1.88,cartYaw:Math.PI,bodyYaw:Math.PI,yaw:0});
+  const trail=[];
+  steer(h,'KeyW',true);
+  for(let i=0;i<146;i++){
+    heroStep(state,job,1/60);
+    trail.push([h.cartZ,h.vz,h.kick]);
+  }
+  assert.equal(h.hit,1);
+  assert.equal(h.contact,'cart');
+  assert.ok(trail.every(([z])=>z>=.88));
+  assert.ok(trail.some(([,vz,kick])=>vz>.12&&kick>.65));
+  assert.ok(h.kick<.001);
+  assert.ok(Math.abs(h.cartZ-state.lane/60+.87)<1e-6);
+});
+
+test('a deliberate close interaction can turn toward the controls, but movement cancels that turn',()=>{
+  const state=shift(),job=incident(state);
+  respond(state,'dispatch');
+  respond(state,'foot');
+  assert.equal(requestUse(state,job),false);
+  state.player=job.target;
+  state.hero.yaw=Math.PI;
+  assert.equal(requestUse(state,job),true);
+  assert.equal(state.phase,'walk');
+  heroStep(state,job,.1);
+  assert.equal(state.phase,'walk');
+  walk(state,['KeyA'],.1);
+  walk(state,[],1.5);
+  assert.equal(state.phase,'walk');
+  assert.equal(requestUse(state,job),true);
+  walk(state,[],2);
+  assert.equal(state.phase,'repair');
+  assert.ok(Math.cos(state.hero.yaw)>.6);
 });
