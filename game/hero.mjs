@@ -8,6 +8,12 @@ const wrap=a=>atan2(sin(a),cos(a));
 const dockYaw=atan2(dock[0]+dock[1]/.63,dock[1]/.63-dock[0]);
 const reach=.87;
 const serviceLane=64/units;
+const crewGap=.59;
+
+export function operatorPosition(p) {
+  if(p.servicePose)return p.servicePose;
+  return [p.player/units,p.hero.free?p.lane/units:.58];
+}
 
 // Leave a person-width bypass beyond parked equipment, including beside
 // the open field case at the west end. The map shows the same brake zone.
@@ -140,30 +146,40 @@ function canRoll(state,job,x,z,yaw) {
   return v>.88&&clearHall(u,v,.09)&&fireClearance(u,v,state,job)>=.12;
 }
 
-function canMove(state,job,x,z) {
+function canMove(state,job,x,z,other) {
   const h=state.hero;
   if(!clearHall(x,z))return false;
+  if(other) {
+    const [u,v]=other;
+    const gap=hypot(x-u,z-v);
+    if(gap<crewGap&&gap<hypot(state.player/units-u,state.lane/units-v))return false;
+  }
   if(h.pushing?!canRoll(state,job,x,z,h.cartYaw):hypot(x-h.cartX,z-h.cartZ)<.72)return false;
   // A fire can start beside us between calls. Allow retreat, not re-entry.
   const gap=fireClearance(x,z,state,job);
   return gap>=0||gap>=fireClearance(state.player/units,state.lane/units,state,job);
 }
 
-function advance(state,job,tick) {
+function glance(h,dx,dz,tick,radius) {
+  if(hypot(dx+h.vx*tick,dz+h.vz*tick)>=radius)return;
+  const inward=Math.min(0,dx*h.vx+dz*h.vz)/Math.max(.001,dx*dx+dz*dz);
+  h.vx-=dx*inward;
+  h.vz-=dz*inward;
+}
+
+function advance(state,job,tick,other) {
   const h=state.hero;
   const x=state.player/units,z=state.lane/units;
   const dx=x-h.cartX,dz=z-h.cartZ;
+  // Brush past a kneeling colleague without playing a metal impact.
+  if(other)glance(h,x-other[0],z-other[1],tick,crewGap);
   const vx=h.vx,vz=h.vz;
   // Slide around the parked cart as a pair of axes. Treating them separately
   // can pin a technician between the curved trolley and a fresh cordon.
-  if(!h.pushing&&hypot(dx+h.vx*tick,dz+h.vz*tick)<.72) {
-    const inward=Math.min(0,dx*h.vx+dz*h.vz)/Math.max(.001,dx*dx+dz*dz);
-    h.vx-=dx*inward;
-    h.vz-=dz*inward;
-  }
-  if(!canMove(state,job,x+h.vx*tick,z+h.vz*tick)) {
-    if(!canMove(state,job,x+h.vx*tick,z))h.vx=0;
-    if(!canMove(state,job,x+h.vx*tick,z+h.vz*tick))h.vz=0;
+  if(!h.pushing)glance(h,dx,dz,tick,.72);
+  if(!canMove(state,job,x+h.vx*tick,z+h.vz*tick,other)) {
+    if(!canMove(state,job,x+h.vx*tick,z,other))h.vx=0;
+    if(!canMove(state,job,x+h.vx*tick,z+h.vz*tick,other))h.vz=0;
   }
   const lost=hypot(vx-h.vx,vz-h.vz);
   if(lost>.48&&h.recovery<=0) {
@@ -175,7 +191,7 @@ function advance(state,job,tick) {
     h.recovery=.24;
     if(h.pushing) {
       const reboundX=h.vx-(vx-h.vx)*.24,reboundZ=h.vz-(vz-h.vz)*.24;
-      if(canMove(state,job,x+reboundX*tick,z+reboundZ*tick)){
+      if(canMove(state,job,x+reboundX*tick,z+reboundZ*tick,other)){
         h.vx=reboundX;
         h.vz=reboundZ;
       }
@@ -191,6 +207,7 @@ export function heroStep(state,job,dt) {
   if(!h||!h.free||state.patrol||state.inspect!=null||state.station!=null)return false;
   const heavy=state.route==='foot'&&(!!state.plant||job.type==='power'||job.type==='thermal');
   const pace=h.pushing?1.32:heavy?1.33:1.62;
+  const other=state.partner&&operatorPosition(state.partner);
   let distance=0;
   for(let left=dt;left>1e-9;){
     const tick=Math.min(left,1/120);
@@ -230,7 +247,7 @@ export function heroStep(state,job,dt) {
     const response=1-Math.exp(-tick*(h.recovery>.14&&h.pushing?2.25:h.pushing?7.5:state.reduced?34:x||z?13:19));
     h.vx+=(x*rate-h.vx)*response;
     h.vz+=(z*rate-h.vz)*response;
-    const moved=advance(state,job,tick);
+    const moved=advance(state,job,tick,other);
     distance+=moved;
     const open=h.pushing?0:1.29*across*(1-.91*back);
     const turn=wrap(PI-h.yaw-open-h.bodyYaw);

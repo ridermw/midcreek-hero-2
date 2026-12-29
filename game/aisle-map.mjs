@@ -1,6 +1,6 @@
 import { at, pen } from './ink.mjs';
 import { bays } from './hall.mjs';
-import { brakeZone } from './hero.mjs';
+import { brakeZone, operatorPosition } from './hero.mjs';
 import { locate, range, rowZ } from './echo.mjs';
 
 const left=x=>139+x*19;
@@ -31,6 +31,10 @@ export function aisleMap(map,state,job,fixed) {
       c.fillStyle=color;
       c.fillText('B'+String(bay+7).padStart(2,'0'),label,33);
     });
+    if(state.partner) {
+      const [x,z]=operatorPosition(state.partner);
+      oval(left(x),top(z),6,6,'#ffbd39','#152432',2);
+    }
   }
   const fire=!fixed&&job.type==='fire';
   if(fire)oval(left(job.bay*.8+.4),top(.11),40,40,'#fb643532','#ff714f',2);

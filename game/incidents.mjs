@@ -1145,7 +1145,7 @@ export function createIncidents(scene, reflection, compact) {
       const x = (bay*48+24)/60;
       const fixed = state.plant ? item.done : !active || done;
       const step = item.step??state.step;
-      const travel = active?progress:0;
+      const travel = active?progress:item.progress??0;
       part.root.visible = true;
       part.root.position.x = x;
       if (!fixed) part.restored = null;

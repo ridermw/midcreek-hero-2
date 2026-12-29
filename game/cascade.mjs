@@ -33,7 +33,7 @@ export function startRun(state,untimed=false) {
 
 export function switchLoad(state) {
   const p=state.plant;
-  if(!p||!['walk','repair'].includes(state.phase))return false;
+  if(!p||!['walk','repair','hold'].includes(state.phase))return false;
   p.shed=!p.shed;
   updateLoad(p);
   return true;
@@ -51,6 +51,13 @@ export function tickPlant(state,dt) {
 
 export function travelCost(state,metres) {
   if(state.plant.untimed)advanceCascade(state,metres/1.5);
+}
+
+// A setpoint stroke costs 2.5 plant seconds. Charge it as the tool moves
+// so that the other technician moves too, not all at once on release.
+export function advanceTool(state,progress) {
+  if(state.plant.untimed)advanceCascade(state,2.5*(progress-state.progress));
+  if(!state.plant.trip)state.progress=progress;
 }
 
 export function scorecard(state) {
@@ -119,8 +126,8 @@ function severity(p,{remaining,risk}) {
   return heat>=39||remaining<=4?3:heat>=37||remaining<=9?2:heat>=34||remaining<=14?1:0;
 }
 
-export function advanceCascade(state,seconds) {
-  if(!['walk','work','repair'].includes(state.phase)||!(seconds>0))return;
+function integrate(state,seconds) {
+  if(!(seconds>0))return;
   const p=state.plant;
   const {remaining,risk,draw,spill,equilibrium}=outlook(p);
   const span=Math.min(seconds,remaining);
@@ -137,17 +144,64 @@ export function advanceCascade(state,seconds) {
   else p.alert=severity(p,{remaining:remaining-span,risk});
 }
 
+function connect(state,precise) {
+  if(!precise)state.plant.charge=Math.max(0,state.plant.charge-2);
+  state.plant.low=Math.min(state.plant.low,state.plant.charge);
+  if(!state.plant.charge)trip(state,'Cell empty');
+}
+
+function stable(state) {
+  state.phase='done';
+  state.plant.shed=false;
+  updateLoad(state.plant);
+  state.plant.alert=0;
+}
+
+// The second technician can finish before the first. Split long frames
+// (and whole command steps) at the recorded valve and seal contacts.
+export function advanceCascade(state,seconds) {
+  if(!['walk','work','repair','hold'].includes(state.phase)||!(seconds>0))return;
+  const p=state.plant;
+  if(p.role!=='partner')return integrate(state,seconds);
+  const end=p.time+seconds;
+  const {events}=state.leadTape;
+  while(p.next<events.length && events[p.next].at<=end+1e-9) {
+    const action=events[p.next];
+    integrate(state,action.at-p.time);
+    if(p.trip)return;
+    connect(state,action.precise);
+    if(p.trip)return;
+    p.next++;
+    state.precise+=Number(action.precise);
+    if(p.next===1) {
+      p.sites[0].step=1;
+      p.isolatedAt=p.time;
+    } else {
+      p.sites[0].done=true;
+      state.history.push(action.entry);
+      state.errors+=action.entry.errors;
+      state.marks+=action.entry.marks.score;
+      if(state.history.length===3)return stable(state);
+    }
+    updateLoad(p);
+  }
+  integrate(state,end-p.time);
+}
+
 export function sites(state) {
   return state.jobs.map(([type,bay],i)=>{
     const saved=state.plant.sites[i];
-    const data=i===state.index?state:saved;
+    const partner=i===0&&state.partner;
+    const data=i===state.index?state:partner||saved;
     return {type,bay,index:i,step:data.step,done:!!saved.done,pressure:state.pressure,target:bay*48+50,
+      progress:partner?.phase==='work'?partner.progress:0,
       errors:data.jobErrors,sample:state.signals[i][data.step],alternate:state.alternate[i]};
   });
 }
 
 export function selectSite(state,index) {
-  const {sites}=state.plant;
+  const {sites,role}=state.plant;
+  if(assigned(role,index))return false;
   if(state.phase!=='walk'||!sites[index]||sites[index].done||state.hero.align||state.hero.turnToUse)return false;
   if(state.index===index)return true;
   stopHero(state);
@@ -157,16 +211,28 @@ export function selectSite(state,index) {
   return true;
 }
 
+export function assigned(role,index) {
+  return role==='lead'&&index!==0||role==='partner'&&index===0;
+}
+
 export function finishOperation(state) {
   if(state.phase!=='work')return;
-  if(state.plant.untimed)advanceCascade(state,2.5);
+  advanceTool(state,1);
+  state.progress=0;
   if(state.phase==='lost')return;
   // A clean connection keeps the bus alive without a restart surge.
-  if(!state.precision)state.plant.charge=Math.max(0,state.plant.charge-2);
-  state.plant.low=Math.min(state.plant.low,state.plant.charge);
-  if(!state.plant.charge)return trip(state,'Cell empty');
+  connect(state,state.precision);
+  if(state.phase==='lost')return;
   arrive(state);
-  const {sites}=state.plant;
+  const {sites,role,time}=state.plant;
+  if(role==='lead') {
+    const {poses,events}=state.leadTape;
+    const last=poses.at(-1);
+    if(last?.phase==='work'&&last.t<time) {
+      poses.push({...last,t:time,progress:1,precision:state.precision});
+    }
+    events.push({at:time,precise:state.precision,entry:state.history[0]});
+  }
   if(state.phase==='repair'){
     sites[state.index]=remember(state);
     if(state.index===0)state.plant.isolatedAt=state.plant.time;
@@ -175,12 +241,18 @@ export function finishOperation(state) {
   }
   sites[state.index]={...remember(state),done:true};
   updateLoad(state.plant);
-  const open=sites.findIndex(site=>!site.done);
+  if(role==='lead') {
+    state.phase='handoff';
+    state.hero.free=true;
+    return;
+  }
+  const open=sites.findIndex((site,i)=>!site.done&&!(role==='partner'&&i===0));
   if(open<0){
-    state.phase='done';
-    state.plant.shed=false;
-    updateLoad(state.plant);
-    state.plant.alert=0;
+    if(state.history.length===3)stable(state);
+    else {
+      state.phase='hold';
+      state.hero.free=true;
+    }
     return;
   }
   state.phase='walk';

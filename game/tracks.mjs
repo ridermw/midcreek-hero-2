@@ -96,7 +96,8 @@ function pool(parent, tyre) {
 
 export function createTracks(parent) {
   const soles = pool(parent, false), tread = pool(parent, true);
-  const parts = name => parent.getObjectsByProperty('name', name).map(node => ({ node, x:0, z:0 }));
+  const parts = name => (parent.getObjectByName(name==='Boot'?'Technician':'Field cart')??parent)
+    .getObjectsByProperty('name', name).map(node => ({ node, x:0, z:0 }));
   const inverse = new T.Matrix4(), matrix = new T.Matrix4();
   const heel = new T.Vector3(), toe = new T.Vector3(), hub = new T.Vector3();
   let boots, wheels, shift, lastTime;

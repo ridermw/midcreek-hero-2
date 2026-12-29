@@ -20,8 +20,9 @@ import { duration as testDuration, probeAction, runPulse } from './thermal.mjs';
 import { probePanel } from './probe-panel.mjs';
 import { startEcho, nextEcho, listen, faceEcho } from './echo.mjs';
 import { echoPanel } from './echo-panel.mjs';
-import { createCascade, startRun, selectSite, switchLoad, finishOperation, tickPlant, travelCost, scorecard, serviceLevel } from './cascade.mjs';
+import { createCascade, startRun, selectSite, switchLoad, advanceTool, finishOperation, tickPlant, travelCost, scorecard, serviceLevel, assigned } from './cascade.mjs';
 import { plantPanel } from './cascade-panel.mjs';
+import { startRelay, recordLead, handOver, syncPartner, startPartner, advanceRelay } from './relay.mjs';
 
 const el = id => document.getElementById(id);
 let canvas = el('hall');
@@ -119,11 +120,13 @@ function assignHero() {
 }
 
 function inControl() {
-  return state.hero&&!state.patrol&&state.inspect==null&&state.station==null&&!setting&&!animation;
+  return state.hero&&!state.patrol&&state.inspect==null&&state.station==null&&!setting&&!animation&&
+    state.phase!=='paired'&&state.phase!=='handoff';
 }
 
 function visit(index) {
   if(!state.plant||menu.open||replaying||animation||setting||state.plant.sites[index]?.done)return;
+  if(assigned(state.plant.role,index))return;
   if(state.phase==='repair'&&state.index!==index)stepAway(state);
   if(!selectSite(state,index))return;
   faceGoal(state,incident(state));
@@ -145,6 +148,22 @@ function stopOnTrip() {
   feedback('lost');
   controls();
   return true;
+}
+
+function partnerStep() {
+  if(!state.partner)return false;
+  const prior=state.partner.event;
+  syncPartner(state);
+  if(stopOnTrip())return true;
+  if(prior===state.partner.event)return false;
+  if(state.phase==='done') {
+    state.restoredAt=clock;
+    feedback('done');
+    controls();
+    return true;
+  }
+  plantDisplay(state,true,setting);
+  return false;
 }
 
 function pilotControls(job,force=false) {
@@ -329,9 +348,9 @@ function frame(time) {
     gridPanel(state.grid,clock);
   } else if(state.plant) {
     state.shock=Math.max(0,state.shock-dt);
-    if(state.phase!=='lost'){
+    if(!['lost','done'].includes(state.phase)){
       tickPlant(state,dt);
-      if(stopOnTrip())return;
+      if(partnerStep()||stopOnTrip())return;
     }
   } else advancePlant(state,dt);
   if (animation) {
@@ -347,19 +366,25 @@ function frame(time) {
       t=drive.finish ? Math.min(1,state.progress+dt*1000/duration) : Math.min(drive.travel,.15+.045*drive.travel);
     }
     if(state.reduced)t=1;
-    state.progress=t;
+    if(state.plant) {
+      advanceTool(state,t);
+      if(state.plant.untimed&&(partnerStep()||stopOnTrip()))return;
+    } else state.progress=t;
     if(animation.drive?.detent!==detent)feedback('detent');
     if (animation.path) Object.assign(state,stride(animation.path,t));
     else if(!untimed())progressMeter();
     if (t===1) {
-      state.progress=0;
       state.handsOn=false;
       if(state.plant) {
         const previousCount=state.history.length;
         finishOperation(state);
-        if(stopOnTrip())return;
+        animation=null;
+        if(partnerStep()||stopOnTrip())return;
         if(state.history.length!==previousCount&&state.phase!=='done')feedback('clear');
-      } else arrive(state);
+      } else {
+        state.progress=0;
+        arrive(state);
+      }
       if (state.phase==='clear'||state.phase==='done') state.restoredAt=clock;
       feedback(state.phase);
       if (state.phase==='done' && state.challenge) refreshBest();
@@ -387,7 +412,7 @@ function frame(time) {
   if(state.plant){
     if(state.distance>start) {
       travelCost(state,(state.distance-start)/60);
-      if(stopOnTrip())return;
+      if(partnerStep()||stopOnTrip())return;
     }
     plantDisplay(state,false,setting);
   }
@@ -407,6 +432,7 @@ function frame(time) {
   if (active || time-lastPaint>=32) {
     const visualStep=lastPaint===-Infinity?dt:Math.min(.1,Math.max(0,time-lastPaint)/1000);
     moving=world.draw(state,clock*1000,visualStep);
+    if(state.plant?.role==='lead')recordLead(state,clock);
     if(animation?.drive&&!untimed())positionGrip(job);
     recorder.remember(state,clock);
     gaugesFor(job);
@@ -422,8 +448,38 @@ function frame(time) {
 
 function act(choice,bay) {
   if(state.plant&&choice==='report')return el('hud').click();
-  if(state.plant&&choice==='begin'){
+  if(state.phase==='handoff'&&choice==='swap') {
+    const next=handOver(state);
+    if(!next)return;
+    state=next;
+    expanded=false;
+    recorder.clear();
+    changeShift(state);
+    world.home?.();
+    controls();
+    return;
+  }
+  if(state.phase==='hold'&&choice==='wait') {
+    advanceRelay(state,state.plant.finishAt-state.plant.time);
+    if(!stopOnTrip()){
+      if(state.phase==='done')state.restoredAt=clock;
+      feedback(state.phase);
+      controls();
+    }
+    return;
+  }
+  if(state.phase==='paired'&&choice==='join') {
+    startPartner(state,untimed());
+    feedback('dispatch');
+    controls();
+    return;
+  }
+  if(state.phase==='brief'&&(choice==='begin'||choice==='relay')){
     startRun(state,untimed());
+    if(choice==='relay'){
+      startRelay(state);
+      recordLead(state,clock);
+    }
     feedback('dispatch');
     controls();
     return;
@@ -618,6 +674,7 @@ function act(choice,bay) {
       const path=journey(state.player,target,state.route==='cart',state.parked,routes(state).foot>2,bypass);
       animation={elapsed:0, path, duration:path.duration};
     } else if (state.phase==='work') {
+      if(state.plant?.role==='lead')recordLead(state,clock);
       const band=lockBand(state);
       animation={elapsed:0,duration:actionDuration[incident(state).action],band};
       const zone=el('meter').firstElementChild;
@@ -663,12 +720,12 @@ function controls() {
   canvas.parentNode.classList.toggle('onboard',onboard);
   canvas.parentNode.classList.toggle('instruments',showMeters);
   canvas.parentNode.classList.toggle('tending',onboard&&(state.phase==='repair'||state.phase==='work'));
-  el('hud').hidden=!onboard||state.phase==='brief';
+  el('hud').hidden=!onboard||['brief','paired','handoff'].includes(state.phase);
   el('hud').setAttribute('aria-expanded',String(showMeters));
   el('hud').title=showMeters?'Stow instruments (M)':'Full instruments (M)';
   if(!cascade)plantDisplay(state);
   world.resetMarker?.();
-  if(state.hero)state.hero.free=listening||['ready','route','walk','clear','done'].includes(state.phase);
+  if(state.hero)state.hero.free=listening||['ready','route','walk','clear','done','hold','paired','handoff'].includes(state.phase);
   const direct=inControl()&&(state.hero.free||state.phase==='repair');
   const piloting=Boolean(direct&&state.phase==='walk');
   const drive=animation?.drive;
@@ -751,7 +808,7 @@ function controls() {
   const short=plan&&plan.margin<0&&state.phase!=='lost';
   const choosing=state.phase==='route'&&!inspecting&&!station;
   const reserve=short?` · Short ${-plan.margin}`:choosing?` · Need ${plan.minimum} · Spare ${plan.margin}`:'';
-  const call=cascade?`Cascade · ${state.history.length}/3 · ${state.plant.assisted||untimed()?'Setpoints':'Live'}`:
+  const call=cascade?`${state.plant.role?'Relay':'Cascade'} · ${state.history.length}/3 · ${state.plant.assisted||untimed()?'Setpoints':'Live'}`:
     state.challenge?`Challenge · ${state.energy} energy · ${state.index+1}/${tasks}${reserve}`:
     `${state.echo?'Echo shift':state.hunt?'Heat hunt':'Practice'} · Call 0${state.index+1} / 0${tasks}`;
   el('call').classList.toggle('deficit',Boolean(short));
@@ -772,9 +829,15 @@ function controls() {
     active?state.traced?'Trace: '+job.telemetry:job.symptom:'No active faults on this rack.',
     [['previous','Previous'],['next','Next'],['tour','Tour'],['return','Return']],
   ]:{
-    brief:['Three alarms at once',untimed()?'Only travel and tools cost time. Shed load to slow heating.':
-      'Cool before restoring power. Shedding buys time but costs service. Limit: 40°C.',
-      [['begin','Start'],['crew',state.ponytail?'Crew: Jo':'Crew: Max']]],
+    brief:['Three alarms at once','Solo or play both technicians in Relay. Cool before restoring power.',
+      [['begin','Start solo'],['relay','Relay'],['crew',state.ponytail?'Crew: Jo':'Crew: Max']]],
+    handoff:['B07 recorded · '+state.plant?.time.toFixed(1)+' s',
+      'Rewind. Your first repair will play beside you.',
+      [['swap',state.ponytail?'Be Max':'Be Jo'],['again','Start over']]],
+    paired:['Same alarms · '+(state.ponytail?'Jo':'Max'),
+      (state.ponytail?'Max':'Jo')+' seals B07 at '+state.plant?.finishAt?.toFixed(1)+' s. You take B09 and B03.',
+      [['join','Run together'],['again','Start over']]],
+    hold:['Waiting for B07','Shed load or advance to the recorded seal.',[['wait','Advance']]],
     ready:[current,state.scan?'Tap the warm rack for help (costs a mark).':
       direct?touch.matches?'Use the pad to walk. Drag to look.':'WASD to walk. Drag to look. H for Visor.':
       job.type==='fire'?'Use the remote panel at the exit.':
@@ -807,7 +870,8 @@ function controls() {
   const controls=buttons.map(([choice,label],index)=>{
     const button=document.createElement('button');
     if ((inspecting || station) ? choice==='return' : !index && !['repair','work','walk'].includes(state.phase)) button.className='primary';
-    if (!setting && !inspecting && !station && !['lock','setpoint','drive','auto','report'].includes(choice)) button.innerHTML=toolIcon(choice==='begin'?'dispatch':choice);
+    if (!setting && !inspecting && !station && !['lock','setpoint','drive','auto','report'].includes(choice))
+      button.innerHTML=toolIcon(({begin:'dispatch',join:'dispatch',swap:'crew',relay:'crew'})[choice]??choice);
     if (choice==='setpoint')button.className='setpoint';
     button.append(label);
     button.value=choice;
@@ -1031,7 +1095,7 @@ function fallback() {
   el('advanced').hidden=true;
   el('travelPref').hidden=el('heroGuide').hidden=el('cartGuide').hidden=true;
   el('echo').hidden=el('echoGuide').hidden=el('hud').hidden=el('hudGuide').hidden=true;
-  el('cascade').hidden=el('cascadeGuide').hidden=true;
+  el('cascade').hidden=el('cascadeGuide').hidden=el('relayGuide').hidden=true;
   if(state.plant) {
     recorder.clear();
     state=createShift(state.ponytail);

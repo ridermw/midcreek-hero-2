@@ -8,7 +8,7 @@ import { bays } from './hall.mjs';
 import { overview } from './world.mjs';
 import { incident, createShift, routes } from './shift.mjs';
 import { createLens, inAisle } from './lens.mjs';
-import { objective } from './hero.mjs';
+import { objective, operatorPosition } from './hero.mjs';
 import { aisleMap } from './aisle-map.mjs';
 import { safetyMarks } from './safety-marks.mjs';
 import { echoField } from './echo-field.mjs';
@@ -324,6 +324,12 @@ export async function createStage(canvas,map,marker,context) {
   const damage=new Group();
   hall.add(damage);
   const calls=createIncidents(damage,floor.reflection,compact);
+  const second=new Group();
+  second.visible=false;
+  hall.add(second);
+  await yieldFrame();
+  const lead=createRig(second,true);
+  const leadTracks=createTracks(second);
   const scanner=createTracer(hall);
   const path=routeLines(hall);
   const limits=safetyMarks(hall);
@@ -411,6 +417,18 @@ export async function createStage(canvas,map,marker,context) {
       crew.update({...state,grid:state.grid??state.storm,phase:pressing?'work':'repair',progress:circuit.pulse,step:0},
         {type:'fire',target:state.player,action:'Suppress',control:state.grid?.focus??state.focus??1},time,dt);
     } else crew.update(state,job,time,dt);
+    second.visible=!!state.partner;
+    if(second.visible){
+      const frame={...state.partner,index:0,jobs:state.jobs,order:state.order,signals:state.signals,
+        alternate:state.alternate,measured:true,replaying:true,reduced,plant:state.plant,
+        route:null,history:state.history};
+      const task=incident(frame);
+      // A held take uses the original garment and stance time, while the
+      // chronograph reads the shared plant. It never advances either solver.
+      const at=frame.clock+Math.max(0,state.plant.time-state.plant.finishAt);
+      lead.update(frame,task,at,0);
+      leadTracks.update(frame,task,at,0);
+    }
     const moving=lens.follow(state,job,time,cameraDt,crew.visor);
     const eye=Boolean(state.patrol)&&!lens.transitioning();
     const direct=inAisle(state);
@@ -462,9 +480,11 @@ export async function createStage(canvas,map,marker,context) {
     const markerPosition=state.patrol?state.patrol.x*60:player;
     const selected=state.patrol?state.patrol.selected:inspect;
     const pilot=state.hero&&!state.patrol&&station==null&&inspect==null;
+    const other=state.partner&&operatorPosition(state.partner);
     const key=[Math.round(markerPosition),job.bay,fixed,selected,!!search,state.grid?.event,state.storm?.live.join(''),
       phase==='listen'&&state.echo.pins.length,phase==='listen'&&state.echo.field,
       state.plant&&state.plant.sites.map(site=>site.done?2:site.step).join(''),
+      other&&Math.round(other[0]*60),other&&Math.round(other[1]*60),
       pilot&&Math.round(state.lane),pilot&&Math.round(state.hero.yaw*32),pilot&&state.collecting,
       pilot&&state.hero.pushing,pilot&&Math.round(state.hero.cartYaw*20)].join('/');
     if (lastMap!==key) {

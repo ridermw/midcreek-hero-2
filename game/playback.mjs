@@ -6,7 +6,7 @@ const seconds=18, fps=30;
 const slots=fps*seconds+1;
 const period=1/fps;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-const fields=['player','lane','cycle','progress','speed','distance','pressure','shock','wet','heading','elapsed',
+const fields=['player','lane','cycle','progress','speed','distance','pressure','shock','wet','heading','elapsed','clock',
   'rotorTurns','pulse','traceGain','busLight','tagAngle','soundPan','soundDistance'];
 const patrolFields=['x','z','vx','vz','pitch','yaw','speed','cycle','distance','draw','dial','sway','bob'];
 const heroFields=['vx','vz','pitch','yaw','bodyYaw','cartX','cartZ','cartYaw','front','kick'];
@@ -23,6 +23,8 @@ function sameScene(a,b) {
   for(const key of cuts)if(a[key]!==b[key])return false;
   if(a.echo!==b.echo||a.hero?.hit!==b.hero?.hit)return false;
   if(a.wash?.strike?.id!==b.wash?.strike?.id)return false;
+  if(a.partner?.event!==b.partner?.event||a.partner?.phase!==b.partner?.phase||
+     a.partner?.step!==b.partner?.step||a.partner?.attempted!==b.partner?.attempted)return false;
   if(a.plant?.shed!==b.plant?.shed||a.plant?.alert!==b.plant?.alert||a.plant?.untimed!==b.plant?.untimed)return false;
   if(a.sweep&&(a.pulse>b.pulse||a.pulse<0&&b.pulse>=0))return false;
   const p=a.patrol,q=b.patrol,g=a.grid,h=b.grid;
@@ -55,6 +57,8 @@ function copyInto(source,target) {
 function snapshot(source,target) {
   const g=source.grid,p=source.patrol,grid=target?.grid;
   const frame=copyInto(source,target);
+  delete frame.leadTape;
+  if(source.partner)frame.partner={...source.partner,hero:{...source.partner.hero}};
   if(source.rackFans)frame.rackFans={...source.rackFans};
   if(source.jetFlows) {
     frame.jetFlows={};
@@ -95,6 +99,16 @@ function interpolate(a,b,keys,k) {
       delta=Math.atan2(Math.sin(delta),Math.cos(delta));
     a[key]=from+delta*k;
   }
+}
+
+export function interpolatePose(frame,b,k) {
+  interpolate(frame,b,fields,k);
+  if(frame.hero&&b.hero)interpolate(frame.hero,b.hero,heroFields,k);
+  if(frame.footing&&b.footing)frame.footing=frame.footing.map((n,i)=>n+(b.footing[i]-n)*k);
+  if(frame.servicePose&&b.servicePose)frame.servicePose=frame.servicePose.map((n,i)=>{
+    const delta=b.servicePose[i]-n;
+    return n+k*(i===2||i===9||i===14?Math.atan2(Math.sin(delta),Math.cos(delta)):delta);
+  });
 }
 
 export function flightRecorder() {
@@ -187,8 +201,11 @@ export function flightRecorder() {
         }
       }
       if(a.gait?.path===b.gait?.path && sameScene(a,b)){
-        interpolate(frame,b,fields,k);
-        if(a.hero&&b.hero)interpolate(frame.hero,b.hero,heroFields,k);
+        interpolatePose(frame,b,k);
+        if(frame.partner&&b.partner){
+          interpolatePose(frame.partner,b.partner,k);
+          frame.partner.t+=k*(b.partner.t-frame.partner.t);
+        }
         if(a.lensPose&&b.lensPose&&a.lensPose[8]===b.lensPose[8]) {
           // q and -q describe the same rotation. Take the short arc across
           // the sign seam; the lens normalizes the interpolated quaternion.
@@ -196,11 +213,6 @@ export function flightRecorder() {
           const sign=q[3]*r[3]+q[4]*r[4]+q[5]*r[5]+q[6]*r[6]<0?-1:1;
           frame.lensPose=q.map((n,i)=>i>=8?n:n+((i>=3&&i<=6?sign:1)*r[i]-n)*k);
         }
-        if(a.footing&&b.footing)frame.footing=a.footing.map((n,i)=>n+(b.footing[i]-n)*k);
-        if(a.servicePose&&b.servicePose)frame.servicePose=a.servicePose.map((n,i)=>{
-          const delta=b.servicePose[i]-n;
-          return n+k*(i===2||i===9||i===14?Math.atan2(Math.sin(delta),Math.cos(delta)):delta);
-        });
         if(a.patrol)interpolate(frame.patrol,b.patrol,patrolFields,k);
         if(a.grid)interpolate(frame.grid,b.grid,gridFields,k);
         if(a.storm)interpolate(frame.storm,b.storm,stormFields,k);

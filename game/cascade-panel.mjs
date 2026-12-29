@@ -1,4 +1,4 @@
-import { outlook, scorecard, serviceLevel } from './cascade.mjs';
+import { assigned, outlook, scorecard, serviceLevel } from './cascade.mjs';
 
 const names=['Water','Heat','Cell'];
 
@@ -16,7 +16,7 @@ export function plantPanel(el,select,shed) {
 
   return (state,force=false,setting=false)=>{
     const plant=state.plant;
-    strip.hidden=!plant||state.phase==='brief';
+    strip.hidden=!plant||['brief','handoff','paired'].includes(state.phase);
     stats.hidden=!plant;
     if(strip.hidden){
       announced=warningText.textContent='';
@@ -25,7 +25,7 @@ export function plantPanel(el,select,shed) {
     const {water,temp,charge,load}=plant;
     const {risk,remaining}=outlook(plant);
     const eta=Math.ceil(remaining);
-    const active=['walk','repair','work'].includes(state.phase);
+    const active=['walk','repair','work','hold'].includes(state.phase);
     const running=active&&!state.replaying&&!setting&&state.phase!=='work';
     const urgent=active&&plant.alert>=2;
     const values=[Math.ceil(water)+'%',temp.toFixed(1)+'°C',Math.ceil(charge)+'%','Load '+Math.round(100*load)+'%'];
@@ -43,7 +43,7 @@ export function plantPanel(el,select,shed) {
       }
     }
     if(active&&!setting&&!state.replaying) {
-      const mode=plant.untimed?'Plant':'Live';
+      const mode=plant.role?(state.ponytail?'Jo':'Max'):plant.untimed?'Plant':'Live';
       const status=risk?`${risk} ~${eta}s`:'Holding';
       call.textContent=`${mode} · ${state.history.length}/3 · ${status}`;
       call.classList.toggle('deficit',urgent);
@@ -53,13 +53,16 @@ export function plantPanel(el,select,shed) {
     for(const [i,b] of [...buttons,power].entries()) {
       const site=list[i];
       const selected=site?state.index===i&&!site.done:plant.shed;
-      const label=site?names[i]+(site.done?' ✓':site.step?' ½':''):plant.shed?'Restore':'Shed';
+      const remote=site&&assigned(plant.role,i);
+      const name=remote&&!i&&!site.done?(state.ponytail?'Max':'Jo'):names[i];
+      const label=site?name+(site.done?' ✓':site.step?' ½':''):plant.shed?'Restore':'Shed';
       b.classList.toggle('risk',!!warning[i]);
       b.classList.toggle('urgent',!!warning[i]&&urgent);
       b.classList.toggle('restored',!!site?.done);
       b.setAttribute('aria-pressed',String(selected));
       if(b.firstElementChild.textContent!==label)b.firstElementChild.textContent=label;
-      b.disabled=!running||!!site?.done;
+      b.disabled=!running||!!site?.done||!!remote;
+      b.classList.toggle('remote',!!remote&&!site.done);
       const text=(site?'B'+String(state.jobs[i][1]+7).padStart(2,'0')+' ':'')+values[i];
       if(meters[i].textContent!==text)meters[i].textContent=text;
       const status=site?(site.done?'online':site.step?'one step left':'fault'):'';

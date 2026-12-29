@@ -1696,7 +1696,7 @@ function driver(p) {
   p.box(coral,0,-.053,-.109,.021,.024,.015,.004);
 }
 
-function shade(scene) {
+function shade(scene,recorded) {
   const a = new Uint8Array(64*64*4);
   for (let i=0;i<4096;i++) {
     const r = hypot(i%64-31.5,Math.floor(i/64)-31.5)/32;
@@ -1706,12 +1706,13 @@ function shade(scene) {
   map.magFilter = T.LinearFilter;
   map.needsUpdate = true;
   const contacts = new T.InstancedMesh(new T.PlaneGeometry().rotateX(-PI/2),
-    new T.MeshBasicMaterial({map,color:0x112030,transparent:true,depthWrite:false}),8);
+    new T.MeshBasicMaterial({map,color:0x112030,transparent:true,depthWrite:false}),recorded?3:8);
   contacts.name = 'Sole and caster contacts';
   contacts.frustumCulled = false;
   scene.add(contacts);
   const transform = new T.Matrix4();
   return (i,x,z,width,depth,yaw) => {
+    if(recorded&&i===7)i=2;
     transform.makeRotationY(yaw).scale(v(width,1,depth)).setPosition(x,.002,z);
     contacts.setMatrixAt(i,transform);
     contacts.instanceMatrix.needsUpdate = true;
@@ -2304,16 +2305,19 @@ function technician(scene) {
     arms:sides.map(s=>sleeve(root,s)),tools:equipment(root)};
 }
 
-export function createRig(scene) {
+export function createRig(scene,recorded=false) {
   const {root,pelvis,torso,head,legs,arms,tools} = technician(scene);
   const visor=v();
-  head.node.traverse(node=>node.layers.set(5));
-  torso.layers.set(5);
-  for (const limb of arms) limb.upper.layers.set(5);
-  torso.getObjectByName('Neck').layers.set(5);
-  const trolley = cart(scene);
-  const kit = part(root,'Service case',fieldKit);
-  const contact = shade(scene);
+  if(recorded)root.name='Relay lead';
+  else {
+    head.node.traverse(node=>node.layers.set(5));
+    torso.layers.set(5);
+    for (const limb of arms) limb.upper.layers.set(5);
+    torso.getObjectByName('Neck').layers.set(5);
+  }
+  const trolley = recorded?{wheels:[]}:cart(scene);
+  const kit = recorded?{visible:false}:part(root,'Service case',fieldKit);
+  const contact = shade(scene,recorded);
   const footing = createFooting();
   let previousTime, approach = 0, lowering = 0, speed = 0, load = 0, check = 0;
   let yaw = 0, grip = 0;
@@ -2350,7 +2354,7 @@ export function createRig(scene) {
     const jo = !!p.ponytail;
     const service = state.phase==='repair' || !!p.tool;
     const coolant = job.type==='coolant';
-    const heavy = state.route==='foot' && (!!state.plant || ['power','thermal'].includes(job.type));
+    const heavy = !recorded && state.route==='foot' && (!!state.plant || ['power','thermal'].includes(job.type));
     const x = state.player/60, z = state.lane/60;
     const target = station(job);
     const reduced = state.reduced;
@@ -2369,7 +2373,7 @@ export function createRig(scene) {
       plan=planWalk(gait.path,legs,root.scale.x,reset ? idle : yaw,reset);
     }
     const walk = state.hero?.free ? {center:v(x,0,z),yaw:state.hero.bodyYaw} : plan?.frame(gait.time,gait.d);
-    const cartYaw = steer(trolley,p,state,walk,reset,contact);
+    const cartYaw = recorded?0:steer(trolley,p,state,walk,reset,contact);
     const free = footing(state,dt,root.scale.x,legs,heavy,trolley.wheels);
     const heading = walk?.heading ?? state.heading ?? (state.away?-PI/2:PI/2);
     const workZ = job.type==='fire' ? 1.01 : .58;
