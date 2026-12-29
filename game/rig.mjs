@@ -419,7 +419,10 @@ function sew(p,c,path,front=-1) {
   p.add(c,sheet(positions,indices));
 }
 
-function vest(p) {
+let vestGeometry;
+const vestLean=.46, vestTurn=.25, vestRoll=.1;
+function vest() {
+  const p=new Parts();
   const lime=0x96aa17, edge=0xb95620, silver=[0x849698,5];
   const profile = [
     [.043,.155,.107,0,.001,.46],[.068,.18,.128,0,.002],
@@ -454,9 +457,17 @@ function vest(p) {
       *(.95+.14*tuck+.052*pull);
     return [(w+radius)*round(side),height,z+(d+radius)*round(cos(a)),tone];
   }
-  const n=40;
+  const n=40, margins=[-1,-.926,-.6,0,.6,.926,1], bands=[4,8];
   const band=(row,lift)=>samples(n,i=>cut(row,tau*i/n,lift));
-  p.panel(lime,profile.map(row=>band(row,0).map(([x,y,z,t])=>{
+  const tapePoint=(row,i,t,lift)=>{
+    const lo=cut(profile[row],tau*i/n,lift), hi=cut(profile[row+1],tau*i/n,lift);
+    return lo.map((a,k)=>lerp(a,hi[k],.5-.5*t));
+  };
+  // Match the tape cross sections underneath it, so a concave fold
+  // cannot pull a reflector through a flat chord of the shirt.
+  const shell=profile.flatMap((row,j)=>bands.includes(j)?
+    margins.slice(1).reverse().map(t=>samples(n,i=>tapePoint(j,i,t,0))):[band(row,0)]);
+  p.panel(lime,shell.map(row=>row.map(([x,y,z,t])=>{
     const wear=.1+.76*falloff(y-.089,.091)+.61*falloff(Math.abs(x)-.16,.041);
     return [x,y,z,t,min(1,wear)];
   })),true,true);
@@ -473,7 +484,6 @@ function vest(p) {
     })));
   sew(p,0x4b5517,samples(13,i=>yoke(.415,i/6-1,.004)));
 
-  const margins=[-1,-.926,-.6,0,.6,.926,1];
   function reflector(rows) {
     let along=.01, last;
     p.panel(silver,rows.map(row=>{
@@ -486,13 +496,8 @@ function vest(p) {
       });
     }));
   }
-  for(const row of [4,8]) {
-    reflector(samples(n+1,i=>margins.map(t=>{
-      const lift=Math.abs(t)===1?.0008:.0026;
-      const lo=cut(profile[row],tau*i/n,lift), hi=cut(profile[row+1],tau*i/n,lift);
-      return lo.map((a,k)=>lerp(a,hi[k],.5-.5*t));
-    })));
-  }
+  for(const row of bands)reflector(samples(n+1,i=>margins.map(t=>
+    tapePoint(row,i,t,Math.abs(t)===1?.0008:.0026))));
   const chest=profile.slice(12);
   const opening=[.009,.085,.21,.283,.41,.523,.667,1.2];
   p.panel(navy,chest.map((r,j)=>samples(9,i=>cut(r,(i/4-1)*opening[j],.0025))));
@@ -537,14 +542,19 @@ function vest(p) {
     p.strip(0x796445,[-.0013,.0013].flatMap(dy=>sides.map(s=>[s*.0027,y+dy,z])));
   }
   p.box(alloy,0,.273,.14,.012,.033,.009,0,rot(.22));
-  // Radio, badge pocket and a short coiled lead across the shoulder.
+  // Move every part of the radio and badge by its mount's displacement;
+  // only the coiled lead is flexible.
+  const radio=p.pieces.length;
   p.box(rubber,-.104,.38,.133,.063,.091,.025,.006,rot(.04,-.33,-.05));
   for (let i=0;i<4;i++) p.box(0x495263,-.104,.374+i*.008,.146,.046,.003,.004,0,rot(0,-.33));
   p.box(amber,-.102,.412,.146,.02,.006,.004);
+  for(const g of p.pieces.slice(radio))g.userData.mount=[-.104,.38,.133];
   p.wire(rubber,.004,[[-.116,.419,.132],[-.125,.49,.079],[-.108,.516,.015],[-.098,.498,-.061]]);
+  const badge=p.pieces.length;
   p.box(0xe0e7db,.076,.306,.132,.081,.052,.008,0,rot(.16,.29));
   p.box(navy,.076,.317,.138,.071,.012,.003,0,rot(.16,.29));
   p.box(0x7b8a8d,.069,.297,.141,.046,.006,.003,0,rot(.16,.29));
+  for(const g of p.pieces.slice(badge))g.userData.mount=[.076,.306,.132];
 
   // Curve the crew patch and its three silver marks around the back.
   function patch(u,t,lift=0) {
@@ -563,6 +573,56 @@ function vest(p) {
   }
   for(let i=-1;i<=1;i++)p.panel([0xabb8b5,5],[-1,0,1].map(t=>
     [-1,0,1].map(u=>patch(.43*i-.102*t+.105*u,.605*t,.0025))));
+  return shapeVest(p.pieces);
+}
+
+// The shirt, edge binding, tape and stitches all follow the same field.
+// Keep the original positions as grain coordinates; the renderer applies
+// these offsets afterwards, including in the shadow and reflection passes.
+function shapeVest(pieces) {
+  const g=mergeGeometries(pieces), rest=g.attributes.position;
+  const targets=samples(6,()=>rest.clone());
+  let i=0;
+  for(const piece of pieces)for(let j=0;j<piece.attributes.position.count;j++,i++){
+    const a=rest.getX(i),b=rest.getY(i),c=rest.getZ(i);
+    const [x,y,z]=piece.userData.mount??[a,b,c];
+    // Counter-rotate the hem to the belt. The compressed front gathers
+    // between the reflective bands, the stretched back opens out.
+    const hold=1-ease(.066,.372,y), pitch=vestLean*hold;
+    const tuck=(falloff(y-.169-.043*x,.016)-.73*falloff(y-.151,.012))*
+      ease(-.061,.092,z);
+    targets[0].setXYZ(i,a+.049*x*tuck,b+(cos(pitch)-1)*y+sin(pitch)*z,
+      c+(cos(pitch)-1)*z-sin(pitch)*y+.01*tuck);
+    const yaw=vestTurn*hold, roll=vestRoll*hold;
+    targets[1].setXYZ(i,a+(cos(yaw)-1)*x-sin(yaw)*z,b,c+(cos(yaw)-1)*z+sin(yaw)*x);
+    targets[2].setXYZ(i,a+roll*y,b-roll*x,c);
+    const chest=ease(.117,.302,y)*(1-ease(.403,.51,y));
+    targets[3].setXYZ(i,a+.026*x*chest,b+.0043*chest,c+chest*z*(z<0?.012:.055));
+    for(const [k,s] of sides.entries()){
+      const take=ease(-.087,.155,s*x);
+      const lift=take*ease(.052,.3,y)*(1-ease(.382,.505,y));
+      const bias=y-.26-.17*s*x;
+      const dart=take*(falloff(bias,.021)-.62*falloff(bias-.026,.018));
+      targets[k+4].setXYZ(i,a+s*(.006*dart-.004*lift),
+        b+.028*lift+.003*dart,c+.016*lift*ease(.042,.158,s*x)+.058*z*dart);
+    }
+  }
+  const shape=new T.BufferGeometry().setIndex(g.index);
+  const normals=position=>{
+    shape.setAttribute('position',position);
+    shape.computeVertexNormals();
+    return shape.attributes.normal.clone();
+  };
+  const base=normals(rest);
+  const offset=(target,source)=>{
+    for(let k=0;k<source.array.length;k++)target.array[k]-=source.array[k];
+    return target;
+  };
+  g.morphTargetsRelative=true;
+  g.morphAttributes.normal=targets.map(t=>offset(normals(t),base));
+  g.morphAttributes.position=targets.map(t=>offset(t,rest));
+  g.boundingSphere=new T.Sphere(v(0,.28,0),.37);
+  return g;
 }
 
 function belt(p) {
@@ -2450,7 +2510,10 @@ function articulate(limb,hand,shoulder,reach,work,service) {
 function technician(scene) {
   const root = group(scene,'Technician');
   const pelvis = part(root,'Utility belt',belt);
-  const torso = part(root,'High visibility vest',vest);
+  const torso=new T.Mesh(vestGeometry??=vest(),surface);
+  torso.name='High visibility vest';
+  torso.castShadow=torso.receiveShadow=true;
+  root.add(torso);
   part(torso,'Neck',p=>{
     const neck=[[.509,.069,.066,.009,.61],[.544,.056,.059,.012,.88],
       [.565,.052,.056,.015,.83],[.591,.055,.057,.018,.69],[.628,.06,.059,.022,.6]];
@@ -2466,6 +2529,7 @@ function technician(scene) {
 
 export function createRig(scene,recorded=false) {
   const {root,pelvis,torso,head,legs,arms,tools} = technician(scene);
+  const cloth=torso.morphTargetInfluences, across=new T.Quaternion(), sleeveAxis=v();
   const visor=v();
   if(recorded)root.name='Relay lead';
   const bodyLayer=recorded?7:5;
@@ -2678,6 +2742,11 @@ export function createRig(scene,recorded=false) {
     torso.rotation.set(lean,(.126*swing+.19*view)*(1-grip)-.13*reach+.14*check+.26*draw+.17*far,
       .014*sin(time*1.46)+.055*load+.021*swing+effort-.052*side-.075*(free?.bank??0)
       +.055*draw-.097*far,'YXZ');
+    cloth[0]=lean/vestLean;
+    cloth[1]=(torso.rotation.y-pelvis.rotation.y)/vestTurn;
+    cloth[2]=(torso.rotation.z-pelvis.rotation.z)/vestRoll;
+    cloth[3]=reduced?0:breathing;
+    across.copy(torso.quaternion).invert();
     head.node.position.copy(onBone(torso,v(0,.64,.034)));
     head.node.scale.x = jo ? 1 : 1.049;
     const focus = local(root,target).sub(head.node.position);
@@ -2760,6 +2829,9 @@ export function createRig(scene,recorded=false) {
       }
       const pole=work&&workPole(s,tool,state.progress,force,job.alternate).applyQuaternion(board);
       articulate(limb,hand,shoulder,max(reach,grip,glance),pole,reach);
+      // The solved upper arm pulls its own strap, including during seeks.
+      sleeveAxis.subVectors(limb.lower.position,shoulder).applyQuaternion(across);
+      cloth[4+i]=ease(.035,.47,sleeveAxis.z+.83*(sleeveAxis.y+arm));
     }
     return operation?.tip;
   }
