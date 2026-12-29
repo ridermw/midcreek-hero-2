@@ -722,3 +722,8 @@ button.primary:hover:enabled { background-color: #ffdc80; }
   .onboard.cascade.instruments #overview { width: 142px; }
   #plantStats { font-size: .62rem; }
 }
+@media (max-height: 360px) and (max-width: 640px) {
+  .onboard.cascade.instruments #overview { padding: 3px; }
+  .onboard.cascade.instruments #map { width: auto; max-height: 45px; margin: auto; }
+  #plantStats { line-height: 1.23; }
+}

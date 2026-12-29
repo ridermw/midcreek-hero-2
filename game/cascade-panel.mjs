@@ -3,6 +3,10 @@ import { cutAt, returnAt, gridDown } from './squall.mjs';
 
 const names=['Water','Heat','Cell'];
 
+function projection(plan) {
+  return plan.reserve==null?plan.risk:plan.reserve<1?'<1%':Math.round(plan.reserve)+'%';
+}
+
 export function plantPanel(el,select,shed) {
   const strip=el('plant');
   const buttons=Array.from(strip.querySelectorAll('[data-site]'));
@@ -25,15 +29,16 @@ export function plantPanel(el,select,shed) {
     }
     const {water,temp,charge,load}=plant;
     const cut=gridDown(plant);
-    const front=plant.squall?(cut?'Cell '+Math.ceil(returnAt-plant.time)+'s':
+    const front=plant.squall?(cut?'Grid in '+Math.ceil(returnAt-plant.time)+'s':
       plant.time<cutAt?'Cut in '+Math.ceil(cutAt-plant.time)+'s':'Mains'):'';
-    const {risk,remaining}=outlook(plant);
+    const plan=outlook(plant);
+    const {risk,remaining}=plan;
     const eta=Math.ceil(remaining);
     const active=['walk','repair','work','hold'].includes(state.phase);
     const running=active&&!state.replaying&&!setting;
     const urgent=active&&plant.alert>=2;
     const values=[Math.ceil(water)+'%',temp.toFixed(1)+'°C',Math.ceil(charge)+'%','Load '+Math.round(100*load)+'%'];
-    const next=[...values,state.index,state.step,state.phase,plant.shed,state.history.length,eta,front,
+    const next=[...values,state.index,state.step,state.phase,plant.shed,state.history.length,risk,eta,front,
       Math.floor(plant.time),running,plant.alert,serviceLevel(plant)].join('/');
     if(!force&&key===next)return;
     key=next;
@@ -50,13 +55,24 @@ export function plantPanel(el,select,shed) {
     if(active&&!setting&&!state.replaying) {
       const name=state.ponytail?'Jo':'Max';
       const mode=plant.role==='lead'?name+' recording':plant.role?name:plant.untimed?'Plant':'Live';
-      const status=risk?`${risk} ~${eta}s`:'Holding';
+      const status=risk?`${risk} ~${eta}s`:plan.reserve!=null?'Cell ~'+projection(plan):'Holding';
       const jobs=plant.role==='lead'?'B07':state.history.length+'/3';
       call.textContent=`${mode} · ${front||jobs} · ${status}`;
       call.classList.toggle('deficit',urgent);
     }
-    stats.textContent=state.phase==='done'?scorecard(state).scores.map(([name,value,max])=>
+    let details=state.phase==='done'?scorecard(state).scores.map(([name,value,max])=>
       name+' '+value+'/'+max).join('\n'):`${Math.floor(plant.time)} s · ${serviceLevel(plant)}% served`;
+    if(active&&plant.squall&&plant.time<returnAt) {
+      const alternate=outlook(plant,!plant.shed);
+      const choice=plant.shed?'Restore':'Shed';
+      details+='\nAt return: '+projection(plan)+'\n'+choice+': '+projection(alternate);
+      if(state.phase==='hold'&&state.history.length===3&&!state.replaying) {
+        const hint=el('message').lastElementChild;
+        const text='At return: '+projection(plan)+'. '+choice+': '+projection(alternate)+'.';
+        if(hint.textContent!==text)hint.textContent=text;
+      }
+    }
+    if(stats.textContent!==details)stats.textContent=details;
     for(const [i,b] of [...buttons,power].entries()) {
       const site=list[i];
       const selected=site?state.index===i&&!site.done:plant.shed;

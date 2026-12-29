@@ -4,7 +4,8 @@ import {
 } from 'three';
 import { bays } from './hall.mjs';
 import { readings } from './shift.mjs';
-import { loopFlow } from './cascade.mjs';
+import { loopFlow, pumpSpeed } from './cascade.mjs';
+import { supplyLevel } from './squall.mjs';
 import { controlPoint } from './visor.mjs';
 import { painted } from './fabrication.mjs';
 import { serviceRuns, tones } from './service-runs.mjs';
@@ -275,13 +276,13 @@ export function createTracer(scene) {
     if(!root.visible)return 0;
     uniforms.gain.value=gain;
     uniforms.clock.value=state.reduced||state.replaying||state.frozen?0:time;
-    const phase=state.phase==='clear'||state.phase==='done'?2:state.step;
+    const {plant}=state;
+    const phase=state.phase==='clear'||state.phase==='done'||plant?.sites[state.index].done?2:state.step;
     const {type}=job;
     controlPoint(grip,state,job);
     const circuit=type==='fire'?4:type==='power'?(phase?3:0):type==='thermal'?2:1;
     focus.set(job.bay*.8+.4,type==='fire'?.703:grip.y,circuit,phase);
-    const {plant}=state;
-    const load=plant?.load??1;
+    const load=plant?supplyLevel(plant):1;
     supply.set(load,1,1,load);
     if(plant) {
       const fan=plant.sites[1];
@@ -289,11 +290,12 @@ export function createTracer(scene) {
       supply.z=fan.done?1:fan.step?.43:.12;
     } else if(type==='coolant'&&phase<2)supply.y=phase?.68:.4-.21*state.pressure;
     flow.copy(supply);
-    if(type==='coolant')flow.y=phase===2?1:phase?0:Math.sqrt(job.sample.target/2.8)*(plant?1:1+.17*state.pressure);
+    if(type==='coolant')flow.y=phase===2?pumpSpeed(plant):phase?0:
+      Math.sqrt(job.sample.target/2.8)*(plant?pumpSpeed(plant):1+.17*state.pressure);
     if(type==='thermal')flow.z=phase===2?1:phase?0:.12;
     if(type==='power') {
-      flow.x=phase?1:0;
-      flow.w=phase===2?1:0;
+      flow.x=phase?load:0;
+      flow.w=phase===2?load:0;
     }
     if(type==='fire'&&phase)flow.x=0;
     if(plant?.trip){supply.setScalar(0);flow.setScalar(0)}

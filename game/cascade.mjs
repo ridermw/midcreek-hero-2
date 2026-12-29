@@ -41,9 +41,13 @@ export function switchLoad(state) {
   return true;
 }
 
-function updateLoad(p) {
+function demand(p,shed) {
   const power=p.sites[2];
-  p.load=p.shed?.59:power.done?1:power.step?.87:.76;
+  return shed?.59:power.done?1:power.step?.87:.76;
+}
+
+function updateLoad(p) {
+  p.load=demand(p,p.shed);
   p.alert=severity(p,outlook(p));
 }
 
@@ -162,16 +166,18 @@ function evolve(p,span,{draw,spill,equilibrium}) {
 
 // Forecast and integration share the same piecewise heat and draw curves.
 // Do not extend the current cut to infinity or pretend recharge is assured.
-export function outlook(p) {
+export function outlook(p,shed=p.shed) {
+  if(shed!==p.shed)p={...p,shed,load:demand(p,shed)};
   const now=rates(p);
   if(nextEdge(p)-p.time>=now.remaining)return now;
   const future={...p};
-  let rate=now;
+  let rate=now,reserve;
   for(let edge=nextEdge(future);edge-future.time<rate.remaining;edge=nextEdge(future)) {
     evolve(future,edge-future.time,rate);
+    if(edge===returnAt)reserve=future.charge;
     rate=rates(future);
   }
-  return {...now,risk:rate.risk,remaining:future.time-p.time+rate.remaining};
+  return {...now,risk:rate.risk,remaining:future.time-p.time+rate.remaining,reserve};
 }
 
 function severity(p,{remaining,risk}) {

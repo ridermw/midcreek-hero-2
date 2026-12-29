@@ -4,6 +4,8 @@ import { Group, Vector3 } from 'three';
 import { arrive, createShift, incident, respond } from '../game/shift.mjs';
 import { controlPoint } from '../game/visor.mjs';
 import { createTracer } from '../game/tracer.mjs';
+import { createCascade, startRun, advanceCascade, switchLoad, selectSite, finishOperation } from '../game/cascade.mjs';
+import { cutAt } from '../game/squall.mjs';
 
 function instrument() {
   const scene=new Group();
@@ -46,6 +48,35 @@ test('flow is still for reduced motion and replay, and a frozen replay never cha
     assert.equal(uniforms.clock.value,held);
   }
   assert.equal(state.traceGain,gain);
+});
+
+test('Trace follows the slowing pump, backup supply and the actual last service on reserve',()=>{
+  const {scan,uniforms}=instrument();
+  const s=createCascade(true,()=>.42);
+  s.plant.squall=true;
+  startRun(s);
+  function trace() {
+    s.scan=true;
+    scan(s,incident(s),s.plant.time,.06);
+    return {branch:uniforms.flow.value.clone(),row:uniforms.supply.value.clone()};
+  }
+  const before=trace();
+  advanceCascade(s,cutAt);
+  const cut=trace();
+  assert.ok(cut.row.x<before.row.x);
+  assert.ok(cut.branch.y<before.branch.y);
+  switchLoad(s);
+  assert.ok(trace().branch.y<cut.branch.y);
+  for(const i of [0,1,2]){
+    selectSite(s,i);
+    arrive(s);
+    for(let step=0;step<2;step++){
+      respond(s,incident(s).solution);
+      finishOperation(s);
+    }
+  }
+  assert.equal(s.phase,'hold');
+  assert.ok(trace().branch.w>0,'the switch is running even while the utility is down');
 });
 
 test('the active take-off follows real tool changes, including link boot and the remote fire console',()=>{

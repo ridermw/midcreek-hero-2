@@ -393,7 +393,7 @@ export function createScene(ctx,output=ctx.destination) {
     runoff.connect(loop);
     fan.connect(rotor);
     stall.connect(rotor);
-    let drop=0,rub=0,hum=0,last,alarm=0,level=0;
+    let drop=0,rub=0,hum=0,last,alarm=0,level=0,onBattery;
     function drive(state,time,x,z,yaw,earY) {
       const p=state.plant, [valve,intake,feed]=p.sites;
       for(const source of sources)source.locate(x,z,yaw,earY);
@@ -413,8 +413,9 @@ export function createScene(ctx,output=ctx.destination) {
       }
       if(!valve.step&&leakage(p)>0&&time>=drop)drop=time+detail('coolant',0);
       if(!intake.step&&time>=rub)rub=time+detail('thermal',0);
-      if(time>=hum) {
-        const standby=!feed.step;
+      const standby=!feed.step||gridDown(p);
+      if(time>=hum||standby!==onBattery) {
+        onBattery=standby;
         const hz=standby?438+1.48*p.charge:120;
         voice(supply,hz,standby?-32:-39,.84,{attack:.18,hold:.24,q:standby?19:11});
         voice(supply,2*hz,-42,.83,{attack:.16,hold:.19,q:7});
@@ -908,12 +909,12 @@ export function createScene(ctx,output=ctx.destination) {
   }
 
   let island, watch, onGrid=false, lastGridEvent=0, currentStorm=null, stormTime=0;
-  let squall,wasCut;
+  let squall,frontTime;
   function stopFront() {
     if(!squall)return;
     fade(squall.bus.gain,false);
     squall.leave();
-    squall=wasCut=undefined;
+    squall=frontTime=undefined;
   }
   function selectMode(state,skip=false) {
     if(squall&&!state.plant?.squall)stopFront();
@@ -1494,11 +1495,12 @@ export function createScene(ctx,output=ctx.destination) {
         set(squall.west.pan,.93*direction,.05);
         set(squall.east.pan,-.72*direction,.1);
         squall.weather(frontWeather(plant).rain*(plant.trip?.41:.8));
-        if(cut!==wasCut&&wasCut!=null&&!plant.trip&&!state.frozen) {
+        if(plant.time>frontTime&&cut!==squall.cut&&!plant.trip&&!state.frozen) {
           if(cut)squall.thunder();
           breaker(!cut,0,plantMix.supply);
         }
-        wasCut=cut;
+        squall.cut=cut;
+        frontTime=plant.time;
       }
     }
     const spin=plant ? plant.sites[1].done?1:type==='thermal'?repaired:0 : type==='thermal' ? repaired : 1;
@@ -1540,7 +1542,7 @@ export function createScene(ctx,output=ctx.destination) {
     if (!open) {
       set(spill.gain,0,.009);
       set(runoff.gain,0,.009);
-      wasCut=undefined;
+      frontTime=undefined;
       lastSoak=lastDrip=previousProgress=undefined;
       nextSoak=0;
       leaveLead();

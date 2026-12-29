@@ -87,6 +87,29 @@ test('finishing on reserve waits for utility power and awards no extra elapsed t
   assert.equal(state.history.length,3);
 });
 
+test('comparing loads predicts the charge at grid return without committing either choice',()=>{
+  for(const at of [0,cutAt,returnAt-2]) {
+    const state=storm();
+    fix(state,0);
+    fix(state,2,1);
+    switchLoad(state);
+    advanceCascade(state,at);
+    const before=structuredClone(state.plant);
+    for(const shed of [true,false]) {
+      const plan=outlook(state.plant,shed);
+      const run=structuredClone(state);
+      if(!shed)switchLoad(run);
+      advanceCascade(run,returnAt-at);
+      assert.equal(run.plant.trip,'');
+      assert.ok(Math.abs(plan.reserve-run.plant.charge)<1e-7);
+    }
+    assert.deepEqual(state.plant,before);
+  }
+  const p=storm().plant;
+  assert.equal(outlook(p).reserve,undefined,'do not promise a reserve if the plant will trip');
+  assert.ok(outlook(p,true).reserve>0);
+});
+
 test('both passes share the same weather clock; replay can revisit the flash without changing the real grid',()=>{
   const a=storm(true),r=flightRecorder();
   startRelay(a);

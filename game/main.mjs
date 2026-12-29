@@ -179,7 +179,8 @@ function pilotControls(job,force=false) {
   const h=state.hero;
   const goal=objective(state,job);
   const busy=h.align||h.turnToUse;
-  const key=[goal.kind,goal.close,goal.ready,busy,h.lamp,h.cartZ<1.83,h.cartZ>2.34,state.lane<0].join('/');
+  const cut=gridDown(state.plant);
+  const key=[goal.kind,goal.close,goal.ready,busy,h.lamp,h.cartZ<1.83,h.cartZ>2.34,state.lane<0,cut].join('/');
   if(!force&&key===pilotKey)return;
   pilotKey=key;
   const take=goal.kind==='take',park=goal.kind==='park';
@@ -191,7 +192,7 @@ function pilotControls(job,force=false) {
       h.cartZ>2.34?'Pull back toward the racks. Leave room to pass.':'Park the cart in the mint box.':
     state.plant?.role==='lead'?'Fix B07. Your timing carries over to the next run.':
     state.plant?['Valve stops loss. Seal cools the hall.','Fan cools the hall but draws charge.',
-      'Power recharges the cell but adds heat.'][state.index]:
+      cut?'Transfer B09 to slow the drain. No recharge until the grid returns.':'Power recharges the cell but adds heat.'][state.index]:
     job.type==='fire'?'Stay in the outer aisle to the exit.':
     'Walk to '+job.rack+'. '+(touch.matches?'Drag to look or tap Face.':'Drag to look or press R.');
   el('message').lastElementChild.textContent=hint;
@@ -828,13 +829,13 @@ function controls() {
   const choosing=state.phase==='route'&&!inspecting&&!station;
   const reserve=short?` · Short ${-plan.margin}`:choosing?` · Need ${plan.minimum} · Spare ${plan.margin}`:'';
   const call=cascade&&state.phase==='brief'?
-    `Water ~${Math.ceil(100/state.plant.leakRate)} s · Limit 40°C · ${untimed()?'Setpoints':'Live'}`:
+    (state.plant.squall?'Grid off '+cutAt+'–'+returnAt+' s':'Water ~'+Math.ceil(100/state.plant.leakRate)+' s')+
+      ' · Limit 40°C · '+(untimed()?'Setpoints':'Live'):
     cascade?`${state.plant.role?'Relay':'Cascade'} · ${state.history.length}/3 · ${state.plant.assisted||untimed()?'Setpoints':'Live'}`:
     state.challenge?`Challenge · ${state.energy} energy · ${state.index+1}/${tasks}${reserve}`:
     `${state.echo?'Echo shift':state.hunt?'Heat hunt':'Practice'} · Call 0${state.index+1} / 0${tasks}`;
   el('call').classList.toggle('deficit',Boolean(short));
   el('call').textContent=station?'Facility tour':inspecting?state.scan?'Trace · Rack telemetry':'Rack inspection':setting?'Untimed precision':call;
-  if(cascade)plantDisplay(state,true,setting);
   el('inspect').setAttribute('aria-pressed',String(inspecting || Boolean(station)));
   const dial=calibration(state);
   const workTools=job.choices.map(label=>[label,label]);
@@ -854,7 +855,7 @@ function controls() {
     [['previous','Previous'],['next','Next'],['tour','Tour'],['return','Return']],
   ]:{
     brief:[squall?'Squall · cut at '+cutAt+' s':'Three alarms at once',
-      squall?'Shed load or transfer B09. Survive until '+returnAt+' s.':
+      squall?'Shed load to save the cell. Transfer B09 to slow the drain.':
         'Relay: record B07, then play beside yourself. '+(untimed()?'Only travel and tools cost time.':'Shed load to buy time.'),
       [['begin','Start solo'],['relay','Relay'],['crew',state.ponytail?'Crew: Jo':'Crew: Max'],['squall','Squall']]],
     handoff:['B07 recorded · '+state.plant?.time.toFixed(1)+' s',
@@ -893,6 +894,7 @@ function controls() {
   }[state.phase];
   el('message').classList.toggle('bad',Boolean(state.hint&&!station&&!inspecting||state.phase==='lost'));
   el('message').innerHTML=`<strong>${title}</strong><small>${description}</small>`;
+  if(cascade)plantDisplay(state,true,setting);
   const group=el('actions');
   const focused=group.contains(document.activeElement)?document.activeElement.value:null;
   const choosingTool=state.phase==='repair'&&!inspecting&&!station;

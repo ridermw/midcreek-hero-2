@@ -5,6 +5,7 @@ import { createCascade, startRun, selectSite } from '../game/cascade.mjs';
 import { createShift, incident } from '../game/shift.mjs';
 import { driveFor, driveStep, valveStops } from '../game/drive.mjs';
 import { createFlow } from '../game/jet.mjs';
+import { cutAt, returnAt } from '../game/squall.mjs';
 
 // Keep the signal paths and scheduled starts, not a second audio renderer.
 function studio() {
@@ -47,6 +48,32 @@ function panOf(node) {
   while(node&&!node.pan)node=node.out;
   return node?.pan.value;
 }
+
+test('a transferred feed still runs on the inverter through a squall; only crossing the cut sounds thunder',()=>{
+  const {state,render,scene}=studio();
+  const p=state.plant;
+  p.squall=true;
+  p.sites[2].step=1;
+  const sound=time=>{
+    p.time=time;
+    return render(state,.05).map(s=>s.out.frequency).filter(Boolean);
+  };
+  const thunder=notes=>notes.filter(n=>n.target===50).length;
+  assert.equal(thunder(sound(cutAt-.05)),0);
+  assert.equal(thunder(sound(cutAt)),1);
+  assert.equal(thunder(sound(cutAt+.05)),0);
+  scene.gate(false,true);
+  scene.gate(true);
+  assert.equal(thunder(sound(cutAt+.1)),0);
+  scene.changeShift(state);
+  const backup=sound(cutAt+1);
+  assert.equal(thunder(backup),0);
+  assert.ok(backup.some(n=>n.value===586),'inverter whine persists after B09');
+  const back=sound(returnAt);
+  assert.equal(thunder(back),0);
+  assert.ok(back.some(n=>n.value===120),'line hum returns at the utility edge');
+  assert.equal(thunder(sound(cutAt)),0,'seeking into a cut is not another strike');
+});
 
 test('recorded heels follow the moving lead, not the selected power cabinet or a stationary pivot',()=>{
   const {state,frame}=studio();
