@@ -5,6 +5,7 @@ import {
 } from 'three';
 import { fabricate } from './fabrication.mjs';
 import { fittingHeight, rows, runs, tubeColor } from './lighting-layout.mjs';
+import { gridDown, returnAge } from './squall.mjs';
 
 const west = -7.6, east = 9.8, span = east - west, mid = (east + west) / 2;
 const frames = [-6.4, -3.2, 0, 3.2, 6.4, 9.6];
@@ -347,6 +348,8 @@ function strips(group, f) {
   let previous, syncedAt;
   function update(state, job, time, dt) {
     const { grid, storm, reduced } = state;
+    const rising=returnAge(state,time);
+    const cut=gridDown(state.plant);
     const stable = grid?.phase === 'stable';
     const trip = grid?.phase === 'tripped' || grid?.phase === 'locked';
     const live = !grid && state.phase !== 'clear' && state.phase !== 'done';
@@ -381,11 +384,16 @@ function strips(group, f) {
         const {load,alert,sites,trip}=state.plant;
         const offline=!sites[2].step&&tube.bank===1;
         if(trip)target.copy(tube.backup?emergency:battery).multiplyScalar(tube.backup?.69:.025);
-        else if(tube.backup&&(offline||alert)) {
+        else if(cut) {
+          target.multiplyScalar(tube.primary&&sites[2].step?.18:.015);
+          if(tube.backup)target.copy(caution).lerp(emergency,alert*.22);
+        } else if(tube.backup&&(offline||alert)) {
           target.copy(caution).lerp(emergency,Math.min(1,alert*.34));
           target.multiplyScalar(.66+.14*alert);
         } else if(offline)target.multiplyScalar(tube.primary?.065:.006);
         else target.multiplyScalar(tube.primary?.68+.32*load:load*load);
+        if(!trip&&rising>=0&&rising<2.6)
+          target.multiplyScalar(.18+.82*MathUtils.smoothstep(rising-tube.delay,0,.34));
       } else if (state.phase==='listen') {
         target.multiplyScalar(tube.primary?.075:.018);
         if(tube.backup)target.setRGB(.95,2.01,2.77);

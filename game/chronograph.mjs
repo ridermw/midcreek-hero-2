@@ -1,3 +1,5 @@
+import { gridDown } from './squall.mjs';
+
 // The recorder supplies the running clock, but a plant, storm or drill can
 // stop, skip or advance independently. Zero is a valid reading on each.
 export function readChronograph(state,job,time,out={}) {
@@ -9,7 +11,7 @@ export function readChronograph(state,job,time,out={}) {
   out.angle=-((state.reduced?out.whole:value)%60)*Math.PI/30;
 
   const source=plant??storm??grid;
-  const backup=plant ? plant.shed||!plant.sites[2].step :
+  const backup=plant ? plant.shed||gridDown(plant)||!plant.sites[2].step :
     source ? source.power<.5 : job.type==='power'&&!state.step&&phase!=='clear'&&phase!=='done';
   const trip=plant?.trip||plant?.alert>=2||phase==='lost'||storm?.phase==='lost'||
     grid?.phase==='tripped'||grid?.phase==='locked';

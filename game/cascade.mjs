@@ -1,6 +1,7 @@
 import { createShift, incident, arrive } from './shift.mjs';
 import { enableHero, stopHero } from './hero.mjs';
 import { valveStops } from './drive.mjs';
+import { gridDown, nextEdge, returnAt } from './squall.mjs';
 
 const memory=['step','jobErrors','locked','traced','surveyed','precision','attempted','prepared','hint'];
 
@@ -106,7 +107,9 @@ export function serviceLevel(plant) {
 // The variable-speed pump backs off with the curtailed load. Flow follows
 // shaft speed; the pressure needle and jet use the square of this ratio.
 export function pumpSpeed(plant) {
-  return plant?.trip?0:plant?.shed?.78:1;
+  if(plant?.trip)return 0;
+  const drive=plant?.shed?.78:1;
+  return gridDown(plant)&&!plant.sites[2].step?.77*drive:drive;
 }
 
 export function leakage(p) {
@@ -131,13 +134,14 @@ function trip(state,reason) {
   state.progress=0;
 }
 
-// Forecast and integration use the same exact crossings, assuming no
-// further action. An interrupted task retains only completed detents.
-export function outlook(p) {
+function rates(p) {
   const [loop,fan,power]=p.sites;
   const cooling=(loop.done?.37*pumpSpeed(p):0)+(fan.done?.28:fan.step?.091:0);
   const spill=leakage(p);
-  const draw=power.step?-1.25:2.53*p.load+(fan.done?.43:0);
+  // During a utility cut, transferring B09 supports the inverter but
+  // cannot recharge the reserve until the return.
+  const draw=gridDown(p)?8.5*p.load+(fan.done?.43:0)-(power.step?2.1:0):
+    power.step?-1.25:2.53*p.load+(fan.done?.43:0);
   // A closed valve stops the loss immediately. The loop only circulates
   // after reseating the collar. Re-energizing the bus brings back heat too.
   const equilibrium=23+39*p.load-38*cooling;
@@ -149,6 +153,27 @@ export function outlook(p) {
   return {remaining,risk,draw,spill,equilibrium};
 }
 
+function evolve(p,span,{draw,spill,equilibrium}) {
+  p.time+=span;
+  p.water=Math.max(0,p.water-spill*span);
+  p.charge=Math.min(100,Math.max(0,p.charge-draw*span));
+  p.temp=equilibrium+(p.temp-equilibrium)*Math.exp(-span/34);
+}
+
+// Forecast and integration share the same piecewise heat and draw curves.
+// Do not extend the current cut to infinity or pretend recharge is assured.
+export function outlook(p) {
+  const now=rates(p);
+  if(nextEdge(p)-p.time>=now.remaining)return now;
+  const future={...p};
+  let rate=now;
+  for(let edge=nextEdge(future);edge-future.time<rate.remaining;edge=nextEdge(future)) {
+    evolve(future,edge-future.time,rate);
+    rate=rates(future);
+  }
+  return {...now,risk:rate.risk,remaining:future.time-p.time+rate.remaining};
+}
+
 function severity(p,{remaining,risk}) {
   if(!risk)return 0;
   const heat=risk==='Heat trip'?p.temp:0;
@@ -158,19 +183,22 @@ function severity(p,{remaining,risk}) {
 function integrate(state,seconds) {
   if(!(seconds>0))return;
   const p=state.plant;
-  const {remaining,risk,draw,spill,equilibrium}=outlook(p);
-  const span=Math.min(seconds,remaining);
-  p.time+=span;
-  p.water=Math.max(0,p.water-spill*span);
-  p.charge=Math.min(100,Math.max(0,p.charge-draw*span));
-  p.low=Math.min(p.low,p.charge);
-  p.temp=equilibrium+(p.temp-equilibrium)*Math.exp(-span/34);
-  p.peak=Math.max(p.temp,p.peak);
-  p.deficit+=span*(1-p.load);
+  const end=p.time+seconds;
+  while(p.time<end) {
+    const rate=rates(p);
+    const span=Math.min(rate.remaining,Math.min(end,nextEdge(p))-p.time);
+    evolve(p,span,rate);
+    p.low=Math.min(p.low,p.charge);
+    p.peak=Math.max(p.temp,p.peak);
+    p.deficit+=span*(1-p.load);
+    state.elapsed+=span;
+    if(span===rate.remaining) {
+      trip(state,rate.risk);
+      break;
+    }
+  }
   state.pressure=Math.max(0,Math.min(1,(p.temp-27)/13));
-  state.elapsed+=span;
-  if(span===remaining)trip(state,risk);
-  else p.alert=severity(p,{remaining:remaining-span,risk});
+  if(!p.trip)p.alert=severity(p,outlook(p));
 }
 
 function connect(state,precise) {
@@ -179,7 +207,16 @@ function connect(state,precise) {
   if(!state.plant.charge)trip(state,'Cell empty');
 }
 
+export function waitUntil(state) {
+  return Math.max(state.plant.finishAt??0,state.plant.squall?returnAt:0);
+}
+
 function stable(state) {
+  if(state.plant.time<waitUntil(state)-1e-9) {
+    state.phase='hold';
+    state.hero.free=true;
+    return;
+  }
   state.phase='done';
   state.plant.shed=false;
   updateLoad(state.plant);
@@ -191,7 +228,12 @@ function stable(state) {
 export function advanceCascade(state,seconds) {
   if(!['walk','work','repair','hold'].includes(state.phase)||!(seconds>0))return;
   const p=state.plant;
-  if(p.role!=='partner')return integrate(state,seconds);
+  if(state.phase==='hold')seconds=Math.min(seconds,waitUntil(state)-p.time);
+  if(p.role!=='partner'||p.next===2){
+    integrate(state,seconds);
+    if(state.phase==='hold'&&state.history.length===3)stable(state);
+    return;
+  }
   const end=p.time+seconds;
   const {events,strokes}=state.leadTape;
   while(strokes[p.teeth]<=end+1e-9) {
@@ -215,11 +257,15 @@ export function advanceCascade(state,seconds) {
       state.history.push(action.entry);
       state.errors+=action.entry.errors;
       state.marks+=action.entry.marks.score;
-      if(state.history.length===3)return stable(state);
+      if(state.history.length===3){
+        stable(state);
+        if(state.phase==='done')return;
+      }
     }
     updateLoad(p);
   }
   integrate(state,end-p.time);
+  if(state.phase==='hold'&&state.history.length===3)stable(state);
 }
 
 export function sites(state) {

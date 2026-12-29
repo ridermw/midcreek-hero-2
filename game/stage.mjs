@@ -34,6 +34,7 @@ import { createWeather } from './weather.mjs';
 import { createBufferBank } from './buffer.mjs';
 import { createImager } from './imager.mjs';
 import { westSun } from './lighting-layout.mjs';
+import { frontWeather, gridDown, returnAge } from './squall.mjs';
 
 const { clamp, smoothstep } = MathUtils;
 
@@ -73,8 +74,10 @@ function luminaires(scene, compact, illumination) {
     const power=state.plant?Number(!state.plant.sites[2].step):job.type==='power' && !step ? on : 0;
     const fire=job.type==='fire'?on:0;
     const sag=state.grid?.spin===0 ? 1-.19*smoothstep(state.grid.surge,15,57) : 1;
-    const flash=(!storm||state.reduced)?0:storm.flash;
-    const base=state.plant?state.plant.trip?.22:.7+.3*state.plant.load-.045*power:
+    const squall=frontWeather(state.plant,state.reduced);
+    const cut=gridDown(state.plant);
+    const flash=state.reduced?0:storm?.flash??squall?.flash??0;
+    const base=state.plant?state.plant.trip?.22:cut?.38+.19*state.plant.load+.67*flash:.7+.3*state.plant.load-.045*power:
       listening?.49:storm ? .42+.62*storm.power-.137*storm.rain :
       circuit ? (.295+.705*circuit.energy)*sag : 1-.18*power-.17*fire;
     const intensity=base*(1-.57*scan)*(state.patrol ? .75 : 1);
@@ -107,6 +110,7 @@ function luminaires(scene, compact, illumination) {
       (step?.53:1)*(1+state.pressure*.66);
     fault.intensity=fire&&boot?0:(on*strength+shock*.45)*(usesVisor(state)&&!fire?.109:1);
     bridge.position.set(x,1.41,.8);
+    bridge.distance=4.2;
     bridge.color.setHex(0xa1eaff);
     bridge.intensity=scan*.91;
     if(listening&&state.echo.pins.length){
@@ -125,6 +129,19 @@ function luminaires(scene, compact, illumination) {
       bridge.position.set(state.jobs[1][1]*.8+.4,1.84,.48);
       bridge.color.setHex(p.alert>=2?0xff5421:0xffb457);
       bridge.intensity=fan.done||p.trip?0:.16+heat*.32;
+      if(squall&&!p.trip&&!state.reduced){
+        const age=returnAge(state,time);
+        if(flash>.005) {
+          bridge.position.set(-6.92,3.19,-.65);
+          bridge.color.setHex(0xc3e2ff);
+          bridge.distance=13;
+          bridge.intensity=flash*29;
+        } else if(age>=0&&age<2.4){
+          bridge.position.set(-5.2+age*5.5,1.42,1.22);
+          bridge.color.setHex(0x9dd5ff);
+          bridge.intensity=1.7*(1-age/2.4);
+        }
+      }
     }
     if(fire && !scan && !boot) {
       bridge.position.set(x+.14,1.72,.41);
@@ -172,7 +189,10 @@ function luminaires(scene, compact, illumination) {
         color.setHex(alert>=3?0xff5123:0xffac35);
         const sweep=state.reduced||trip?0:.21*Math.cos(u*1.24+time*4.86);
         ticks.setColorAt(n,color.multiplyScalar(.24+.29*alert+sweep));
-      } else ticks.setColorAt(n,color.multiplyScalar(live?.25+.46*power+.41*fire+1.56*pulse:.015));
+      } else {
+        if(cut)color.setHex(0xffb046);
+        ticks.setColorAt(n,color.multiplyScalar(cut?.93:live?.25+.46*power+.41*fire+1.56*pulse:.015));
+      }
     }
     ticks.instanceColor.needsUpdate=true;
   };

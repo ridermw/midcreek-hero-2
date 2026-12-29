@@ -20,7 +20,8 @@ import { duration as testDuration, probeAction, runPulse } from './thermal.mjs';
 import { probePanel } from './probe-panel.mjs';
 import { startEcho, nextEcho, listen, faceEcho } from './echo.mjs';
 import { echoPanel } from './echo-panel.mjs';
-import { createCascade, startRun, selectSite, switchLoad, advanceTool, finishOperation, tickPlant, travelCost, scorecard, serviceLevel, assigned } from './cascade.mjs';
+import { createCascade, startRun, selectSite, switchLoad, advanceTool, finishOperation, tickPlant, travelCost, scorecard, serviceLevel, assigned, waitUntil } from './cascade.mjs';
+import { cutAt, returnAt, gridDown } from './squall.mjs';
 import { plantPanel } from './cascade-panel.mjs';
 import { startRelay, recordLead, handOver, syncPartner, startPartner, advanceRelay } from './relay.mjs';
 
@@ -158,19 +159,19 @@ function stopOnTrip() {
   return true;
 }
 
-function partnerStep() {
-  if(!state.partner)return false;
-  const prior=state.partner.event;
-  syncPartner(state);
+function plantStep() {
+  const prior=state.partner?.event;
+  if(state.partner)syncPartner(state);
   if(stopOnTrip())return true;
-  if(prior===state.partner.event)return false;
-  if(state.phase==='done') {
+  const changed=prior!==state.partner?.event;
+  if(state.phase==='done'&&state.restoredAt==null) {
     state.restoredAt=clock;
     feedback('done');
     controls();
     return true;
   }
-  plantDisplay(state,true,setting);
+  if(changed&&state.phase==='hold')controls();
+  else if(changed)plantDisplay(state,true,setting);
   return false;
 }
 
@@ -359,7 +360,7 @@ function frame(time) {
     state.shock=Math.max(0,state.shock-dt);
     if(!animation&&!['lost','done'].includes(state.phase)){
       tickPlant(state,dt);
-      if(partnerStep()||stopOnTrip())return;
+      if(plantStep())return;
     }
   } else advancePlant(state,dt);
   if (animation) {
@@ -377,7 +378,7 @@ function frame(time) {
     if(state.reduced)t=1;
     if(state.plant) {
       advanceTool(state,t,dt);
-      if(partnerStep()||stopOnTrip())return;
+      if(plantStep())return;
     } else state.progress=t;
     if(animation.drive?.detent!==detent)feedback('detent');
     if (animation.path) Object.assign(state,stride(animation.path,t));
@@ -388,7 +389,7 @@ function frame(time) {
         const previousCount=state.history.length;
         finishOperation(state);
         animation=null;
-        if(partnerStep()||stopOnTrip())return;
+        if(plantStep())return;
         if(state.history.length!==previousCount&&state.phase!=='done')feedback('clear');
       } else {
         state.progress=0;
@@ -421,7 +422,7 @@ function frame(time) {
   if(state.plant){
     if(state.distance>start) {
       travelCost(state,(state.distance-start)/60);
-      if(partnerStep()||stopOnTrip())return;
+      if(plantStep())return;
     }
     plantDisplay(state,false,setting);
   }
@@ -469,12 +470,17 @@ function act(choice,bay) {
     return;
   }
   if(state.phase==='hold'&&choice==='wait') {
-    advanceRelay(state,state.plant.finishAt-state.plant.time);
+    advanceRelay(state,waitUntil(state)-state.plant.time);
     if(!stopOnTrip()){
       if(state.phase==='done')state.restoredAt=clock;
       feedback(state.phase);
       controls();
     }
+    return;
+  }
+  if(state.phase==='brief'&&choice==='squall'){
+    state.plant.squall=!state.plant.squall;
+    controls();
     return;
   }
   if(state.phase==='paired'&&choice==='join') {
@@ -667,7 +673,7 @@ function act(choice,bay) {
   if (choice==='again') {
     if(state.plant){
       if(state.leadTape)state.ponytail=state.leadTape.ponytail;
-      return startMode('cascade');
+      return startMode('cascade',state.plant.squall);
     }
     if(state.echo)return startMode('echo');
     state = createShift(state.ponytail,state.challenge,Math.random,state.hunt);
@@ -836,6 +842,7 @@ function controls() {
   const diagnosis=state.traced?job.telemetry:state.measured?job.symptom:job.clue;
   const retry=state.plant?.role==='partner'&&['lost','done'].includes(state.phase);
   const partnerRetry=['retryPartner',state.ponytail?'Retry as Jo':'Retry as Max'];
+  const squall=state.plant?.squall;
   const [title,description,buttons]=setting?[
     'Choose a setpoint', state.measured?job.symptom+' · '+dial.clue:dial.clue,
     [...dial.choices.map(n=>[String(n),n+' '+dial.unit]),['cancel','Back']],
@@ -846,16 +853,18 @@ function controls() {
     active?state.traced?'Trace: '+job.telemetry:job.symptom:'No active faults on this rack.',
     [['previous','Previous'],['next','Next'],['tour','Tour'],['return','Return']],
   ]:{
-    brief:['Three alarms at once','Relay: record B07, then play beside yourself. '+
-      (untimed()?'Only travel and tools cost time.':'Shed load to buy time.'),
-      [['begin','Start solo'],['relay','Relay'],['crew',state.ponytail?'Crew: Jo':'Crew: Max']]],
+    brief:[squall?'Squall · cut at '+cutAt+' s':'Three alarms at once',
+      squall?'Shed load or transfer B09. Survive until '+returnAt+' s.':
+        'Relay: record B07, then play beside yourself. '+(untimed()?'Only travel and tools cost time.':'Shed load to buy time.'),
+      [['begin','Start solo'],['relay','Relay'],['crew',state.ponytail?'Crew: Jo':'Crew: Max'],['squall','Squall']]],
     handoff:['B07 recorded · '+state.plant?.time.toFixed(1)+' s',
       'Rewind. Your first repair will play beside you.',
       [['swap',state.ponytail?'Be Max':'Be Jo'],['again','Start over']]],
     paired:['Same alarms · '+(state.ponytail?'Jo':'Max'),
       (state.ponytail?'Max':'Jo')+' seals B07 at '+state.plant?.finishAt?.toFixed(1)+' s. You take B09 and B03.',
       [['join','Run together'],['again','Start over']]],
-    hold:['Waiting for B07','Shed load or advance to the recorded seal.',[['wait','Advance']]],
+    hold:state.history.length===3?['Bridge the cut','Watch the cell. Shed load or advance to utility return.',[['wait','Advance']]]:
+      ['Waiting for B07','Shed load or advance to the recorded seal.',[['wait','Advance']]],
     ready:[current,state.scan?'Tap the warm rack for help (costs a mark).':
       direct?touch.matches?'Use the pad to walk. Drag to look.':'WASD to walk. Drag to look. H for Visor.':
       job.type==='fire'?'Use the remote panel at the exit.':
@@ -874,7 +883,7 @@ function controls() {
     clear:[`${job.rack} restored`,`${state.locked}/2 ${state.usedSetpoint?'calibrations':'locks'} · ${state.history.at(-1)?.marks.score??0}/2 marks`,[['next','Next job']]],
     lost:cascade?[`${state.plant.trip} · ${state.plant.time.toFixed(1)} s`,
       state.plant.trip==='Heat trip'?'Shed load until cooling is back.':state.plant.trip==='Loop dry'?
-        'Close the valve at B07 first.':'Bring up B09 before the cell drains.',
+        'Close the valve at B07 first.':gridDown(state.plant)?'Shed load before the cut. B09 slows the drain.':'Bring up B09 before the cell drains.',
       retry?[partnerRetry,['again','Start over']]:[['again','Try again']]]:
       ['Reserve depleted',`${state.index} of ${tasks} restored. Save the cart for heavy kits.`,[['again','Try again']]],
     done:cascade?[`Hall stable · ${report.grade} · ${report.total}/100`,
@@ -897,6 +906,10 @@ function controls() {
       button.setAttribute('aria-keyshortcuts',String(index+1));
     if(choice==='retryPartner')button.title='Rewind with the same B07 recording and readings';
     if(choice==='relay')button.title='Record your B07 repair, then rewind and work beside it';
+    if(choice==='squall'){
+      button.title='Add a forecast power cut to solo or Relay';
+      button.setAttribute('aria-pressed',String(!!squall));
+    }
     button.append(label);
     button.value=choice;
     button.disabled=choice==='cart' && (path.blocked||state.challenge && !state.cartCharges);
@@ -1123,7 +1136,7 @@ function fallback() {
   el('advanced').hidden=true;
   el('travelPref').hidden=el('heroGuide').hidden=el('cartGuide').hidden=true;
   el('echo').hidden=el('echoGuide').hidden=el('hud').hidden=el('hudGuide').hidden=true;
-  el('cascade').hidden=el('cascadeGuide').hidden=el('relayGuide').hidden=true;
+  el('cascade').hidden=el('cascadeGuide').hidden=el('relayGuide').hidden=el('squallGuide').hidden=true;
   if(state.plant) {
     recorder.clear();
     state=createShift(state.ponytail);
@@ -1260,13 +1273,14 @@ menu.onclose=()=>{
   pauseSound(document.hidden||replaying);
   invalidate();
 };
-function startMode(mode) {
+function startMode(mode,squall=false) {
   recorder.clear();
   expanded=false;
   animation=null;
   setting=false;
   state=mode==='echo'?startEcho(state.ponytail):mode==='cascade'?createCascade(state.ponytail):
     createShift(state.ponytail,mode==='challenge',Math.random,mode==='hunt');
+  if(state.plant)state.plant.squall=!!squall;
   state.reduced=reduced.matches;
   if(mode==='grid'||mode==='drill'||mode==='storm') {
     if(mode==='storm')state.storm=createStorm();

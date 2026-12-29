@@ -1,4 +1,5 @@
 import { assigned, outlook, scorecard, serviceLevel } from './cascade.mjs';
+import { cutAt, returnAt, gridDown } from './squall.mjs';
 
 const names=['Water','Heat','Cell'];
 
@@ -23,23 +24,27 @@ export function plantPanel(el,select,shed) {
       return;
     }
     const {water,temp,charge,load}=plant;
+    const cut=gridDown(plant);
+    const front=plant.squall?(cut?'Cell '+Math.ceil(returnAt-plant.time)+'s':
+      plant.time<cutAt?'Cut in '+Math.ceil(cutAt-plant.time)+'s':'Mains'):'';
     const {risk,remaining}=outlook(plant);
     const eta=Math.ceil(remaining);
     const active=['walk','repair','work','hold'].includes(state.phase);
     const running=active&&!state.replaying&&!setting;
     const urgent=active&&plant.alert>=2;
     const values=[Math.ceil(water)+'%',temp.toFixed(1)+'°C',Math.ceil(charge)+'%','Load '+Math.round(100*load)+'%'];
-    const next=[...values,state.index,state.step,state.phase,plant.shed,state.history.length,eta,
+    const next=[...values,state.index,state.step,state.phase,plant.shed,state.history.length,eta,front,
       Math.floor(plant.time),running,plant.alert,serviceLevel(plant)].join('/');
     if(!force&&key===next)return;
     key=next;
     const list=plant.sites;
     const warning=['Loop dry','Heat trip','Cell empty'].map(kind=>active&&risk===kind&&plant.alert>0);
     if(!state.replaying){
-      const message=active&&plant.alert>0?risk+':'+plant.alert:'';
+      const message=active?(cut?'cut':'')+(plant.alert>0?risk+':'+plant.alert:''):'';
       if(message!==announced){
         announced=message;
-        warningText.textContent=message?`${risk} estimated in ${eta} plant seconds.`:'';
+        warningText.textContent=(active&&cut?'Utility lost. Cell supplying the hall. ':'')+
+          (active&&plant.alert>0?`${risk} estimated in ${eta} plant seconds.`:'');
       }
     }
     if(active&&!setting&&!state.replaying) {
@@ -47,7 +52,7 @@ export function plantPanel(el,select,shed) {
       const mode=plant.role==='lead'?name+' recording':plant.role?name:plant.untimed?'Plant':'Live';
       const status=risk?`${risk} ~${eta}s`:'Holding';
       const jobs=plant.role==='lead'?'B07':state.history.length+'/3';
-      call.textContent=`${mode} · ${jobs} · ${status}`;
+      call.textContent=`${mode} · ${front||jobs} · ${status}`;
       call.classList.toggle('deficit',urgent);
     }
     stats.textContent=state.phase==='done'?scorecard(state).scores.map(([name,value,max])=>
@@ -58,6 +63,7 @@ export function plantPanel(el,select,shed) {
       const remote=site&&assigned(plant.role,i);
       const name=remote&&!i&&!site.done?(state.ponytail?'Max':'Jo'):names[i];
       const label=site?name+(site.done?' ✓':site.step?' ½':'')+(warning[i]&&urgent?' !':''):plant.shed?'Restore':'Shed';
+      if(!site)b.classList.toggle('reserve',cut);
       b.classList.toggle('risk',!!warning[i]);
       b.classList.toggle('urgent',!!warning[i]&&urgent);
       b.classList.toggle('restored',!!site?.done);

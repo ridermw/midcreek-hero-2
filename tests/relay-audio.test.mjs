@@ -2,13 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createScene } from '../game/audio.mjs';
 import { createCascade, startRun, selectSite } from '../game/cascade.mjs';
-import { incident } from '../game/shift.mjs';
+import { createShift, incident } from '../game/shift.mjs';
+import { driveFor, driveStep, valveStops } from '../game/drive.mjs';
+import { createFlow } from '../game/jet.mjs';
 
 // Keep the signal paths and scheduled starts, not a second audio renderer.
 function studio() {
   const starts=[];
-  const param=()=>({setTargetAtTime(v){this.value=v},setValueAtTime(){},linearRampToValueAtTime(){},
-    exponentialRampToValueAtTime(){},cancelScheduledValues(){},setValueCurveAtTime(){}});
+  const param=()=>({setTargetAtTime(v){this.value=v},setValueAtTime(v){this.value=v},linearRampToValueAtTime(){},
+    exponentialRampToValueAtTime(v){this.target=v},cancelScheduledValues(){},setValueCurveAtTime(){}});
   const node=()=>({connect(target){this.out??=target;return target},disconnect(){}});
   const source=()=>({...node(),frequency:param(),playbackRate:param(),start(){starts.push(this)},stop(){this.finite=true}});
   const ctx={currentTime:0,sampleRate:8000,destination:node(),async resume(){},async suspend(){},
@@ -17,20 +19,28 @@ function studio() {
     createGain:()=>({...node(),gain:param()}),createStereoPanner:()=>({...node(),pan:param()}),
     createBiquadFilter:()=>({...node(),frequency:param(),Q:param()}),createDelay:()=>({...node(),delayTime:param()})};
   const scene=createScene(ctx), state=createCascade(false,()=>.33);
+  const band=hz=>starts.find(s=>s.out?.frequency?.value===hz)?.out;
+  const hiss=band(3940),body=band(370);
   startRun(state);
   state.plant.role='partner';
   selectSite(state,2);
   state.player=60;
   state.hero.yaw=0;
-  function frame(pose) {
+  function render(subject,dt,event) {
     starts.length=0;
-    const t=ctx.currentTime+=.01;
-    state.partner=Object.freeze({t,clock:t,event:0,player:-120,lane:64,hero:{free:true},
-      phase:'walk',step:0,progress:0,wet:0,...pose});
-    scene.update(state,incident(state),t,.01);
+    const job=incident(subject);
+    ctx.currentTime+=dt;
+    if(event)scene.play(event,subject,job);
+    scene.update(subject,job,ctx.currentTime,dt);
     return starts.filter(x=>x.finite);
   }
-  return {state,scene,frame};
+  function frame(pose) {
+    const t=ctx.currentTime+.01;
+    state.partner=Object.freeze({t,clock:t,event:0,player:-120,lane:64,hero:{free:true},
+      phase:'walk',step:0,progress:0,wet:0,...pose});
+    return render(state,.01);
+  }
+  return {state,scene,frame,render,hiss,body};
 }
 
 function panOf(node) {
@@ -89,4 +99,78 @@ test('pause, mute and shift changes cannot replay a missed collar strike',()=>{
   }
   for(const action of ['pause','mute','swap'])
     assert.equal(rejoin(action,.75),rejoin(action,.73),action);
+});
+
+test('a held valve rings at each visible tooth, never at shaft wind-up or while parked',()=>{
+  const {render}=studio(), s=createShift(), drive=driveFor(incident(s));
+  s.phase='work';
+  for(let i=0;i<115;i++) {
+    drive.held=i<15||i>=35;
+    const detent=drive.detent, before=s.progress;
+    s.progress=driveStep(drive,.02);
+    const sounds=render(s,.02,drive.detent!==detent?'detent':null);
+    // A clack has a fixed metal mode; drops sweep up in pitch.
+    const rings=sounds.filter(n=>!n.buffer&&n.frequency.target==null);
+    assert.equal(rings.length,valveStops.filter(m=>before<m&&s.progress>=m).length);
+  }
+  assert.ok(s.progress>valveStops.at(-1));
+});
+
+test('the floor follows the last launched water; the isolated union drips only after it lands',()=>{
+  const {render,body,hiss}=studio(), s=createShift(), stream=createFlow();
+  s.phase='repair';
+  const drips=[];
+  for(let i=1;i<=56;i++) {
+    if(i===6)s.step=1;
+    if(i===41)Object.assign(s,{phase:'work',progress:.85});
+    const floor=stream.update(i*.05,s.step?0:1,false,s,0);
+    const head=stream.head.slice();
+    const sounds=render(s,.05);
+    assert.deepEqual(stream.head,head);
+    assert.equal(hiss.out.out.gain.value,head[0]);
+    assert.ok(Math.abs(body.out.out.gain.value-floor.speed)<1e-6);
+    if(s.step&&sounds.some(n=>!n.buffer&&n.frequency.target))drips.push(i*.05);
+  }
+  assert.equal(drips.length,1);
+  assert.ok(drips[0]>.5&&drips[0]<2);
+});
+
+test('a sustained hit softens the hiss and follows material without chattering or leaving a stale tail',()=>{
+  const {render,body,hiss,scene}=studio(), s=createShift();
+  createFlow().update(0,1,false,s,0);
+  render(s,.01);
+  const open=hiss.out.out.gain.value,floor=body.frequency.value;
+  s.wash={bay:0,event:1,strike:{kind:'Shin',speed:1}};
+  assert.ok(render(s,.04).length);
+  assert.ok(hiss.out.out.gain.value<open&&body.frequency.value<floor);
+  s.wash={bay:0,event:2,strike:{kind:'Boot',speed:1}};
+  assert.equal(render(s,.04).length,0);
+  assert.ok(body.frequency.value>floor);
+  s.wash={bay:0,event:2,strike:null};
+  render(s,.04);
+  assert.equal(hiss.out.out.gain.value,open);
+  assert.equal(body.frequency.value,floor);
+  scene.changeShift(createShift());
+  assert.equal(body.out.out.gain.value,0);
+  assert.equal(hiss.out.out.gain.value,0);
+});
+
+test('muted, paused, frozen or replaced water contacts never turn into a fresh attack',()=>{
+  for(const action of ['mute','pause','freeze','swap']) {
+    const {scene,render}=studio(), s=createShift();
+    createFlow().update(0,1,false,s,0);
+    render(s,.01);
+    if(action==='swap')scene.changeShift(s);
+    else if(action==='freeze')s.frozen=true;
+    else {
+      scene.gate(false,action==='mute');
+      scene.gate(true);
+    }
+    s.wash={bay:0,event:1,strike:{kind:'Shin',speed:1}};
+    // Resuming can restart breathing, but never the water's pitched bead.
+    const water=()=>render(s,.01).some(n=>!n.buffer&&n.frequency.target);
+    assert.equal(water(),false,action);
+    s.frozen=false;
+    assert.equal(water(),false,action);
+  }
 });

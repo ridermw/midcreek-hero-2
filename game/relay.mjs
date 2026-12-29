@@ -42,6 +42,7 @@ export function handOver(first) {
   state.order=first.order;
   state.alternate=first.alternate;
   state.plant.leakRate=first.plant.leakRate;
+  state.plant.squall=first.plant.squall;
   state.plant.role='partner';
   state.plant.next=0;
   if(!retry)first.leadTape.assisted=first.plant.assisted;

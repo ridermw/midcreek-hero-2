@@ -6,6 +6,7 @@ import { bays } from './hall.mjs';
 import { createDressing } from './dressing.mjs';
 import { fabricate, painted, seeded, stencil } from './fabrication.mjs';
 import { couplers, lampCenters } from './mill.mjs';
+import { gridDown, returnAge, supplyLevel } from './squall.mjs';
 
 const crown = 2.04345;
 const steel = 0xaab2b5;
@@ -211,7 +212,8 @@ function indicators(group, entries, rand) {
   group.add(pixels);
   let last = -1, previous;
   function update(state, job, time, restored, circuit) {
-    const key=[state.phase,job.bay,state.step,state.plant?.alert,state.plant?.load,state.plant?.trip,
+    const cut=gridDown(state.plant);
+    const key=[state.phase,job.bay,state.step,state.plant?.alert,state.plant?.load,state.plant?.trip,cut,
       state.grid?.event,state.storm?.live.join('')].join('/');
     if (key===previous && time-last<.075 && time>=last && !state.reduced&&!state.replaying&&state.phase!=='clear')return;
     previous=key;
@@ -220,6 +222,8 @@ function indicators(group, entries, rand) {
     const power = job.type === 'power'&&state.phase!=='listen';
     const suppressed = job.type === 'fire' && (state.step || fixed);
     const t = state.reduced ? 0 : time;
+    const rising=returnAge(state,time);
+    const output=state.plant&&supplyLevel(state.plant);
     field.fill(0);
     lamps.forEach(({bay,offset,period,tint,section,address}, i) => {
       const id = bay === job.bay;
@@ -246,7 +250,11 @@ function indicators(group, entries, rand) {
         const site=p.sites[n];
         color.copy(tint);
         level=rail?1.05:((t+offset)%period<period*.21?.048:offset<6?.08:1.21+(offset-6)*.22);
-        level*=p.trip?.014:!p.sites[2].step&&bay>=1&&bay<=4?.09:p.load;
+        level*=!p.trip&&!p.sites[2].step&&bay>=1&&bay<=4?.09:output;
+        if(!p.trip&&rising>=0&&rising<2.9) {
+          const age=rising-(bay+6)*.15;
+          if(age<.52)level*=age<0?.32:1+1.43*Math.exp(-age*9);
+        }
         if(rail&&site&&!p.trip) {
           color.setHex(site.done?0x61e4ae:site.step?0xffba52:0xff4628);
           level=site.done?1.3:1.95+.56*Math.sin(3.4*t+bay);
@@ -347,7 +355,7 @@ export function rackRow(group, worn, compact, inserts) {
     returnPower:1,
     update(state, job, time, restored, circuit) {
       const {plant,storm,grid}=state;
-      this.returnPower=plant?plant.trip?.012:plant.load:storm?storm.power:grid?grid.banks/3:1;
+      this.returnPower=plant?supplyLevel(plant):storm?storm.power:grid?grid.banks/3:1;
       updatePatches(state.sweep||state.phase==='listen'?null:state.jobs);
       lamps.update(state,job,time,restored,circuit);
     },

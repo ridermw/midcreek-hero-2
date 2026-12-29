@@ -1,6 +1,7 @@
 import { pickup } from './spill.mjs';
 import { leakage, loopFlow } from './cascade.mjs';
-import { valveStroke } from './drive.mjs';
+import { valveStops, valveStroke } from './drive.mjs';
+import { frontWeather, gridDown, supplyLevel } from './squall.mjs';
 
 const db = level => 10 ** (level/20);
 const clamp = (x,min,max) => Math.max(min,Math.min(max,x));
@@ -9,6 +10,18 @@ let scene, enabled=false, paused=false;
 function ramp(start,end,value) {
   const t=clamp((value-start)/(end-start),0,1);
   return t*t*(3-2*t);
+}
+
+// Read the same parcels as jet.mjs without advancing them. No parcel
+// can reach the floor before a free fall from the 460 mm union.
+function floorSpeed({head,hz}) {
+  let y=.46;
+  for(let i=Math.floor(hz*Math.sqrt(.46/4.905));i<head.length;i++) {
+    const age=i/hz, next=.46+age*(.44*head[i]-4.905*age);
+    if(next<=0)return head[i-1]+(head[i]-head[i-1])*y/(y-next);
+    y=next;
+  }
+  return 0;
 }
 
 // Match the alternating 600 mm vents in surfaces.tileMap. The slotted
@@ -340,8 +353,9 @@ export function createScene(ctx,output=ctx.destination) {
   const blade=voice(fan,685,-42,0,{q:2.5});
   const exhaust=voice(fan,1690,-42,0,{q:.55});
   voice(fan,3680,-48,0,{q:.81});
-  voice(spill,370,-37,0,{q:1});
-  voice(spill,3940,-41,0,{q:.8});
+  const runoff=gain(local,0);
+  const splashBand=voice(runoff,370,-37,0,{q:1});
+  const hissBand=voice(spill,3940,-41,0,{q:.8});
   voice(flame,146,-27,0,{q:.75});
   voice(flame,2130,-35,0,{q:.65});
   const bearing=voice(stall,815,-37,0,{q:5});
@@ -376,6 +390,7 @@ export function createScene(ctx,output=ctx.destination) {
     const feet=source(null,0);
     const [loop,rotor,supply]=sources.map(s=>s.out);
     spill.connect(loop);
+    runoff.connect(loop);
     fan.connect(rotor);
     stall.connect(rotor);
     let drop=0,rub=0,hum=0,last,alarm=0,level=0;
@@ -709,7 +724,7 @@ export function createScene(ctx,output=ctx.destination) {
     return {bus,drive,action,reset};
   }
 
-  function createWatch() {
+  function weatherBed() {
     const bus=gain(roomBus,0);
     const loops=[];
     const layer=(out,hz,level,q,buffer)=>voice(out,hz,level,0,{q,buffer,loops});
@@ -719,7 +734,7 @@ export function createScene(ctx,output=ctx.destination) {
         source.stop(ctx.currentTime+.027);
       }
     }
-    const west=pan(bus,-.9), east=pan(bus,.86), panel=pan(bus,.42);
+    const west=pan(bus,-.9), east=pan(bus,.86);
     const glass=gain(west,0), roof=gain(bus,0);
     const sheets=[pan(roof,-.42),pan(roof,.78)];
     // Hundreds of short impacts per second without a node per raindrop.
@@ -769,6 +784,12 @@ export function createScene(ctx,output=ctx.destination) {
       }
     }
 
+    return {bus,layer,leave,weather,thunder,west,east};
+  }
+
+  function createWatch() {
+    const {bus,layer,leave,weather,thunder,east}=weatherBed();
+    const panel=pan(bus,.42);
     const utility=gain(panel,0), cell=gain(panel,0);
     layer(utility,132,-35,4.6);
     layer(utility,815,-42,.91);
@@ -887,7 +908,15 @@ export function createScene(ctx,output=ctx.destination) {
   }
 
   let island, watch, onGrid=false, lastGridEvent=0, currentStorm=null, stormTime=0;
+  let squall,wasCut;
+  function stopFront() {
+    if(!squall)return;
+    fade(squall.bus.gain,false);
+    squall.leave();
+    squall=wasCut=undefined;
+  }
   function selectMode(state,skip=false) {
+    if(squall&&!state.plant?.squall)stopFront();
     if(coupled!==!!state.plant) {
       coupled=!!state.plant;
       if(coupled)plantMix??=createPlantMix(state.jobs);
@@ -924,7 +953,7 @@ export function createScene(ctx,output=ctx.destination) {
     if (restart) (active?island:watch).bus.gain.linearRampToValueAtTime(1,ctx.currentTime+.061);
     currentStorm=storm;
     onGrid=active;
-    for (const channel of [spill,flame,stall,tyres,contact]) set(channel.gain,0,.01);
+    for (const channel of [spill,runoff,flame,stall,tyres,contact]) set(channel.gain,0,.01);
     lastGridEvent=nextMix=0;
     previousFault=previousBeat=restoredAt=undefined;
     pushing=false;
@@ -935,7 +964,7 @@ export function createScene(ctx,output=ctx.destination) {
   // Contact, load and release on the same travel intervals as the moving
   // control faces in incidents.mjs. A parked hand cannot finish a stroke.
   const contacts={
-    'Close valve':[.18,.46,.74], 'Fit seal':[.22,.5,.74],
+    'Close valve':[.18,...valveStops], 'Fit seal':[.22,.5,.74],
     'Clear vent':[.17,.5,.8], 'Spin up fan':[.23,.52,.84],
     'Use backup':[.31,.53,.62], 'Boot switch':[.25,.43,.67],
     'Isolate rack':[.24,.45,.52], 'Suppress':[.17,.26,.87],
@@ -947,7 +976,7 @@ export function createScene(ctx,output=ctx.destination) {
   const contact=surface(rack);
   function friction(job,t,speed,marks,path=contact) {
     let load=0, body, tip;
-    if (marks && speed>.025 && t>=marks[0] && t<marks[2]) {
+    if (marks && speed>.025 && t>=marks[0] && t<marks.at(-1)) {
       const angle=t*6*Math.PI;
       switch (job.solution) {
         case 'Close valve': {
@@ -989,11 +1018,16 @@ export function createScene(ctx,output=ctx.destination) {
   }
   function tool(job,beat,delay=0,reduced=false,remote) {
     const out=remote??rack;
-    if (beat===2 && !remote) fabric(delay+.057,-33);
+    const end=beat===(job.solution==='Close valve'&&!reduced ? valveStops.length : 2);
+    if (end && !remote) fabric(delay+.057,-33);
     switch (job.solution) {
       case 'Close valve':
-        clack(out,beat===2 ? 143 : 460,beat===2 ? -19 : -24,delay);
-        if (beat===2 && !remote) {
+        if (!beat && !reduced) {
+          voice(out,342,-32,.11,{q:1.8,to:220,delay});
+          break;
+        }
+        clack(out,end ? 143 : 460,end ? -19 : -26,delay);
+        if (end && !remote) {
           // The pressure pulse returns along the header to P-02 and the tank.
           voice(pump,196,-18,.36,{q:1.7,to:83,delay:delay+.037});
           voice(tank,274,-21,.51,{q:2.3,to:148,delay:delay+.096});
@@ -1080,7 +1114,7 @@ export function createScene(ctx,output=ctx.destination) {
     if(forward&&p.phase==='work'&&travel>0&&travel<.24) {
       const task={solution:p.step?'Fit seal':'Close valve',alternate:state.alternate[0]};
       const marks=contacts[task.solution];
-      const beat=marks.findIndex(m=>a.progress<m&&p.progress>=m);
+      const beat=marks.findLastIndex(m=>a.progress<m&&p.progress>=m);
       if(beat>=0)tool(task,beat,0,false,lead.tools);
       lead.drag??=surface(lead.tools,lead.loops);
       friction(task,p.progress,travel/(p.clock-a.clock),marks,lead.drag);
@@ -1088,7 +1122,6 @@ export function createScene(ctx,output=ctx.destination) {
     seed=saved;
   }
 
-  let stroke=0;
   function play(event,state={},job={}) {
     if (state.phase) selectMode(state,event==='storm:skip');
     if (event.startsWith('storm:')) {
@@ -1157,6 +1190,8 @@ export function createScene(ctx,output=ctx.destination) {
         clack(crew,214,-33,.076);
         break;
       case 'detent':
+        // The manual drive shaft leads the visible valve by its spring travel.
+        if (job.solution==='Close valve') break;
         if (job.solution==='Clear vent') {
           voice(crew,job.alternate?835:2320,-29,.106,{q:.93,shape:folds});
         } else {
@@ -1181,7 +1216,7 @@ export function createScene(ctx,output=ctx.destination) {
         break;
       case 'work':
         fabric();
-        previousProgress=stroke=0;
+        previousProgress=0;
         if (state.reduced) for (let i=0;i<3;i++) tool(job,i,.02+.1*i,true);
         break;
       case 'scan':
@@ -1233,7 +1268,7 @@ export function createScene(ctx,output=ctx.destination) {
   }
 
   const serviceRooms=[[.09,1750],[.92,5900],[.56,3750]];
-  let nextDetail=0, nextMix=0, previousTime=0, lastSoak;
+  let nextDetail=0, nextMix=0, previousTime=0, lastSoak, nextSoak=0;
   let previousFault, previousBeat, previousTurn=0, previousProgress, pushing=false, lastDrip, previousWalker;
   function update(state,job,time,dt) {
     const {phase,step,cycle=0,progress=0}=state;
@@ -1260,21 +1295,27 @@ export function createScene(ctx,output=ctx.destination) {
     const type=hunt || fixed ? null : job.type;
     const hero=state.hero?.free && !state.patrol && !hunt && state.station==null && state.inspect==null ? state.hero : null;
     const listener=state.patrol ?? hero;
-    if(state.wash?.strike && state.wash.event!==lastSoak && !state.reduced) {
-      const struck=state.wash.strike;
-      const gear=struck.kind==='Boot'||struck.kind==='Service case';
+    const elapsed=time-previousTime;
+    const running=!state.frozen&&dt>0&&dt<=.11&&elapsed>0&&elapsed<=.11;
+    const leaking=state.plant ? !state.plant.trip&&!state.plant.sites[0].done : type==='coolant';
+    const bay=state.plant ? state.jobs[0][1] : job.bay;
+    const jet=leaking&&!state.reduced&&state.jetFlows?.[bay];
+    const struck=jet&&state.wash?.bay===bay&&state.wash.strike;
+    const gear=struck&&(struck.kind==='Boot'||struck.kind==='Service case'||struck.kind==='Valve key');
+    if(struck && running && lastSoak!=null && state.wash.event!==lastSoak && time>=nextSoak) {
       const out=state.plant?plantMix.loop:rack;
       voice(out,gear?938:517,-28,.21,{q:1.7,to:217});
       voice(out,2740,-31,.34,{q:.71,to:1140,delay:.015});
       bead(out,random(621,863),-29,.087);
+      nextSoak=time+.12;
     }
-    lastSoak=state.wash?.event;
+    lastSoak=state.wash?.event??0;
     const walker=state.patrol ? 'floor' : hero ? 'hero' : null;
     const wet=hero?.pushing && hero.cartX!=null ? pickup(state,job,hero.cartX,hero.cartZ,fixed) :
       state.patrol ? 0 : clamp(state.wet??0,0,1);
     const weight=(state.patrol ? !state.ponytail : state.ponytail) ? 1.04 : .93;
     if (time<previousTime) {
-      nextDetail=effort=breathEnd=nextBreath=nextMix=0;
+      nextSoak=nextDetail=effort=breathEnd=nextBreath=nextMix=0;
       previousBeat=previousProgress=undefined;
       sole.fill(0);
     }
@@ -1287,7 +1328,6 @@ export function createScene(ctx,output=ctx.destination) {
     const restoring=!coupled && fixed && (job.type==='power' || job.type==='fire');
     if (!restoring) restoredAt=null;
     const coast=restoring ? recovery(state,job,time) : 0;
-    const elapsed=time-previousTime;
     previousTime=time;
     if (type!==previousFault) {
       if (!coupled && type==='power' && !step) {
@@ -1310,13 +1350,16 @@ export function createScene(ctx,output=ctx.destination) {
       }
     }else if(!coupled&&type&&time>=nextDetail)nextDetail=time+detail(type,step);
     const working=phase==='work' && !state.reduced;
-    const travel=working && dt>0 ? clamp((progress-(previousProgress??progress))/dt,0,2.1) : 0;
+    const delta=progress-(previousProgress??progress);
+    const travel=working && running && delta<.24 ? clamp(delta/dt,0,2.1) : 0;
     const marks=working && contacts[job.solution];
-    if (marks) {
-      const reached=progress>=marks[2] ? 3 : progress>=marks[1] ? 2 : progress>=marks[0] ? 1 : 0;
-      if (travel>0) for (let i=stroke;i<reached;i++) tool(job,i,.016*(i-stroke));
-      stroke=reached;
-    } else stroke=0;
+    if (marks && travel>0) {
+      let delay=0;
+      for (let i=0;i<marks.length;i++) if (previousProgress<marks[i] && progress>=marks[i]) {
+        tool(job,i,delay);
+        delay+=.016;
+      }
+    }
     friction(job,progress,travel,marks);
 
     // Match rig.walkFoot's .26 cycle offset. Compensate for the fraction
@@ -1416,7 +1459,7 @@ export function createScene(ctx,output=ctx.destination) {
     const repaired=type==='fire' ? ramp(.33,.71,b) : ramp(.23,.84,b);
     const strain=1+.24*(state.pressure??0)+.18*(state.shock??0);
     const plant=state.plant;
-    const standby=plant ? plant.trip?1:1-plant.load+(plant.sites[2].step?0:.19) :
+    const standby=plant ? plant.trip?1:1-supplyLevel(plant)+(plant.sites[2].step?0:.19) :
       type==='power' ? 1-.48*isolated : type==='fire' ? .16+.36*isolated : .52*coast;
     const speed=(1-.64*standby)*(plant&&!plant.trip?1+.085*plant.alert:1);
     const focus=state.scan || (phase==='work' && state.precision);
@@ -1440,20 +1483,45 @@ export function createScene(ctx,output=ctx.destination) {
     if(plant) {
       plantMix.drive(state,time,earX,dz,yaw,atTool&&job.type==='coolant'?1.11:1.605);
       set(plantMix.bus.gain,plant.trip?0:1,.13);
+      if(plant.squall){
+        if(!squall){
+          squall=weatherBed();
+          set(squall.bus.gain,.66,.19);
+        }
+        const cut=gridDown(plant);
+        const leftWall=westWall-earX;
+        const direction=(leftWall*cos+(1-dz)*Math.sin(yaw))/Math.max(.1,Math.hypot(leftWall,1-dz));
+        set(squall.west.pan,.93*direction,.05);
+        set(squall.east.pan,-.72*direction,.1);
+        squall.weather(frontWeather(plant).rain*(plant.trip?.41:.8));
+        if(cut!==wasCut&&wasCut!=null&&!plant.trip&&!state.frozen) {
+          if(cut)squall.thunder();
+          breaker(!cut,0,plantMix.supply);
+        }
+        wasCut=cut;
+      }
     }
     const spin=plant ? plant.sites[1].done?1:type==='thermal'?repaired:0 : type==='thermal' ? repaired : 1;
     set(blade,130+555*spin,.065);
     set(exhaust,412+1278*spin,.079);
     set(fan.gain,hunt || type==='fire' || hero && fixed && !plant ? 0 : spin*(1-standby),type==='thermal' ? .079 : .23);
     const obstructed=plant ? !plant.sites[1].step : type==='thermal';
-    set(spill.gain,plant ? leakage(plant)/2 : type==='coolant'?strain*(1-isolated):0);
+    // The outlet hisses now; the lower splash follows launch history.
+    // Hard gear rings higher than the floor; cloth damps the fine spray.
+    const outlet=jet ? jet.head[0] : plant ? leakage(plant)/2 : type==='coolant'?strain*(1-isolated):0;
+    const impact=struck ? struck.speed : jet ? floorSpeed(jet) : outlet;
+    set(spill.gain,outlet*(struck ? gear ? .68 : .49 : 1),.018);
+    set(runoff.gain,impact*(struck ? gear ? .83 : 1.15 : 1),.026);
+    set(splashBand,struck ? gear ? 660 : 249 : 370,.025);
+    set(hissBand,struck ? gear ? 3020 : 2270 : 3940,.025);
     // The shut joint drips until the O-ring seats. Match the fall from
     // the 450 mm outlet instead of continuing the pressurised spray.
     const drip=Math.floor((time-.18-Math.sqrt(.9/9.81))/1.14);
-    const partnerFit=state.partner?.step&&state.partner.phase==='work'?state.partner.progress:0;
-    const dripping=plant && type!=='coolant' ? plant.sites[0].step&&!plant.sites[0].done&&ramp(.22,.74,partnerFit)<.64 :
-      type==='coolant' && isolated===1 && ramp(.22,.74,b)<.64;
-    if (!state.reduced && dripping && drip!==lastDrip)bead(plant?plantMix.loop:rack,random(614,795),-31,0);
+    const joint=plant && type!=='coolant' ? state.partner??plant.sites[0] : state;
+    const jointTravel=joint.phase==='work' ? joint.progress : 0;
+    const dripping=leaking && (joint.step ? ramp(.22,.74,jointTravel)<.64 : jointTravel>=.83);
+    if (running && !state.reduced && dripping && impact<.02 && drip===lastDrip+1)
+      bead(plant?plantMix.loop:rack,random(614,795),-31,0);
     lastDrip=drip;
     const rub=Math.sin(6*time);
     set(bearing,hero && obstructed ? 815+126*rub : 815,.04);
@@ -1470,7 +1538,11 @@ export function createScene(ctx,output=ctx.destination) {
     const now=ctx.currentTime;
     fade(master.gain,open);
     if (!open) {
-      if(lead&&discard)set(spill.gain,0,.009);
+      set(spill.gain,0,.009);
+      set(runoff.gain,0,.009);
+      wasCut=undefined;
+      lastSoak=lastDrip=previousProgress=undefined;
+      nextSoak=0;
       leaveLead();
       // The menu can resume into Hunt. Keep the previous rack quiet until
       // the first listener update, even if the new view is slow to draw.
@@ -1482,8 +1554,7 @@ export function createScene(ctx,output=ctx.destination) {
       island?.reset();
       watch?.reset();
       for (const source of playing) source.stop(waiting ? now : now+.027);
-      stroke=3;
-      previousBeat=previousProgress=undefined;
+      previousBeat=undefined;
       pushing=false;
       effort=nextBreath=breathEnd=0;
       sole.fill(0);
@@ -1498,16 +1569,17 @@ export function createScene(ctx,output=ctx.destination) {
     // before opening it, rather than one render frame after the first note.
     for(const source of playing)source.stop(ctx.currentTime);
     leaveLead();
+    stopFront();
     selectMode(state);
     plantMix?.reset();
-    for(const channel of [spill,stall,flame,fan,contact,tyres,rack,plantMix?.bus])if(channel) {
+    for(const channel of [spill,runoff,stall,flame,fan,contact,tyres,rack,plantMix?.bus])if(channel) {
       channel.gain.cancelScheduledValues(ctx.currentTime);
       channel.gain.setValueAtTime(0,ctx.currentTime);
     }
     local.gain.cancelScheduledValues(ctx.currentTime);
     local.gain.setValueAtTime(coupled?0:1,ctx.currentTime);
-    previousBeat=previousProgress=previousFault=undefined;
-    nextMix=effort=breathEnd=nextBreath=0;
+    lastSoak=lastDrip=previousBeat=previousProgress=previousFault=undefined;
+    nextSoak=nextMix=effort=breathEnd=nextBreath=0;
     sole.fill(0);
   }
   return {play,update,gate,changeShift};

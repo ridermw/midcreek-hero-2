@@ -2,6 +2,7 @@ import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { readings } from './shift.mjs';
+import { supplyLevel } from './squall.mjs';
 
 const turn=2*Math.PI;
 export const extractorOffsets=[-.435,.435];
@@ -126,7 +127,7 @@ const heat=(temp,base)=>T.MathUtils.clamp((temp-base)/(40-base),0,1);
 
 function demand(state,job) {
   const {plant,grid,storm}=state;
-  if(plant)return plant.trip ? 0 : .62*plant.load+.38*heat(plant.temp,27);
+  if(plant)return plant.trip ? 0 : .62*supplyLevel(plant)+.38*heat(plant.temp,27);
   if(grid)return grid.ties[1] ? .24+.4*grid.power+.36*heat(grid.temp,22) : 0;
   if(storm) {
     const running=(storm.live[0]+storm.live[1]+storm.live[2])/3;

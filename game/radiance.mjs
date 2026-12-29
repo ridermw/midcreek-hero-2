@@ -1,6 +1,7 @@
 import { Data3DTexture, HalfFloatType, LinearFilter, ShaderChunk, Vector3 } from 'three';
 import bytes from './hall-light.bin?url&inline';
 import { fittingHeight, floorField, westSun } from './lighting-layout.mjs';
+import { frontWeather, gridDown } from './squall.mjs';
 
 // Integrate the incident L2 coefficients against the cosine hemisphere of
 // the shaded surface. The seven padded slabs are packed on the depth axis.
@@ -323,10 +324,11 @@ export function indirectLight(scene,ceiling,cabinets) {
   return (level,state)=>{
     gain.value=level;
     const p=state.plant;
-    const drive=state.phase==='listen'?4.15:p&&!p.sites[2].step?1.81:.97;
-    const emergency=p?Math.max(p.sites[2].step?0:.34,p.alert/3):0;
+    const cut=gridDown(p);
+    const drive=state.phase==='listen'?4.15:cut?2.25:p&&!p.sites[2].step?1.81:.97;
+    const emergency=p?Math.max(cut?.62:p.sites[2].step?0:.34,p.alert/3):0;
     rackDrive.value.set(drive,emergency,drive*cabinets.returnPower);
-    const storm=state.storm;
+    const storm=state.storm??frontWeather(p,state.reduced);
     const sun=storm?.rain??(state.grid?.85:.37);
     const flash=state.reduced?0:storm?.flash??0;
     const evening=storm||state.grid||state.echo?0:state.plant?.54:Math.max(0,1-state.index*.36);

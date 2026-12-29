@@ -1,6 +1,7 @@
 import { InstancedMesh, Matrix4, PlaneGeometry, RepeatWrapping, ShaderMaterial, Vector3 } from 'three';
 import { painted, seeded } from './fabrication.mjs';
 import { westSun } from './lighting-layout.mjs';
+import { frontWeather } from './squall.mjs';
 
 export const westWall = -7.62;
 const head = 3.91, crown = 4.96;
@@ -496,11 +497,12 @@ export function createWeather(scene) {
   scene.add(panes);
   return {
     update(state,job,seconds,dt) {
+      const front=state.storm??frontWeather(state.plant,state.reduced);
       uniforms.seconds.value=state.reduced ? 0 : seconds;
-      uniforms.rain.value=Math.sqrt(state.storm?.rain??0);
-      uniforms.flash.value=state.reduced ? 0 : state.storm?.flash??0;
+      uniforms.rain.value=Math.sqrt(front?.rain??0);
+      uniforms.flash.value=state.reduced ? 0 : front?.flash??0;
       uniforms.evening.value=state.echo?1:state.plant?.47:state.grid ? .82 : Math.min(1,(state.index??0)*.23);
-      uniforms.power.value=state.storm?.power??state.grid?.power??state.plant?.load??1;
+      uniforms.power.value=front?.power??state.grid?.power??state.plant?.load??1;
     },
   };
 }

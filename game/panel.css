@@ -632,6 +632,12 @@ button.primary:hover:enabled { background-color: #ffdc80; }
 #plant span, #plantStats { font: 700 .71rem/1.15 var(--mono); display: block; padding-top: 3px; }
 #plantStats { text-align: center; color: var(--mint); white-space: pre-line; line-height: 1.38; }
 #plant #load { color: var(--brass); }
+#plant #load.reserve { border-color: var(--brass); }
+#actions [value=squall][aria-pressed=true] { background: #174d4a; border-color: var(--mint); color: var(--mint); }
+@media (max-width: 850px) {
+  .cascade #actions:has([value=squall]) { flex: 1 1 auto; gap: 4px; }
+  .cascade #actions:has([value=squall]) button { min-width: 46px; min-height: 44px; padding-inline: 5px; }
+}
 @media(max-width: 1000px) {
   main.cascade #tools { left: var(--left); transform: none; }
   #plant button { padding-inline: 5px; font-size: .74rem; }
