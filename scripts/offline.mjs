@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 const [html, css, result] = await Promise.all([
   readFile('game/index.html', 'utf8'),
   readFile('game/panel.css', 'utf8'),
-  build({ entryPoints: ['game/main.mjs'], bundle: true, write: false, minify: true }),
+  build({ entryPoints: ['game/main.mjs'], bundle: true, write: false, minify: true, loader: { '.bin':'dataurl' } }),
 ]);
 const standalone = html
   .replace('<link rel="stylesheet" href="./panel.css">', () => `<style>${css}</style>`)

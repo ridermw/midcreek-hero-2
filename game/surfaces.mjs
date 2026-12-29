@@ -300,7 +300,7 @@ export function finishPlant(root, worn, illumination) {
         float work=strip*panel;
         float rim=pow(1.-clamp(dot(normal, normalize(vViewPosition)),0.,1.),3.);
         float reflection=clamp(.105 + rim*.28 + metalnessFactor*.35,.0,.72);
-        vec3 spill=vec3(.007,.067,.15)*row*(.4+strip)*(.93+.51*normWorld.z);
+        vec3 spill=vec3(.006,.042,.087)*row*(.4+strip)*(.93+.51*normWorld.z);
         outgoingLight*=mix(1., .70+.26*work+.16*panel, aisleLight.y);
         outgoingLight+=aisleLight.x*(spill*(reflection+diffuseColor.rgb)
           +vec3(.57,.62,.63)*work*max(0.,normWorld.y*.46+normWorld.z*.51)*diffuseColor.rgb);

@@ -755,7 +755,8 @@ const flame = `
     float root = .018 + abs(lateral)*.11 + .09*(n.g-.5);
     alpha *= smoothstep(root,root+.063,y)*(1.-smoothstep(.79,1.,y));
     vec3 color = mix(vec3(.88,.042,.001),vec3(1.51,.226,.004),smoothstep(.01,.37,heat));
-    color = mix(color,vec3(3.4,1.85,.19),smoothstep(.31,.81,heat));
+    color = mix(color,vec3(4.5,2.6,.21),smoothstep(.22,.61,heat));
+    color += vec3(4.8,3.5,1.59)*smoothstep(.51,.8,heat)*(1.-smoothstep(.12,.62,y));
     gl_FragColor = vec4(color*tint.rgb, alpha*tint.a);
 `;
 

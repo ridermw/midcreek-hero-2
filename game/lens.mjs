@@ -15,6 +15,19 @@ export function createLens(canvas) {
   const stationTargets = [-5,0,5];
   let yaw, pitch, radius, width, height, focus, lastStation;
   let orbitX = 0, orbitY = 0;
+  const velocity=new Float64Array(7);
+
+  // Exact critically damped response, including the previous velocity when
+  // a new request interrupts the move. A move begins at rest instead of
+  // taking its largest step on the first frame.
+  function spring(index, value, goal, dt, frequency) {
+    if(!frequency) { velocity[index]=0; return goal; }
+    const offset=value-goal;
+    const decay=Math.exp(-frequency*dt);
+    const delta=(velocity[index]+frequency*offset)*dt;
+    velocity[index]=(velocity[index]-frequency*delta)*decay;
+    return goal+(offset+delta)*decay;
+  }
 
   function resize() {
     width = canvas.clientWidth;
@@ -44,7 +57,7 @@ export function createLens(canvas) {
     const player = state.player/60;
     const foot = state.lane/60;
     const closing = moving ? MathUtils.smoothstep(state.progress,.74,.99) : Number(working);
-    const easing = reduced||yaw===undefined||(touring!==lastStation) ? 1 : 1-Math.exp(-dt*(moving?9.5:6.7));
+    const frequency = reduced||yaw===undefined||touring!==lastStation ? 0 : moving ? 18 : 13;
     const t = reduced ? 0 : seconds;
     let azimuth = compact ? .45 : .57;
     let elevation = compact?.61:.627;
@@ -137,11 +150,12 @@ export function createLens(canvas) {
     elevation=limit(elevation+orbitY+.0011*sin(1.43*t)+shock*.007*sin(t*26),low,1.29);
     azimuth=limit(azimuth, -1.23, 1.23);
     target.y+=limit(frame*shift,-.25,.16);
-    yaw=mix(yaw??azimuth,azimuth,easing);
-    pitch=mix(pitch??elevation,elevation,easing);
-    radius=mix(radius??distance,distance,easing);
-    focus=mix(focus??fov,fov,easing);
-    aim.lerp(target,easing);
+    yaw=spring(0,yaw,azimuth,dt,frequency);
+    pitch=spring(1,pitch,elevation,dt,frequency);
+    radius=spring(2,radius,distance,dt,frequency);
+    focus=spring(3,focus,fov,dt,frequency);
+    aim.set(spring(4,aim.x,target.x,dt,frequency),spring(5,aim.y,target.y,dt,frequency),
+      spring(6,aim.z,target.z,dt,frequency));
     camera.fov=focus;
     camera.updateProjectionMatrix();
     const rf=radius*Math.cos(pitch);

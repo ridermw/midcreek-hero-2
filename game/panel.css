@@ -279,3 +279,28 @@ dialog button { width: 100%; margin-top: 7px; }
   .patrol #actions button { min-width: 65px; }
   #actions:has([value=drive]) button { padding-inline: 6px; }
 }
+@media (max-width: 620px) and (min-height: 541px) {
+  #tools, #tools:has(#floor:not([hidden])) {
+    display: flex; width: max-content; max-width: calc(100% - var(--left) - var(--right));
+    justify-content: center; gap: 2px; padding: 3px;
+    left: 50%; right: auto; top: calc(var(--top) + 68px); transform: translateX(-50%);
+  }
+  #tools #floor, #tools #scan { min-width: 57px; flex-direction: column; gap: 1px; font-size: .66rem; }
+  #tools svg { width: 19px; height: 19px; }
+  #systems, #overview { padding: 6px; }
+  #systems { height: 58px; width: min(176px,calc(100% - var(--left) - var(--right) - 155px)); }
+  #systems h1 { display:none; }
+  #gauges { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; height: 100%; column-gap: 5px; }
+  #gauges:not(.switches) span { display: none; }
+  #gauges:not(.switches) > div { grid-template-columns: 13px 1fr 2.45em; gap: 3px; margin: 0; }
+  #gauges.switches { display:flex; flex-direction:column; }
+  #gauges.switches > div { margin:0; height:11px; }
+  #dispatch { gap: 7px; padding: 10px; }
+  #actions button { min-height: 49px; }
+}
+@media (max-width: 380px) and (min-height: 541px) {
+  #dispatch { gap: 5px; padding: 8px; }
+  #actions svg { display: none; }
+  #actions button { min-height: 44px; }
+  #message small { font-size: .78rem; }
+}

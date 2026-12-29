@@ -20,18 +20,19 @@ import { bouncePass } from './bounce.mjs';
 import { createSubstation } from './substation.mjs';
 import { createCeiling } from './ceiling.mjs';
 import { createUmbilicals } from './umbilicals.mjs';
+import { indirectLight } from './radiance.mjs';
 
 const { clamp, smoothstep } = MathUtils;
 
 function luminaires(scene, compact, illumination) {
   const ambient=new HemisphereLight(0xc4e2f6,0x889095,.75);
-  const key=new DirectionalLight(0xfff6e6,2.19);
+  const key=new DirectionalLight(0xfff5e7,2.34);
   const returnLight=new DirectionalLight(0xa0d4ff,1.41);
   const fault=new PointLight(0xff5f1e,0,4.5,2);
   const bridge=new PointLight(0xa1eaff,0,4.2,2);
   const lamp=new SpotLight(0xe6f4ff,0,9,.363,.79,2);
   const direction=new Vector3();
-  key.position.set(-3.8,8.4,4.4);
+  key.position.set(-1.76,9.65,3.72);
   returnLight.position.set(4,5.2,-3.7);
   scene.add(ambient,key,key.target,returnLight,fault,bridge,lamp,lamp.target);
   key.castShadow=true;
@@ -39,7 +40,7 @@ function luminaires(scene, compact, illumination) {
   Object.assign(key.shadow.camera,{near:.5,far:24,left:-8,right:8,top:7,bottom:-7});
   key.shadow.normalBias=.013;
   key.shadow.bias=-.00022;
-  key.shadow.radius=2.5;
+  key.shadow.radius=3.65;
   key.shadow.camera.updateProjectionMatrix();
   const ticks = new InstancedMesh(new BoxGeometry(.36,.014,.036),
     new MeshBasicMaterial({toneMapped:false}),36);
@@ -70,9 +71,9 @@ function luminaires(scene, compact, illumination) {
       lamp.intensity=clamp(1.15*length+.3,1.8,5.35);
     } else lamp.intensity=0;
     illumination.value.x=intensity;
-    ambient.intensity+=(.66*intensity-ambient.intensity)*easing;
-    key.intensity+=(2.19*intensity-key.intensity)*easing;
-    scene.environmentIntensity+=(.82*intensity-scene.environmentIntensity)*easing;
+    ambient.intensity+=(.33*intensity-ambient.intensity)*easing;
+    key.intensity+=(2.34*intensity-key.intensity)*easing;
+    scene.environmentIntensity+=(.61*intensity-scene.environmentIntensity)*easing;
     returnLight.intensity+=(1.31*base*(1-.46*scan)-returnLight.intensity)*easing;
     fault.position.set(x,height[job.type],fire?.68:.53);
     fault.distance=fire?6.8:4.5;
@@ -157,7 +158,10 @@ function routeLines(scene) {
 function beacon(marker,lens,canvas) {
   let position;
   let label='';
+  let safe;
+  const panels=['systems','tools','overview','dispatch'].map(id=>document.getElementById(id));
   return {
+    reset() {safe=null},
     position(state,job) {
       const visible=!state.patrol&&state.station==null&&state.inspect==null&&
         ['ready','route','walk'].includes(state.phase);
@@ -168,7 +172,13 @@ function beacon(marker,lens,canvas) {
       const [u,v]=lens.project(x,remote?1.31:2.22,remote?.5:.02);
       const w=canvas.clientWidth,h=canvas.clientHeight;
       const px=clamp(u,48,w-48);
-      const py=clamp(v-16, h<500?72:w<540?142:97, h-126);
+      const stamp=state.phase+':'+w+':'+h;
+      if(safe?.stamp!==stamp){
+        safe={stamp,boxes:panels.map(p=>p.getBoundingClientRect())};
+      }
+      const blocked=safe.boxes.slice(0,3).filter(b=>px>b.left-42&&px<b.right+42);
+      const top=Math.max(8,...blocked.map(b=>b.bottom));
+      const py=clamp(v-15,top+41,Math.min(h-42,safe.boxes[3].top-9));
       position=[px,py-20];
       marker.style.transform='translate3d('+px.toFixed(1)+'px,'+py.toFixed(1)+'px,0) translate(-50%,-100%)';
       const value=remote?'EXIT':job.rack;
@@ -246,6 +256,7 @@ export async function createStage(canvas,map,marker) {
     frames=late=cool=0;
     renderer.setPixelRatio(ratio);
     renderer.setSize(w,h,false);
+    alarm.reset();
     lens.resize();
   }
   resize();
@@ -277,6 +288,7 @@ export async function createStage(canvas,map,marker) {
     warm.index=n;
     calls.update(warm,incident(warm),0,0);
   }
+  const indirect=indirectLight(scene);
   await yieldFrame();
   if(bounce)await bounce.prepare(scene);
   else await renderer.compileAsync(scene,lens.camera);
@@ -313,6 +325,7 @@ export async function createStage(canvas,map,marker) {
     const scan=scanner(state,job,time,dt);
     const circuit=substation(state.grid,time,dt,reduced);
     lights(state,job,time,dt,restored,scan,circuit,lens.camera);
+    indirect(illumination.value.x);
     floor.update(state,job,time,moving||phase==='walk'||phase==='work');
     cabinets(state,job,time,restored,circuit);
     ceiling.update(state,job,time,dt);

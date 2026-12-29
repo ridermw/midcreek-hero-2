@@ -43,9 +43,13 @@ const transfer = `
         spill+=max(0.,1.-1.06/max(.01,power))*min(incoming,vec3(5.))*(1.-ring);
       }
       float crease = 1.-smoothstep(.026,.13,max(abs(dx.z),abs(dy.z)));
-      float ao = min(.61,shade*.143*crease);
-      base = base*(1.-ao) + sqrt(max(base,vec3(0.)))*fill*.053*crease + spill*.017;
+      float ao = min(.68,shade*.176*crease);
+      base = base*(1.-ao) + sqrt(max(base,vec3(0.)))*fill*.061*crease + spill*.019;
     }
+    float luminance = dot(base,vec3(.2126,.7152,.0722));
+    float shadows=1.-smoothstep(.035,.34,luminance);
+    base=mix(base,vec3(luminance),.085+.054*shadows);
+    base*=mix(1.105,.879,shadows);
     gl_FragColor = vec4(base,1.);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
