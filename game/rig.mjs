@@ -34,6 +34,7 @@ const surface = new T.MeshStandardMaterial({
 // bands use it across the cut, with V measured along the seam in metres.
 surface.onBeforeCompile=function(shader) {
   shader.uniforms.regard={value:this.userData.regard??v()};
+  shader.uniforms.damp={value:this.userData.damp??new T.Vector4(0,0,0,0)};
   shader.vertexShader='varying vec4 grainAt; varying float swatch; uniform vec3 regard;\n'+shader.vertexShader
     .replace('#include <begin_vertex>',`
       #include <begin_vertex>
@@ -48,6 +49,7 @@ surface.onBeforeCompile=function(shader) {
     varying vec4 grainAt;
     varying float swatch;
     uniform vec3 regard;
+    uniform vec4 damp;
     float fiberHash(vec2 n){
       vec3 f=fract(vec3(n.xyx)*vec3(.1031,.1467,.11369));
       f+=dot(f,f.yzx+31.71);
@@ -79,6 +81,13 @@ surface.onBeforeCompile=function(shader) {
       float relief=0.;
       float nap=0.;
       float finish=0.;
+      float soak=0.;
+      if(damp.w>0.) {
+        vec3 spot=grainAt.xyz-damp.xyz;
+        spot.y*=.64;
+        soak=damp.w*(1.-smoothstep(.05,.16,length(spot)+.031*fleck+.059*(rubbed-.5)));
+        diffuseColor.rgb*=1.-soak*vec3(.54,.46,.37);
+      }
       if(textile<5.5) {
         diffuseColor.rgb*=1.+drape*(.17+.8*cloth+.4*leather);
         diffuseColor.rgb*=1.-(.07+cloth*.12+leather*.19)*pow(1.-dirt,2.);
@@ -200,6 +209,7 @@ surface.onBeforeCompile=function(shader) {
     `).replace('#include <roughnessmap_fragment>',`
       #include <roughnessmap_fragment>
       roughnessFactor=clamp(roughnessFactor+.115*fleck+.12*(rubbed-.46)+.17*nap+finish,.14,.98);
+      roughnessFactor=mix(roughnessFactor,.2,soak);
     `).replace('#include <normal_fragment_maps>',`
       #include <normal_fragment_maps>
       vec3 slope=vec3(dFdx(relief),dFdy(relief),0.);

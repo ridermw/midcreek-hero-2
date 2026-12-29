@@ -7,6 +7,7 @@ import { instrumentGlass } from './crystal.mjs';
 import { createPlume, fireOutput } from './plume.mjs';
 import { bank, createRippleReader, createRipples } from './ripples.mjs';
 import { createJet } from './jet.mjs';
+import { jetContacts } from './deflection.mjs';
 import { sites } from './cascade.mjs';
 import { shoreline } from './spill.mjs';
 
@@ -449,6 +450,7 @@ function spray(drops, x, t, impact, seeds, landing, jet) {
     let vx, vy, vz, age, size, sx = x, y = .46, z = .21;
     let pressure=impact.speed;
     if (rebound) {
+      if(jet.stop<impact.age)continue;
       sx += landing.x;
       z = landing.y;
       y = .009;
@@ -466,7 +468,7 @@ function spray(drops, x, t, impact, seeds, landing, jet) {
       vz = (1.7 + spread * (c - .5)) * pressure;
       size = .0014 + .0045 * c;
     }
-    if(pressure<.04)continue;
+    if(pressure<.04||!rebound&&age>jet.stop)continue;
     const drag = .0035 * b;
     const sway = .019 * age * sin(72 * (t - age));
     drops.emit(sx + vx * age + sway, y + age * (vy - gravity * .5 * age), z + vz * age,
@@ -612,6 +614,8 @@ function coolant(parent, kit) {
     seal.rotation.z = alternate ? -.18*(1-fit) : 0;
     const pressure = (1 - ramp(.26, .83, a)) * (state.plant?1:1 + .17 * strain) * sqrt(head/2.8);
     const impact=jet.update(t,pressure,state,bay);
+    if(!state.reduced&&!archive&&(pressure>.02||impact.speed>.02||state.wash?.bay===bay))
+      kit.wash.collect(state,t,dt,bay,x,jet,impact);
     const {range}=impact;
     landing.set(-.35 * range, .21 + 1.7 * range);
     water.strength.value = impact.speed;
@@ -640,7 +644,8 @@ function coolant(parent, kit) {
       }
       for (const hit of hits) splash(kit,hit,t,previous,strike);
       if (hits.length && t-hits[0].time>.31) hits=Object.freeze(hits.filter(hit=>t-hit.time<=.31));
-      ripples.update(dt,landing.x-slick.position.x,landing.y-slick.position.z,impact.speed,drags);
+      ripples.update(dt,landing.x-slick.position.x,landing.y-slick.position.z,
+        jet.stop<impact.age?0:impact.speed,drags);
       previous=t;
       water.ripples.value=ripples.map;
       const normal=ripples.frame;
@@ -1092,11 +1097,11 @@ export function createIncidents(scene, reflection, compact) {
   const random = seeded(4771);
   const steps = wetSteps(scene);
   const kit = {
-    finish: finishes(), flow, reflection, compact,
+    finish: finishes(), flow, reflection, compact, wash:jetContacts(scene),
     seeds: Array.from({length:232}, () => ({a:random(), b:random(), c:random(), d:random()})),
     debris: particles(group, flow, sweeps*flakes+motes, tumble, flake, 2),
     sparks: particles(group, flow, 32, tracer, spark, 4, true),
-    drops: particles(group, flow, 280, trail, drop, 5),
+    drops: particles(group, flow, 308, trail, drop, 5),
   };
   const layers = [kit.debris, kit.sparks, kit.drops];
   const pool = [];
@@ -1168,6 +1173,7 @@ export function createIncidents(scene, reflection, compact) {
       for (const item of state.history ?? []) if (item.bay !== job.bay) show(item, false);
       if(state.phase!=='listen')show(job, true);
     }
+    kit.wash.show(state,t,delta,kit.drops,splashAt);
     for (const layer of layers) layer.flush();
   }
   return { update, splashAt, get plume(){return kit.plume}, get jet(){return kit.jet} };

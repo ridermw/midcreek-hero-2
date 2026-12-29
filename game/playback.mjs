@@ -22,6 +22,7 @@ const cuts=['phase','index','step','route','collecting','station','inspect','sca
 function sameScene(a,b) {
   for(const key of cuts)if(a[key]!==b[key])return false;
   if(a.echo!==b.echo||a.hero?.hit!==b.hero?.hit)return false;
+  if(a.wash?.strike?.id!==b.wash?.strike?.id)return false;
   if(a.plant?.shed!==b.plant?.shed||a.plant?.alert!==b.plant?.alert||a.plant?.untimed!==b.plant?.untimed)return false;
   if(a.sweep&&(a.pulse>b.pulse||a.pulse<0&&b.pulse>=0))return false;
   const p=a.patrol,q=b.patrol,g=a.grid,h=b.grid;

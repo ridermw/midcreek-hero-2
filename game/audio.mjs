@@ -1177,7 +1177,7 @@ export function createScene(ctx,output=ctx.destination) {
   }
 
   const serviceRooms=[[.09,1750],[.92,5900],[.56,3750]];
-  let nextDetail=0, nextMix=0, previousTime=0;
+  let nextDetail=0, nextMix=0, previousTime=0, lastSoak;
   let previousFault, previousBeat, previousTurn=0, previousProgress, pushing=false, lastDrip, previousWalker;
   function update(state,job,time,dt) {
     const {phase,step,cycle=0,progress=0}=state;
@@ -1204,6 +1204,15 @@ export function createScene(ctx,output=ctx.destination) {
     const type=hunt || fixed ? null : job.type;
     const hero=state.hero?.free && !state.patrol && !hunt && state.station==null && state.inspect==null ? state.hero : null;
     const listener=state.patrol ?? hero;
+    if(state.wash?.strike && state.wash.event!==lastSoak && !state.reduced) {
+      const struck=state.wash.strike;
+      const gear=struck.kind==='Boot'||struck.kind==='Service case';
+      const out=state.plant?plantMix.loop:rack;
+      voice(out,gear?938:517,-28,.21,{q:1.7,to:217});
+      voice(out,2740,-31,.34,{q:.71,to:1140,delay:.015});
+      bead(out,random(621,863),-29,.087);
+    }
+    lastSoak=state.wash?.event;
     const walker=state.patrol ? 'floor' : hero ? 'hero' : null;
     const wet=hero?.pushing && hero.cartX!=null ? pickup(state,job,hero.cartX,hero.cartZ,fixed) :
       state.patrol ? 0 : clamp(state.wet??0,0,1);

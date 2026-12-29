@@ -87,12 +87,13 @@ const shape=`
 
 const liquid=`
   uniform sampler2D sceneColor,solid;
+  uniform float stopAge;
   uniform vec2 pixel;
   uniform bool composite;
   varying vec3 site,n;
   varying float age,fraction;
   void main() {
-    if(site.y<.009||fraction<.028)discard;
+    if(site.y<.009||fraction<.028||age>stopAge)discard;
     vec3 normal=normalize(n);
     vec3 eye=normalize(cameraPosition-site);
     float cosine=dot(normal,eye);
@@ -124,7 +125,7 @@ const liquid=`
 export function createJet(parent,clock,separate) {
   const flow=createFlow();
   const uniforms={
-    clock,head:{value:flow.head},composite:{value:false},
+    clock,head:{value:flow.head},composite:{value:false},stopAge:{value:1},
     sceneColor:{value:null},solid:{value:null},pixel:{value:new Vector2()},
   };
   const material=new ShaderMaterial({
@@ -139,6 +140,7 @@ export function createJet(parent,clock,separate) {
   function update(t,pressure,state,bay) {
     const landing=flow.update(t,pressure,state.reduced,state,bay);
     uniforms.head.value=flow.head;
+    uniforms.stopAge.value=1;
     jet.visible=pressure>.02||landing.speed>.02;
     return landing;
   }
@@ -161,5 +163,7 @@ export function createJet(parent,clock,separate) {
       uniforms.sceneColor.value=uniforms.solid.value=null;
     }
   }
-  return {update,composite,at:flow.at};
+  return {update,composite,at:flow.at,
+    interrupt(age=1){uniforms.stopAge.value=age},
+    get stop(){return uniforms.stopAge.value}};
 }
