@@ -855,8 +855,8 @@ function controls() {
     [['previous','Previous'],['next','Next'],['tour','Tour'],['return','Return']],
   ]:{
     brief:[squall?'Squall · cut at '+cutAt+' s':'Three alarms at once',
-      squall?'Shed load to save the cell. Transfer B09 to slow the drain.':
-        'Relay: record B07, then play beside yourself. '+(untimed()?'Only travel and tools cost time.':'Shed load to buy time.'),
+      squall?'Shed load first. Try B07, B09, then B03. B09 recharges only with grid power.':
+        'Cool before restoring power. Relay: record B07, then play beside yourself.',
       [['begin','Start solo'],['relay','Relay'],['crew',state.ponytail?'Crew: Jo':'Crew: Max'],['squall','Squall']]],
     handoff:['B07 recorded · '+state.plant?.time.toFixed(1)+' s',
       'Rewind. Your first repair will play beside you.',
@@ -864,7 +864,7 @@ function controls() {
     paired:['Same alarms · '+(state.ponytail?'Jo':'Max'),
       (state.ponytail?'Max':'Jo')+' seals B07 at '+state.plant?.finishAt?.toFixed(1)+' s. You take B09 and B03.',
       [['join','Run together'],['again','Start over']]],
-    hold:state.history.length===3?['Bridge the cut','Watch the cell. Shed load or advance to utility return.',[['wait','Advance']]]:
+    hold:state.history.length===3?['Bridge the cut','Balance service against cell reserve.',[['wait','Advance']]]:
       ['Waiting for B07','Shed load or advance to the recorded seal.',[['wait','Advance']]],
     ready:[current,state.scan?'Tap the warm rack for help (costs a mark).':
       direct?touch.matches?'Use the pad to walk. Drag to look.':'WASD to walk. Drag to look. H for Visor.':
