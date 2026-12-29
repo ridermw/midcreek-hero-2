@@ -4,26 +4,41 @@ import { CylinderGeometry, DoubleSide, Mesh, ShaderMaterial, Vector2 } from 'thr
 // Pressure at *launch* controls each parcel, including the tail that falls
 // after the technician shuts the valve.
 const count=51,hz=120;
+const launchHistory=()=>({head:new Float32Array(count),hz});
+function advance(flow,t,pressure,reset) {
+  const {head,last,previous,tick}=flow;
+  const frame=Math.floor(t*hz);
+  if(reset||last==null||t<last||frame-tick>=count)head.fill(pressure);
+  else if(frame>tick) {
+    const steps=frame-tick;
+    head.copyWithin(steps,0,count-steps);
+    for(let j=0;j<steps;j++) {
+      const mix=((frame-j)/hz-last)/(t-last);
+      head[j]=previous+(pressure-previous)*Math.min(1,Math.max(0,mix));
+    }
+  }
+  flow.last=t;flow.tick=frame;flow.previous=pressure;
+}
+
 export function createFlow() {
-  const head=new Float32Array(count);
-  let last,previous,tick;
+  const live=launchHistory();
+  let head=live.head;
   function at(age) {
     const t=Math.min(count-1,Math.max(0,age*hz));
     const i=Math.floor(t);
     return head[i]+(t-i)*((head[i+1]??head[i])-head[i]);
   }
-  function update(t,pressure,reset) {
-    const frame=Math.floor(t*hz);
-    if(reset||last==null||t<last||frame-tick>=count)head.fill(pressure);
-    else if(frame>tick) {
-      const steps=frame-tick;
-      head.copyWithin(steps,0,count-steps);
-      for(let j=0;j<steps;j++) {
-        const mix=((frame-j)/hz-last)/(t-last);
-        head[j]=previous+(pressure-previous)*Math.min(1,Math.max(0,mix));
-      }
+  function update(t,pressure,reset,state,bay) {
+    if(state?.replaying) {
+      head=state.jetFlows?.[bay]?.head??new Float32Array(count).fill(pressure);
+    } else {
+      // Meshes are pooled; keep the live integrator with its shift and bay.
+      const bays=state && (state.jetFlows??={});
+      const flow=bays?(bays[bay]??=launchHistory()):live;
+      advance(flow,t,pressure,reset||flow.held);
+      flow.held=state?.reduced;
+      head=flow.head;
     }
-    last=t;tick=frame;previous=pressure;
     // Locate the crossing of the film, rather than redirecting the entire
     // jet in the frame the head changes.
     let y=.46;
@@ -39,7 +54,7 @@ export function createFlow() {
     }
     return {speed:0,range:0,age:0};
   }
-  return {head,at,update};
+  return {get head(){return head},at,update};
 }
 
 const shape=`
@@ -121,8 +136,9 @@ export function createJet(parent,clock,separate) {
   jet.renderOrder=4;
   if(separate)jet.layers.set(6);
   parent.add(jet);
-  function update(t,pressure,reset) {
-    const landing=flow.update(t,pressure,reset);
+  function update(t,pressure,state,bay) {
+    const landing=flow.update(t,pressure,state.reduced,state,bay);
+    uniforms.head.value=flow.head;
     jet.visible=pressure>.02||landing.speed>.02;
     return landing;
   }

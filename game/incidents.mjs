@@ -518,7 +518,7 @@ function coolant(parent, kit) {
     if(tap)touch.set(x,z,previous,amount);
     return true;
   }
-  function animate({ a, b, t, dt, x, errors, archive, alternate, bar = alternate ? 4.6 : 2.8, pressure: strain, reset }) {
+  function animate({ state, bay, a, b, t, dt, x, errors, archive, alternate, bar = alternate ? 4.6 : 2.8, pressure: strain, reset }) {
     if(reset||center!==x+slick.position.x||t<previous) {
       center=x+slick.position.x;
       ripples.reset();
@@ -533,7 +533,7 @@ function coolant(parent, kit) {
     seal.rotation.y = (alternate ? -.59 : 1.2) * (1 - fit);
     seal.rotation.z = alternate ? -.18*(1-fit) : 0;
     const pressure = (1 - ramp(.26, .83, a)) * (1 + .17 * strain) * sqrt(bar/2.8);
-    const impact=jet.update(t,pressure,reset||previous<0||kit.held);
+    const impact=jet.update(t,pressure,state,bay);
     const {range}=impact;
     landing.set(-.35 * range, .21 + 1.7 * range);
     water.strength.value = impact.speed;
@@ -943,7 +943,6 @@ export function createIncidents(scene, reflection, compact) {
     held=reduced;
     lastTime = time;
     flow.clock.value = t;
-    kit.held=reduced;
     kit.jet=null;
     kit.plume = null;
     kit.strikes = steps(state,t,delta);

@@ -50,6 +50,13 @@ function snapshot(source,target) {
   const g=source.grid,p=source.patrol,grid=target?.grid;
   const frame=copyInto(source,target);
   if(source.rackFans)frame.rackFans={...source.rackFans};
+  if(source.jetFlows) {
+    frame.jetFlows={};
+    for(const bay in source.jetFlows) {
+      const {head,hz,tick}=source.jetFlows[bay];
+      frame.jetFlows[bay]={head:head.slice(),hz,tick};
+    }
+  }
   frame.history=source.history.map(item=>item.marks?{...item,marks:{...item.marks}}:{...item});
   if(source.offset)frame.offset=source.offset.slice();
   if(source.gait)frame.gait={...source.gait};
@@ -158,6 +165,17 @@ export function flightRecorder() {
       if(a.reduced===b.reduced) {
         interpolate(frame,b,['serviceFan'],k);
         if(a.rackFans&&b.rackFans)interpolate(frame.rackFans,b.rackFans,Object.keys(a.rackFans),k);
+        // Align by launch tick, not array index: averaging two moving tails
+        // would mix parcels launched at different pressures.
+        for(const bay in frame.jetFlows) {
+          const flow=frame.jetFlows[bay],next=b.jetFlows?.[bay];
+          if(!next||a.reduced)continue;
+          const span=next.tick-flow.tick,steps=Math.floor(t*flow.hz)-flow.tick;
+          if(steps<=0||steps>span||span>=flow.head.length)continue;
+          flow.head.copyWithin(steps,0);
+          flow.head.set(next.head.subarray(span-steps,span));
+          flow.tick+=steps;
+        }
       }
       if(a.gait?.path===b.gait?.path && sameScene(a,b)){
         interpolate(frame,b,fields,k);

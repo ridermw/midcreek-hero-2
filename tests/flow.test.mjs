@@ -1,6 +1,45 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createFlow } from '../game/jet.mjs';
+import { Group } from 'three';
+import { createFlow, createJet } from '../game/jet.mjs';
+import { flightRecorder } from '../game/playback.mjs';
+import { createShift } from '../game/shift.mjs';
+
+test('scrubbing a closing jet restores launch samples without draining the live tail',()=>{
+  const parent=new Group(),jet=createJet(parent,{value:0},false);
+  const head=()=>parent.children[0].material.uniforms.head.value;
+  const state=createShift(),recorder=flightRecorder();
+  jet.update(0,1,state,-3);
+  jet.update(.1,1,state,-3);
+  jet.update(.1,.25,state,1);
+  recorder.remember(state,.1);
+  const impact=jet.update(.15,0,state,-3);
+  const halfway=head().slice();
+  jet.update(.2,0,state,-3);
+  const live=head().slice();
+  jet.update(.2,.25,state,1);
+  recorder.remember(state,.2);
+  recorder.open(false);
+  const seek=cursor=>{
+    recorder.seek(cursor);
+    const shot=recorder.sample();
+    return jet.update(shot.time,0,shot.state,-3);
+  };
+  seek(.1);
+  assert.deepEqual(head(),live);
+  assert.deepEqual(seek(.05),impact);
+  assert.deepEqual(head(),halfway);
+  head().fill(0);
+  jet.update(.15,0,recorder.sample().state,1);
+  assert.equal(jet.at(.1),.25);
+  seek(0);
+  assert.equal(jet.at(0),1);
+  seek(.05);
+  assert.deepEqual(head(),halfway);
+  jet.update(.2,0,state,-3);
+  assert.deepEqual(head(),live);
+  assert.equal(jet.update(.25,0,state,-3).speed,1);
+});
 
 test('launched coolant continues to hit the floor after the valve is shut',()=>{
   const stream=createFlow();
