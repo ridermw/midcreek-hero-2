@@ -45,6 +45,7 @@ const marks={timed:-1,setpoint:-1};
 let setting=false;
 let patrolKey;
 let pilotKey;
+let expanded=false;
 function untimed() { return reduced.matches || el('untimed').checked; }
 function motionPreference() {
   el('untimed').disabled=reduced.matches;
@@ -589,6 +590,15 @@ function controls() {
   el('retryShift').hidden=!(state.challenge&&state.phase!=='lost'&&!state.patrol&&
     !animation&&!setting&&state.inspect==null&&state.station==null&&reservePlan(state).margin<0);
   const patrol=Boolean(state.patrol);
+  const onboard=Boolean(state.hero)&&!patrol&&state.station==null&&state.inspect==null&&!searching;
+  const showMeters=onboard&&expanded;
+  canvas.parentNode.classList.toggle('onboard',onboard);
+  canvas.parentNode.classList.toggle('instruments',showMeters);
+  canvas.parentNode.classList.toggle('tending',onboard&&(state.phase==='repair'||state.phase==='work'));
+  el('hud').hidden=!onboard;
+  el('hud').setAttribute('aria-expanded',String(showMeters));
+  el('hud').title=showMeters?'Stow instruments (M)':'Full instruments (M)';
+  world.resetMarker?.();
   if(state.hero)state.hero.free=listening||['ready','route','walk','clear','done'].includes(state.phase);
   const direct=inControl()&&(state.hero.free||state.phase==='repair');
   const piloting=Boolean(direct&&state.phase==='walk');
@@ -756,6 +766,11 @@ el('visor').onclick=()=>{
   state.visor=!state.visor;
   world.home?.();
   feedback('menu');
+  controls();
+};
+el('hud').onclick=()=>{
+  if(el('hud').hidden)return;
+  expanded=!expanded;
   controls();
 };
 el('floor').onclick=()=>{
@@ -927,7 +942,7 @@ function fallback() {
   el('beacon').hidden=true;
   el('advanced').hidden=true;
   el('travelPref').hidden=el('heroGuide').hidden=el('cartGuide').hidden=true;
-  el('echo').hidden=el('echoGuide').hidden=true;
+  el('echo').hidden=el('echoGuide').hidden=el('hud').hidden=el('hudGuide').hidden=true;
   if(state.hero) {
     if(state.phase==='listen')state.phase='ready';
     state.echo=null;
@@ -1059,6 +1074,7 @@ menu.onclose=()=>{
 };
 function startMode(mode) {
   recorder.clear();
+  expanded=false;
   animation=null;
   setting=false;
   state=mode==='echo'?startEcho(state.ponytail):createShift(state.ponytail,mode==='challenge',Math.random,mode==='hunt');
@@ -1098,6 +1114,10 @@ document.addEventListener('keydown',event=>{
   }
   if(!menu.open&&event.code==='KeyH'&&!el('visor').hidden){
     el('visor').click();
+    return;
+  }
+  if(!menu.open&&event.code==='KeyM'&&!el('hud').hidden){
+    el('hud').click();
     return;
   }
   if(!menu.open&&state.patrol) {

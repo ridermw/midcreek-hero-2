@@ -194,7 +194,7 @@ function beacon(marker,lens,canvas) {
   let position;
   let label='';
   let safe;
-  const panels=['systems','tools','overview','dispatch'].map(id=>document.getElementById(id));
+  const panels=['systems','tools','overview','dispatch','move'].map(id=>document.getElementById(id));
   return {
     reset() {safe=null},
     position(state,job) {
@@ -210,14 +210,23 @@ function beacon(marker,lens,canvas) {
       const w=canvas.clientWidth,h=canvas.clientHeight;
       const behind=goal&&(d>1||d< -1||Math.abs(goal.bearing)>Math.PI*.55);
       const edge=goal?Math.min(w/2,91):48;
-      const px=behind?(goal.bearing<0?edge:w-edge):clamp(u,edge,w-edge);
+      let px=behind?(goal.bearing<0?edge:w-edge):clamp(u,edge,w-edge);
       const stamp=state.phase+':'+w+':'+h;
       if(safe?.stamp!==stamp){
         safe={stamp,boxes:panels.map(p=>p.getBoundingClientRect())};
       }
-      const blocked=safe.boxes.slice(0,3).filter(b=>px>b.left-edge&&px<b.right+edge);
-      const top=Math.max(8,...blocked.map(b=>b.bottom));
-      const py=clamp(behind?h*.48:v-15,top+41,Math.min(h-42,safe.boxes[3].top-9));
+      const topAt=x=>Math.max(8,...safe.boxes.slice(0,3).filter(b=>x>b.left-edge&&x<b.right+edge).map(b=>b.bottom));
+      const pad=safe.boxes[4];
+      const low=Math.min(h-42,safe.boxes[3].top-9);
+      const ideal=behind?h*.48:v-15;
+      let py=clamp(ideal,topAt(px)+41,low);
+      if(pad.width&&px<pad.right+edge&&py>pad.top-8&&py<pad.bottom+40){
+        if(pad.top-8>=topAt(px)+41)py=pad.top-8;
+        else {
+          px=pad.right+edge;
+          py=clamp(ideal,topAt(px)+41,low);
+        }
+      }
       position=[px,py-20];
       marker.style.transform='translate3d('+px.toFixed(1)+'px,'+py.toFixed(1)+'px,0) translate(-50%,-100%)';
       const value=goal?goal.label+(goal.close?'':' · '+goal.distance.toFixed(1)+' m'):remote?'EXIT':job.rack;
@@ -463,7 +472,7 @@ export async function createStage(canvas,map,marker,context) {
     if(Math.abs(point[2])<=1&&point[0]>=0&&point[0]<=canvas.clientWidth&&point[1]>=0&&point[1]<=canvas.clientHeight)return point;
   }
   return {
-    draw, resize, pickRack, contact, ripple, orbit:lens.orbit, home:lens.home,tug:looms.tug,
+    draw, resize, pickRack, contact, ripple, orbit:lens.orbit, home:lens.home,tug:looms.tug,resetMarker:alarm.reset,
     pickCable:(x,y)=>looms.pick(lens.camera,2*x/canvas.clientWidth-1,1-2*y/canvas.clientHeight),
     hitsRack:(x,y)=>alarm.hit(x,y)||pickRack(x,y)===current,
   };

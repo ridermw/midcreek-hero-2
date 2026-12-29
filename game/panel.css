@@ -601,3 +601,64 @@ button.primary:hover:enabled { background-color: #ffdc80; }
   #actions button { min-height: 44px; }
   #message small { font-size: .78rem; }
 }
+
+/* Keep the site and the operator in view. M unfolds the full instruments. */
+#tools #hud { font-size: .85rem; }
+#tools #hud[aria-expanded=true] { color: var(--ink); background: var(--mint); }
+.onboard #actions button { overflow-wrap: anywhere; }
+.onboard #actions [value=dispatch] { min-width: 80px; }
+.onboard #actions { flex-shrink: 0; }
+.onboard #tools button:disabled { display: none; }
+.onboard:not(.instruments):not(.listening) #systems,
+.onboard:not(.instruments):not(.listening) #overview { display: none; }
+.onboard #tools { background: #091923e6; border-radius: 8px; }
+.onboard:not(.instruments) #dispatch { background: #0d1d28ee; }
+.onboard:not(.instruments) #call { letter-spacing: .055em; }
+.onboard #beacon { font-size: .746rem; }
+@media (min-width: 1001px) and (min-height: 541px) {
+  .onboard:not(.instruments) #tools { left: var(--left); transform: none; }
+  .onboard.listening:not(.instruments) #tools { left: 50%; transform: translateX(-50%); }
+  .onboard:not(.instruments) #dispatch { padding: 9px 9px 9px 16px; gap: 17px; }
+  .onboard:not(.instruments) #actions button { min-height: 50px; padding: 8px 12px; }
+  .onboard:not(.instruments) #actions svg { width: 19px; margin-bottom: 3px; }
+}
+@media (max-width: 1080px) {
+  .onboard #tools span { display: none; }
+  .onboard #tools #floor, .onboard #tools #scan { padding-inline: 7px; }
+}
+@media (min-width: 621px) and (max-width: 820px) {
+  .onboard #dispatch { width: min(612px,calc(100% - var(--left) - var(--right))); }
+  .onboard #systems { width: 166px; padding: 6px; }
+  .onboard #gauges:not(.acoustics) > div { grid-template-columns: 13px 1fr 2.5em; }
+  .onboard #gauges span { display: none; }
+  .onboard #overview { width: 150px; padding: 5px; }
+  .onboard #tools { width: max-content; gap: 1px; padding: 3px; }
+  .onboard #tools:has(#floor:not([hidden])) { display: flex; }
+}
+@media (max-width: 720px) {
+  .onboard #tools, .onboard #tools:has(#floor:not([hidden])) {
+    top: var(--top); left: 50%; right: auto; width: max-content; max-width: calc(100% - var(--left) - var(--right));
+    display: flex; transform: translateX(-50%); justify-content: center; padding: 3px; gap: 1px;
+  }
+  .onboard #tools #floor, .onboard #tools #scan { flex-direction: row; min-width: 44px; min-height: 44px; }
+  .onboard #tools #floor span, .onboard #tools #scan span { display: none; }
+  .onboard.instruments #tools, .onboard.listening #tools,
+  .onboard.instruments #tools:has(#floor:not([hidden])) { top: calc(var(--top) + 64px); }
+  .onboard.instruments #overview .row { display: none; }
+  .onboard.instruments #overview { height: 56px; padding: 3px; width: 129px; }
+  .onboard.instruments #map { display: block; height: 100%; }
+  .onboard.instruments #overview strong { display: none; }
+  .onboard #systems { height: 56px; }
+  .onboard #systems h1 { display: none; }
+  .onboard #dispatch { padding: 8px; }
+  .onboard #actions svg { display: none; }
+  .onboard #actions button { min-height: 44px; }
+  .onboard.tending #move { width: 61px; height: 61px; }
+}
+@media (max-width: 374px) {
+  .onboard #tools, .onboard #tools:has(#floor:not([hidden])) { padding: 1px; gap: 0; }
+  .onboard #tools, .onboard #tools:has(#floor:not([hidden])) { max-width: 100%; }
+  .onboard #tools button { padding-inline: 5px; min-width: 44px; }
+  .onboard #tools #floor, .onboard #tools #scan { padding-inline: 5px; }
+  .onboard:not(.instruments) #call { font-size: .61rem; letter-spacing: .018em; }
+}
