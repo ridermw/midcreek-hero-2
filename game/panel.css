@@ -555,7 +555,8 @@ button.primary:hover:enabled { background-color: #ffdc80; }
 }
 @media (max-width: 820px), (max-height: 540px) {
   .piloting #actions button { min-width: 44px; min-height: 44px; }
-  .piloting #actions { max-width: none; }
+  .piloting #actions, .listening #actions { max-width: none; flex-shrink: 0; }
+  #actions [value=engage], #actions [value=listen] { min-width: 78px; }
   .piloting #actions svg { display: none; }
 }
 .patrol #actions button { min-width: 74px; min-height: 46px; }

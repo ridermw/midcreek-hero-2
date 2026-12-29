@@ -182,7 +182,7 @@ function indicators(group, entries, rand) {
     return {
       bay, section, address:4*(bay+6+16*Math.max(0,Math.min(6,Math.floor((y-.17)/.267)))),
       offset: rand()*20, period: .23+rand()*.91,
-      tint: new Color(long ? 0x47747b : rand()<.21 ? 0xffaf42 : rand()<.39 ? 0x55a6ff : 0x97f37b),
+      tint: new Color(long ? 0x336881 : rand()<.21 ? 0xffaf42 : rand()<.39 ? 0x55a6ff : 0x80efab),
     };
   });
   pixels.instanceColor.setUsage(DynamicDrawUsage);
@@ -242,7 +242,7 @@ function indicators(group, entries, rand) {
         }
       }
       pixels.setColorAt(i, color.multiplyScalar(level));
-      const scale=rail?38:6.2;
+      const scale=rail?45:8.2;
       field[address]=Math.min(255,field[address]+Math.round(scale*color.r));
       field[address+1]=Math.min(255,field[address+1]+Math.round(scale*color.g));
       field[address+2]=Math.min(255,field[address+2]+Math.round(scale*color.b));

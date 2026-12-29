@@ -249,7 +249,7 @@ export function raisedFloor(scene, renderer, worn, compact) {
         slope += sign(rib)*pad*detail*(1.-smoothstep(0.,width,abs(depth)))*(.009/width);
         vec3 safety = mix(vec3(.84,.435,.042),vec3(.205,.167,.115),tread*pad*.83);
         diffuseColor.rgb = mix(diffuseColor.rgb,safety,paint);
-        diffuseColor.rgb *= mix(1.,.54,slick)*tracks.a*(.995+.147*(grain.r-.5)+.61*(grain.g-.85));
+        diffuseColor.rgb *= mix(1.,.438,slick)*tracks.a*(.995+.147*(grain.r-.5)+.61*(grain.g-.85));
         diffuseColor.rgb *= .87 + .1*path + .095*max(0.,cos(p.x*1.87+.7));
         diffuseColor.rgb *= 1.-dirt*vec3(.18,.24,.31);
         occlusion *= 1.-.22*recess;

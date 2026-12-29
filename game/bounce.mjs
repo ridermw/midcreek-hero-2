@@ -44,7 +44,7 @@ const transfer = `
         spill+=max(0.,1.-1.06/max(.01,power))*min(incoming,vec3(5.))*(1.-ring);
       }
       float crease = 1.-smoothstep(.026,.13,max(abs(dx.z),abs(dy.z)));
-      float ao = min(.73,shade*.22*crease);
+      float ao = min(.71,shade*.26*crease);
       base = base*(1.-ao) + sqrt(max(base,vec3(0.)))*fill*.052*crease + spill*.023;
     }
     if(hasCloud) {
@@ -56,8 +56,8 @@ const transfer = `
     // Suppress excess chroma in the blue-black powder coat without washing
     // the safety paint, status lamps or high-temperature emission to grey.
     float paint=1.-smoothstep(.17,.54,luminance);
-    base=mix(base,vec3(luminance),.077+.136*paint);
-    base*=mix(1.119,.947,shadows);
+    base=mix(base,vec3(luminance),.145+.225*paint);
+    base*=mix(1.08,1.005,shadows);
     gl_FragColor = vec4(base,1.);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>

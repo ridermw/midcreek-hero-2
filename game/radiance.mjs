@@ -61,9 +61,30 @@ const probeShader = `
     float gap=smoothstep(.0,.19,min(row,1.-row))+.29;
     float falloff=1./(1.+p.z*p.z*9.);
     float reach=1.-smoothstep(1.23,2.15,p.z);
-    float incidence=.26+.37*max(0.,n.z)+max(0.,n.y*(1.-.3*p.y)-n.z);
-    return texture2D(rackEmitters,uv).rgb*gap*falloff*reach*incidence*vec3(.26,.17,.24);
+    float incidence=.32+.65*max(0.,n.z)+max(0.,n.y*(1.-.3*p.y)-n.z);
+    return texture2D(rackEmitters,uv).rgb*gap*falloff*reach*incidence*vec3(.46,.76,1.38);
   }
+
+  #ifdef BACKLIT_TRAY
+  // Five fan bays per cassette. Look through the punched sheet at indicator
+  // light grazing the inner liner 23 mm behind it, not a glow on the paint.
+  vec3 trayLight(vec3 site,vec3 eye,float aperture) {
+    float bay=floor(site.x/.8);
+    float slot=floor((site.y-.16155)/.0889);
+    vec2 source=vec2((bay+6.5)/16.,(floor(slot/3.)+.5)/7.);
+    vec3 feed=texture2D(rackEmitters,source).rgb;
+    float drive=dot(feed,vec3(.19,.64,.17));
+    float vent=smoothstep(.03,.48,eye.z);
+    vec2 behind=site.xy-eye.xy*(.023/max(.23,eye.z));
+    float circuit=fract(sin(bay*9.79+slot*61.7)*334.56);
+    vec2 cell=fract(vec2(behind.x*6.25,behind.y/.0889)+vec2(circuit,.14))-.5;
+    vec3 tint=mix(vec3(.064,.55,1.68),vec3(.04,1.05,.72),smoothstep(.79,.91,circuit));
+    float point=exp(-25.*dot(cell,cell));
+    float filament=.05+.26*point+.19*exp(-31.*cell.x*cell.x);
+    float window=smoothstep(.46,.59,circuit);
+    return tint*(drive*filament*aperture*vent*(.086+window));
+  }
+  #endif
 
   float floorContacts(vec3 p) {
     if(p.y>.09)return 1.;
@@ -236,8 +257,12 @@ export function indirectLight(scene,ceiling,cabinets) {
         ${localLights}`).replace('#include <lights_fragment_end>',`
         vec3 worldN=inverseTransformDirection(geometryNormal,viewMatrix);
         irradiance+=bounceGain*diffuseTransfer(sampleSite,worldN);
-        irradiance+=sqrt(bounceGain)*1.045*rowIrradiance(sampleSite,worldN);
+        irradiance+=sqrt(bounceGain)*1.09*rowIrradiance(sampleSite,worldN);
         irradiance+=daylight(sampleSite,worldN)+aisleTransfer(sampleSite,worldN);
+        #ifdef BACKLIT_TRAY
+          float aperture=texture2D(roughnessMap,vRoughnessMapUv).a;
+          totalEmissiveRadiance+=trayLight(sampleSite,normalize(cameraPosition-sampleSite),aperture);
+        #endif
         float baseContact=floorContacts(sampleSite);
         irradiance*=baseContact;
         reflectedLight.directDiffuse*=baseContact;
@@ -252,8 +277,8 @@ export function indirectLight(scene,ceiling,cabinets) {
     const sun=storm?.rain??(state.grid?.85:.37);
     const flash=state.reduced?0:storm?.flash??0;
     const evening=storm||state.grid||state.echo?0:Math.max(0,1-state.index*.36);
-    sunlight.set(8.2,5.14,2.92).multiplyScalar(evening);
-    windowLight.set(.54-.34*sun+flash*3.6,.57-.29*sun+flash*4.2,.62-.17*sun+flash*5.1);
+    sunlight.set(9.25,6.34,3.92).multiplyScalar(evening);
+    windowLight.set(1.36-1.1*sun+flash*3.6,1.54-1.34*sun+flash*4.2,1.87-1.5*sun+flash*5.1);
     if(state.echo)windowLight.multiplyScalar(.32);
     vest.localToWorld(shoulders.set(0,.34,0));
     cart.localToWorld(trolley.set(0,.57,0));

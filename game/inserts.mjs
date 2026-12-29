@@ -66,10 +66,12 @@ export async function createInserts({ compact = false } = {}) {
     const map = texture(albedo, w, h, RGBAFormat);
     map.colorSpace = SRGBColorSpace;
     const properties = texture(orm, w, h, RGBAFormat, UnsignedShort4444Type);
-    return new MeshStandardMaterial({
+    const material=new MeshStandardMaterial({
       map, normalMap:texture(normal, w, h, RGFormat),
       aoMap:properties, roughnessMap:properties, metalnessMap:properties,
       roughness:1, metalness:1, vertexColors:true,
     });
+    material.defines.BACKLIT_TRAY=1;
+    return material;
   });
 }

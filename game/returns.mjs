@@ -1,4 +1,4 @@
-import { Mesh, MeshStandardMaterial, PlaneGeometry } from 'three';
+import { Mesh, MeshStandardMaterial, PlaneGeometry, ShaderMaterial } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { painted, seeded } from './fabrication.mjs';
 
@@ -6,9 +6,10 @@ const ink = '#101b22', steel = '#99abb0', paper = '#e3e3cc', slate = '#405661';
 const mint = '#55bdbd', blue = '#498dc1', amber = '#f1ae3e', copper = '#bc6749';
 const width = 336, height = 912, top = 48, pitch = 68;
 const jackets=[0xdf983a,0x398fab];
+const doors=['PSU  A+B','LEAF  48','AIR  RTN','FABRIC'];
 
 // The far side of the aisle needs relief at grazing angles, but not a
-// mesh per socket. Press three reusable doors and one square cooler grille.
+// mesh per socket. Press reusable doors and one square cooler grille.
 function press(c, seed) {
   const rand = seeded(seed);
   function rect(x,y,w,h,color) {
@@ -125,6 +126,28 @@ function press(c, seed) {
       }
     }
   }
+  function fabric(y,row) {
+    rect(46,y+5,244,56,'#162b39');
+    for(let k=0;k<8;k++) {
+      const x=49+k*30;
+      rect(x,y+9,28,43,'#466584');
+      rect(x+2,y+11,23,38,ink);
+      for(let j=0;j<5;j++)rect(x+4,y+14+j*6,19,2,'#35526b');
+      rect(x+4,y+46,8,3,blue);
+    }
+    rect(50,y+54,235,2,steel);
+    if(row===3||row===8) {
+      rect(47,y+8,240,44,'#2a3940');
+      vent(63,y+13,144,34);
+      tag(231,y+22);
+    } else {
+      for(const side of [-1,1]){
+        const n=rand()>.38?3:1;
+        for(let j=0;j<n;j++)lead(168+side*(16+j*30),y+31,
+          168+side*(132+5*j),43-9*j,[blue,mint,row%3?paper:amber][j]);
+      }
+    }
+  }
   function door(type) {
     rect(0,0,width,height,ink);
     for (const side of [-1,1]) {
@@ -150,11 +173,12 @@ function press(c, seed) {
       } else if (type===2) {
         vent(49,y+5,238,56);
         if (row%4===2) {
-          stamp(199,y+14,80,19,'FILTER',paper);
+          stamp(199,y+14,80,19,'FILTER '+(1+(row-2)/4),paper);
           lead(73,y+17,21,29,blue);
           lead(87,y+17,34,41,paper);
         }
-      } else if (type===1 && row!==5 && row<10) switchBank(y);
+      } else if(type===3) fabric(y,row);
+      else if (type===1 && row!==5 && row<10) switchBank(y);
       else supply(y);
     }
     for (const x of [1,323]) {
@@ -168,29 +192,166 @@ function press(c, seed) {
         if ((j+type)%3===0) tag(u+7,y+4);
       }
     }
-    stamp(23,8,175,31,['PSU  A+B','LEAF  48','AIR  RTN'][type]);
-    rect(224,16,59,13,[amber,mint,steel][type]);
+    stamp(23,8,175,31,doors[type]);
+    rect(224,16,59,13,[amber,mint,steel,blue][type]);
     tag(291,16);
     vent(19,872,298,32);
   }
   return {door,fan,rect,tag,vent,stamp,bolt};
 }
 
+// Keep the lit cores and their footprint together in a half-resolution
+// emission atlas. Mips then carry the little pools of colour down the aisle.
+function indicators() {
+  return painted((doors.length+1)*width/2,height/2,(c,w,h)=>{
+    c.fillStyle='#000';
+    c.fillRect(0,0,w,h);
+    c.scale(.5,.5);
+    c.globalCompositeOperation='lighter';
+    const rand=seeded(673);
+    function pilot(x,y,hue,reach) {
+      const glow=c.createRadialGradient(x,y,0,x,y,reach);
+      glow.addColorStop(0,hue+'ac');
+      glow.addColorStop(.28,hue+'59');
+      glow.addColorStop(1,hue+'00');
+      c.fillStyle=glow;
+      c.fillRect(x-reach,y-reach,reach*2,reach*2);
+      c.fillStyle=hue;
+      c.fillRect(x-3,y-2,7,4);
+    }
+    for(let type=0;type<doors.length;type++) {
+      for(let row=0;row<12;row++) {
+        const y=top+pitch*row;
+        if(type===3) {
+          if(row===3||row===8)continue;
+          for(let k=0;k<8;k++)if(rand()>.39)pilot(57+k*30,y+47,rand()>.17?'#287aff':'#70deff',29);
+        } else if(type===2) {
+          if(row%4===2)pilot(89,y+16,'#52e5dd',25);
+        } else if(type===1&&row!==5&&row<10) {
+          for(let k=0;k<12;k++)if(rand()>.66)pilot(60+k*19.5,y+43,rand()>.25?'#27b7e8':'#60efa5',21);
+        } else {
+          if(rand()>.33)pilot(63,y+45,'#39c9f0',20);
+          if(rand()>.74)pilot(273,y+45,'#fbb35f',16);
+        }
+      }
+      c.translate(width,0);
+    }
+  });
+}
+
+// The observation panels are sealed parts of the existing cabinets. Intersect
+// an eye ray with a second row behind the sheet, never opening the baked hull.
+// The same rays work from below the floor in the reflected camera.
+function sightGlass(fronts,glow,worn) {
+  const varyings='varying vec3 ray, site; varying vec2 halfPane;';
+  return new ShaderMaterial({
+    uniforms:{fronts:{value:fronts},glow:{value:glow},worn:{value:worn}},
+    vertexShader:varyings+`
+      void main() {
+        mat4 pane=modelMatrix*instanceMatrix;
+        vec4 p=pane*vec4(position,1.);
+        vec3 eye=p.xyz-cameraPosition;
+        ray=vec3(dot(eye,normalize(pane[0].xyz)),eye.y,-dot(eye,pane[2].xyz));
+        halfPane=.5*vec2(length(pane[0].xyz),length(pane[1].xyz));
+        site=vec3((2.*uv-1.)*halfPane,p.y);
+        gl_Position=projectionMatrix*viewMatrix*p;
+      }`,
+    fragmentShader:varyings+`
+      uniform sampler2D fronts, glow, worn;
+      vec3 brace(vec3 colour,float at,vec2 slope,vec3 hit) {
+        vec2 q=vec2(site.x,site.z)+slope*at;
+        float lip=min(halfPane.x-abs(q.x)-.11,2.245-q.y);
+        float aa=clamp(fwidth(lip),.002,.044);
+        float mask=(1.-smoothstep(-aa,aa,lip))*step(at,hit.z);
+        float steel=.36+.64*smoothstep(-.04,0.,lip);
+        vec3 tint=q.y<.35?vec3(.37,.173,.035):vec3(.068,.115,.16);
+        colour*=.58+.42*smoothstep(.0,.23,abs(hit.z-at));
+        return mix(colour,tint*steel*smoothstep(-.1,.19,q.y),mask);
+      }
+      void main() {
+        bool east=halfPane.x>1.5;
+        float depth=east?11.2:5.6;
+        vec3 span=vec3(halfPane.x-sign(ray.x)*site.x,ray.y>0.?2.4-site.z:site.z,depth);
+        vec3 reach=span/max(abs(ray),vec3(.00001));
+        vec3 start=vec3(site.x,site.z,0.);
+        vec3 p=start+min(min(reach.x,reach.y),reach.z)*ray;
+        bool side=reach.x<reach.z;
+        float slot=side?p.z/.8:round(2.5*halfPane.x)*(.5+.5*p.x/halfPane.x);
+        float bank=mod(floor(slot)+(side?(p.x>0.?3.:0.):2.),7.);
+        float door=bank<2.?3.:mod(bank-2.,4.);
+        float column=side&&p.x>0.?-slot:slot;
+        float u=fract(column);
+        // Derivatives of the continuous column keep the last few doors
+        // mip-filtered without sampling a whole atlas across a tile seam.
+        vec2 coord=vec2(column/${doors.length+1}.,p.y/2.31);
+        vec2 dx=dFdx(coord),dy=dFdy(coord);
+        vec2 tile=vec2((door+.005+u*.99)/${doors.length+1}.,clamp(coord.y,.003,.997));
+        vec2 floorDx=dFdx(p.xz),floorDy=dFdy(p.xz);
+        vec2 footprint=max(vec2(.004),abs(floorDx)+abs(floorDy));
+        float marks=texture2D(worn,site.xy*.46).r;
+        vec3 colour;
+        if(reach.y<min(reach.x,reach.z)){
+          float edge=halfPane.x-abs(p.x);
+          vec2 seams=.6*abs(fract(p.xz/.6+.5)-.5);
+          vec2 joint=(1.-smoothstep(vec2(0.),footprint,seams))*.004/footprint;
+          if(ray.y>0.) {
+            float tray=smoothstep(.06,.11,edge)*(1.-smoothstep(.46,.5,edge));
+            float rungs=1.-smoothstep(.018,.022+footprint.y,abs(mod(p.z,.25)-.125));
+            float rail=1.-smoothstep(.017,.043,abs(abs(edge-.28)-.21));
+            colour=vec3(.018,.033,.053)*(1.-max(joint.x,joint.y));
+            colour+=vec3(.092,.153,.21)*(rail+tray*rungs*.43);
+          } else {
+            float spill=exp(-2.6*edge)*(.48+.36*cos(7.854*p.z)+.16*cos(2.94*p.z));
+            float grime=textureGrad(worn,p.xz*.26,floorDx*.26,floorDy*.26).r;
+            colour=vec3(.09,.125,.158)*(1.-.54*max(joint.x,joint.y))*(.81+.38*grime);
+            colour+=spill*vec3(.04,.17,.57);
+            colour*=smoothstep(0.,.23,min(edge,depth-p.z));
+          }
+        } else {
+          vec3 face=textureGrad(fronts,tile,dx,dy).rgb;
+          vec3 leds=textureGrad(glow,tile,dx,dy).rgb;
+          float rail=1.-smoothstep(.014,.051,abs(u-.062));
+          float wash=.42+.58*smoothstep(.0,.22,min(u,1.-u));
+          colour=face*vec3(.54,.74,1.08)*wash+leds*vec3(.6,1.2,1.88);
+          colour+=rail*vec3(.044,.084,.128);
+          colour*=smoothstep(.01,.26,p.y)*(1.-smoothstep(2.06,2.41,p.y));
+          colour*=.57+.43*smoothstep(.0,.51,side?depth-p.z:halfPane.x-abs(p.x));
+          if(!side)colour*=.61;
+        }
+        if(!east)colour.gb=mix(colour.gb,colour.bg,.39);
+        vec2 slope=ray.xy/max(.003,ray.z);
+        colour=brace(colour,6.4,slope,p);
+        colour=brace(colour,2.4,slope,p);
+        vec2 border=halfPane-abs(site.xy);
+        float shade=smoothstep(0.,.11,min(border.x,border.y));
+        colour*=(.29+.71*shade)*(.55+.45*smoothstep(.0,.88,p.z))*(1.-.5*p.z/depth);
+        vec3 dir=normalize(ray);
+        float sheen=pow(1.-max(.0,dir.z),3.);
+        float skim=smoothstep(.04,.47,dir.y);
+        colour+=vec3(.036,.062,.076)*(.06+sheen+skim*(.54+.46*marks));
+        gl_FragColor=vec4(colour,1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
 // The last column holds the chiller grilles and serial plates. Merge stamps
 // per visibility group, so neither extra labels nor variants add draw calls.
-export function returnPanels() {
+export function returnPanels(worn=null) {
   const tiles = new Map();
-  const map=painted(4*width,height,(c,w,h)=>{
+  const margin=doors.length*width;
+  const map=painted(margin+width,height,(c,w,h)=>{
     function tile(id,x,y,dx,dy) {
       c.setTransform(1,0,0,1,x,y);
       tiles.set(id,[(x+1)/w,1-(y+dy-1)/h,(dx-2)/w,(dy-2)/h]);
     }
-    for (let i=0;i<3;i++) {
+    for (let i=0;i<doors.length;i++) {
       tile(i,width*i,0,width,height);
       press(c,182+i).door(i);
     }
     const {fan,rect,tag,vent,stamp,bolt}=press(c,309);
-    tile('fan',width*3+8,8,320,320);
+    tile('fan',margin+8,8,320,320);
     rect(0,0,320,320,'#27343d');
     fan(160,160,147);
     for (let y=10;y<315;y+=11) {
@@ -199,17 +360,37 @@ export function returnPanels() {
     }
     for (const x of [16,304]) for (const y of [16,304]) bolt(x,y);
     tag(268,281);
-    tile('vent',width*3+8,336,320,192);
-    vent(0,0,320,192);
+    tile('vent',margin+8,336,152,192);
+    vent(0,0,152,192);
+    tile('log',margin+170,336,154,192);
+    rect(0,0,154,192,'#c4bda7');
+    rect(3,2,148,181,'#e7e3cf');
+    stamp(7,8,140,23,'FILTER LOG');
+    for(let i=0;i<5;i++){
+      rect(17,46+i*22,114,2,'#819091');
+      rect(17,49+i*22,8,8,slate);
+      rect(33,51+i*22,i%2?64:46,3,'#728384');
+      if(i===4)continue;
+      c.beginPath();
+      c.moveTo(102,53+i*22);
+      c.lineTo(110+i,58+i*22);
+      c.lineTo(123-i,40+i*22);
+      c.lineWidth=3;
+      c.strokeStyle='#224a78';
+      c.stroke();
+    }
+    tag(17,161);
     for (let i=0;i<24;i++) {
       const exhaust=i<16;
       const n=exhaust ? i+1 : 2+(i-16)*3;
       const id=(exhaust ? 'B' : 'C')+String(n).padStart(2,'0');
-      tile(id,width*3+4+(i%2)*168,546+Math.floor(i/2)*30,160,27);
+      tile(id,margin+4+(i%2)*168,546+Math.floor(i/2)*30,160,27);
       stamp(0,0,160,27,id+(exhaust ? ' / EXHAUST' : ' / NORTH'));
     }
   });
-  const material=new MeshStandardMaterial({map,roughness:.54,metalness:.25});
+  const glow=indicators();
+  const material=new MeshStandardMaterial({map,roughness:.54,metalness:.25,
+    emissiveMap:glow,emissive:0xffffff,emissiveIntensity:.87});
   const faces=[];
   function face(id,x,y,z,w,h,angle=Math.PI) {
     const [u,v,du,dv]=tiles.get(id);
@@ -226,7 +407,7 @@ export function returnPanels() {
     group.add(mesh);
     faces.length=0;
   }
-  return {face,mount};
+  return {face,mount,glass:sightGlass(map,glow,worn)};
 }
 
 // Visible bundle exits share the pitch and socket centres on the stamp.

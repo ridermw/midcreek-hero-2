@@ -88,10 +88,10 @@ function luminaires(scene, compact, illumination) {
       lamp.intensity=clamp(1.15*length+.3,1.8,5.35);
     } else lamp.intensity=0;
     illumination.value.x=intensity;
-    ambient.intensity+=(.19*intensity-ambient.intensity)*easing;
-    key.intensity+=(.67*intensity-key.intensity)*easing;
-    scene.environmentIntensity+=(.54*intensity-scene.environmentIntensity)*easing;
-    returnLight.intensity+=(.52*base*(1-.46*scan)-returnLight.intensity)*easing;
+    ambient.intensity+=(.127*intensity-ambient.intensity)*easing;
+    key.intensity+=(.475*intensity-key.intensity)*easing;
+    scene.environmentIntensity+=(.48*intensity-scene.environmentIntensity)*easing;
+    returnLight.intensity+=(.36*base*(1-.46*scan)-returnLight.intensity)*easing;
     fault.position.set(x,height[job.type],fire?.68:.53);
     fault.distance=fire?6.8:4.5;
     fault.color.setHex(colors[job.type]);
@@ -249,7 +249,7 @@ export async function createStage(canvas,map,marker,context) {
   renderer.toneMappingExposure=1.06;
   const scene=new Scene();
   scene.background=new Color(0x535f65);
-  scene.fog=new FogExp2(0x7d919d,.017);
+  scene.fog=new FogExp2(0xadb6ac,.013);
   // Prefiltering the probe in Three requires renderable half-float targets.
   // The baked hall irradiance and local fittings don't need that extension.
   if(renderer.extensions.has('EXT_color_buffer_float')) {

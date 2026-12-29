@@ -312,7 +312,10 @@ function burnish(kind, w, h, stock, depth) {
       normal[2*i+1] = 128 + ny*k;
       const ao = Math.max(2, 15.5 - cavity*1.6);
       const rough = Math.min(15, Math.max(3, (stamp >>> 28) + .5 + grain + brush*2 + score*metal*.2 + (cavity - edge)*.51));
-      orm[i] = (ao << 12) | (rough << 8) | (metal << 4) | 15;
+      // The otherwise unused low nibble carries open area. Mip filtering
+      // integrates the holes at a distance instead of making the grille blink.
+      const open = stamp === (dark>>>0) && z < -1.35 && z > -2.8 ? 15 : 0;
+      orm[i] = (ao << 12) | (rough << 8) | (metal << 4) | open;
       const gain = 1 + edge*.049 - cavity*.047;
       const wear = grain*7 + (brush*1.4 + score)*metal;
       albedo[4*i] = ((stamp >> 16) & 255)*gain + wear;
