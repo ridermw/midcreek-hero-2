@@ -329,6 +329,7 @@ export function raisedFloor(scene, renderer, worn, compact) {
       layers.enable(4);
       layers.enable(5);
       layers.enable(6);
+      layers.enable(7);
       try { refresh.apply(floor,args); } finally { layers.mask=mask; }
       dirty = false;
     }

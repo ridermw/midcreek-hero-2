@@ -327,3 +327,22 @@ test('a slow replay interpolates the lead root and both planted feet without mut
   assert.equal(first.servicePose[1],1);
   assert.equal(s.partner.servicePose[1],.8);
 });
+
+test('crew and lead cameras only appear on a two-person recording, never on the next solo take',()=>{
+  const s=follow(),r=flightRecorder();
+  const walkAngles=n=>{
+    const seen=[];
+    for(let i=0;i<n;i++){
+      r.camera();
+      seen.push(r.sample().state.replayAngle);
+    }
+    return seen;
+  };
+  r.remember(s,1);
+  r.open(false);
+  assert.deepEqual(walkAngles(7),[1,2,3,4,5,6,0]);
+  const solo=createCascade(true);
+  r.remember(solo,0);
+  r.open(false);
+  assert.deepEqual(walkAngles(5),[1,2,3,4,0]);
+});

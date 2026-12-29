@@ -8,6 +8,7 @@ import { controlPoint } from '../game/visor.mjs';
 import { arrive, createShift, incident } from '../game/shift.mjs';
 import { enableHero } from '../game/hero.mjs';
 import { clearHall } from '../game/patrol.mjs';
+import { createCascade } from '../game/cascade.mjs';
 
 const zooms = [.8, 1, 1.6];
 const rackX = bay => (bay + .5) * .8;
@@ -142,6 +143,66 @@ test('trackside does not back into a cabinet and fill the shot with the helmet',
     for(const y of [.08,1.83]){
       const [u,v,d]=lens.project(x,y,z);
       assert.ok(u>60&&u<1380&&v>10&&v<890&&Math.abs(d)<1);
+    }
+  }
+});
+
+test('a service close-up keeps the union, gauge and wet contact on screen when scrubbing from either direction',()=>{
+  const s=createShift(),job=incident(s);
+  enableHero(s,job);
+  for(const [clientWidth,clientHeight] of [[1440,900],[390,844],[667,375]]) {
+    const lens=createLens({clientWidth,clientHeight});
+    Object.assign(s,{replaying:true,frozen:true,replayAngle:4,player:job.target});
+    const contact={x:.312,y:.302,z:.537};
+    let eye;
+    for(const work of [false,true,false]) {
+      s.phase=work?'work':'walk';
+      s.hero.free=!work;
+      s.wash=work?null:{strike:contact,bay:0};
+      lens.follow(s,job,work?2:1,0);
+      assert.ok(lens.camera.position.z>.3&&lens.camera.position.z<1.9);
+      const points=work?[[.4,.63,.265],[.58,.731,.204]]:[[.4,.46,.21],[contact.x,contact.y,contact.z]];
+      for(const point of points) {
+        const [x,y,z]=lens.project(...point);
+        assert.ok(x>.05*clientWidth&&x<.95*clientWidth&&y>.06*clientHeight&&y<.82*clientHeight&&Math.abs(z)<1);
+      }
+      if(!work){
+        if(eye)assert.ok(lens.camera.position.distanceTo(eye)<1e-6);
+        eye=lens.camera.position.clone();
+      }
+    }
+  }
+});
+
+test('both performers stay framed in a crew shot and only the correct helmet is hidden on a switch',()=>{
+  for(const [clientWidth,clientHeight] of [[1440,900],[390,844],[667,375]]){
+    const s=createCascade(false);
+    s.partner={player:50,lane:64,phase:'repair',step:0,hero:{free:false},ponytail:true};
+    s.index=2;
+    const job=incident(s),lens=createLens({clientWidth,clientHeight});
+    const head=new Vector3(2.43,1.66,.58),lead=new Vector3(.764,1.08,.557);
+    Object.assign(s,{phase:'work',player:job.target,replaying:true,frozen:true,replayAngle:5});
+    s.hero.free=false;
+    for(const [x,z] of [[2.43,.58],[-2.37,.58],[4.51,1.07]]){
+      s.player=x*60;
+      s.lane=z*60;
+      lens.follow(s,job,2,0,head,lead);
+      for(const v of [[x,1.7,z],[x,.12,z],[.83,.11,.58],[.83,1.18,.58]]){
+        const [u,w,d]=lens.project(...v);
+        assert.ok(u>0&&u<clientWidth&&w>0&&w<clientHeight&&Math.abs(d)<1,'missed '+v);
+      }
+    }
+    s.player=job.target;
+    for(const i of [6,3,5,6]){
+      s.replayAngle=i;
+      lens.follow(s,job,3,0,head,lead);
+      assert.equal(lens.camera.layers.isEnabled(5),i!==3);
+      assert.equal(lens.camera.layers.isEnabled(7),i!==6);
+      if(i===6){
+        assert.ok(lens.camera.position.distanceTo(lead)<.04);
+        const [x,y]=lens.project(.4,.63,.265);
+        assert.ok(x>.2*clientWidth&&x<.8*clientWidth&&y>.2*clientHeight&&y<.8*clientHeight);
+      }
     }
   }
 });

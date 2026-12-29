@@ -1,13 +1,15 @@
 import { MathUtils, PerspectiveCamera, Vector3 } from 'three';
 import { clearHall, patrolView } from './patrol.mjs';
-import { createVisor, usesVisor } from './visor.mjs';
+import { controlPoint, createVisor, usesVisor } from './visor.mjs';
+import { operatorPosition } from './hero.mjs';
 
 const mix = MathUtils.lerp;
 const limit = MathUtils.clamp;
 const sin = Math.sin;
 
 export function inAisle(state) {
-  return state.hero?.free&&!state.patrol&&state.station==null&&state.inspect==null&&state.replayAngle!==2;
+  return state.hero?.free&&!state.patrol&&state.station==null&&state.inspect==null&&
+    state.replayAngle!==2&&!(state.replayAngle>=4);
 }
 
 // Long lens for dispatch. During the approach the camera descends into the
@@ -77,6 +79,74 @@ export function createLens(canvas) {
     camera.lookAt(x,.94,z);
     const distance=Math.hypot(u-x,w-z);
     camera.fov=2*Math.atan((narrow?1.46:1.19)/Math.max(1.5,distance))*180/Math.PI;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    return false;
+  }
+
+  // A scrub can arrive from either direction. These lenses are solved
+  // from the recorded pose alone, without running a spring through a cut.
+  function frameAt(x,y,z,fov) {
+    camera.position.set(x,y,z);
+    camera.fov=fov;
+    camera.lookAt(target);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    return false;
+  }
+
+  function detail(state,job) {
+    if(!state.hero||state.inspect!=null||state.station!=null)return trackside(state);
+    const x=state.player/60,z=state.lane/60;
+    const narrow=camera.aspect<.85;
+    if(state.phase==='repair'||state.phase==='work'){
+      controlPoint(target,state,job);
+      const valve=job.type==='coolant';
+      if(valve)target.set(job.bay*.8+.435,.54,.295);
+      const room=narrow?Math.min(2,.9/camera.aspect):1;
+      const power=job.type==='power';
+      const dx=job.type==='fire'?.43:power?-.33:-.49;
+      return frameAt(target.x+dx*room,target.y+(valve?.115:power?.53:.34)*room,
+        target.z+(valve?.52:power?.55:.68)*room,narrow?59:valve?49:43);
+    }
+    if(job.type==='coolant'&&state.phase!=='listen'&&z>.3&&Math.abs(job.bay*.8+.4-x)<1.05&&!state.hero.pushing) {
+      const pipe=job.bay*.8+.4;
+      target.set(pipe-.078,.328,.46);
+      return frameAt(pipe-(narrow?1.07:.79),.267,narrow?1.36:1.07,narrow?58:44);
+    }
+    if(state.hero.pushing) {
+      const {cartX,cartZ,cartYaw}=state.hero;
+      const sign=(cartZ>1.9?1:-1)*(sin(cartYaw)>=0?1:-1);
+      target.set(mix(cartX,x,.5),.98,mix(cartZ,z,.5));
+      return frameAt(limit(target.x+1.16*Math.cos(cartYaw)*sign,-6.49,8.78),1.32,
+        limit(target.z-1.16*sin(cartYaw)*sign,.6,3.22),narrow?78:62);
+    }
+    if(z<.72||z>2.49||state.phase==='listen')return trackside(state);
+    target.set(x,.385,z);
+    return frameAt(x+(x< -4.5?1.13:-1.13),.2,Math.min(3.1,z+.73),narrow?65:45);
+  }
+
+  function together(state) {
+    const [x,z]=operatorPosition(state),[u,v]=operatorPosition(state.partner);
+    const span=Math.abs(x-u),depth=Math.abs(z-v);
+    const distance=Math.max(2.35+.54*depth,(span+1.23)/camera.aspect+.5*depth);
+    const high=MathUtils.smoothstep(distance,2.4,6.7);
+    target.set((x+u)*.5,.88,(z+v)*.5);
+    const elevation=.14+.65*high;
+    return frameAt(target.x,target.y+sin(elevation)*distance,
+      target.z+Math.cos(elevation)*distance,55);
+  }
+
+  function leadView(state,eye) {
+    const p=state.partner;
+    camera.layers.disable(7);
+    camera.position.copy(eye);
+    if(p.hero.free)camera.rotation.set(p.hero.pitch,-p.hero.yaw,0,'YXZ');
+    else {
+      target.set(.4,p.step?.46:.61,.245);
+      camera.lookAt(target);
+    }
+    camera.fov=camera.aspect<.85?92:70;
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
     return false;
@@ -161,7 +231,7 @@ export function createLens(canvas) {
 
   // Free look and the close service shot have different pivots. Carry
   // the last physical lens through that handoff, not through a mode cut.
-  function follow(state,job,seconds,dt,head) {
+  function follow(state,job,seconds,dt,head,leadEye) {
     if(state.replaying)resume??=holdLens();
     else if(resume){
       resume();
@@ -171,6 +241,7 @@ export function createLens(canvas) {
     const visorView=usesVisor(state);
     const tending=state.phase==='repair'||state.phase==='work';
     const recorded=state.lensPose;
+    camera.layers.enable(7);
     if(state.replaying&&!state.replayAngle&&recorded&&recorded[8]===camera.aspect) {
       camera.position.fromArray(recorded);
       camera.quaternion.fromArray(recorded,3).normalize();
@@ -187,6 +258,16 @@ export function createLens(canvas) {
         handoff={eye:camera.position.clone(),rotation:camera.quaternion.clone(),fov:camera.fov,start:seconds-dt};
       }
       operator=pilot?{hero:state.hero,tending,visor:visorView}:null;
+    }
+    if(state.replaying&&state.replayAngle>=4) {
+      cut=null;
+      onFloor=watchLevel=false;
+      yaw=boom=undefined;
+      camera.layers.enable(5);
+      visor.reset();
+      if(state.replayAngle===6&&state.partner&&leadEye)return leadView(state,leadEye);
+      if(state.replayAngle===5&&state.partner)return together(state);
+      return detail(state,job);
     }
     const moving=compose(state,job,seconds,dt,head);
     if(!state.replaying&&handoff) {

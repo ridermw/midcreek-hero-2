@@ -377,10 +377,20 @@ class Parts {
   }
 }
 
+// Share only rigid geometry across the two crews. The meshes and their
+// gaze and wetness uniforms stay separate, as do all deforming buffers.
+const faceForms = [p=>face(p,false),p=>face(p,true)];
+const stock = new Map([belt,boot,eyePanel,helmet,driver,...faceForms].map(build=>[build,null]));
+
 function part(parent,name,build,cast=true,material=surface) {
-  const parts = new Parts();
-  build(parts);
-  const mesh = new T.Mesh(mergeGeometries(parts.pieces),material);
+  let geometry=stock.get(build);
+  if(!geometry) {
+    const parts = new Parts();
+    build(parts);
+    geometry=mergeGeometries(parts.pieces);
+    if(stock.has(build))stock.set(build,geometry);
+  }
+  const mesh = new T.Mesh(geometry,material);
   mesh.name = name;
   mesh.castShadow = cast;
   mesh.receiveShadow = !material.transparent;
@@ -959,6 +969,43 @@ const lensEdge = [
 ];
 const lensAt = (s,x,y) => [s*x,y,.11-5.2*x*x+.12*y];
 
+function safetyGlass() {
+  const glass=new T.MeshStandardMaterial({vertexColors:true,transparent:true,
+    opacity:.083,roughness:.085,depthWrite:false});
+  glass.onBeforeCompile=shader=>{
+    const optics='varying vec4 lensPoint; varying vec3 lensRay;\n';
+    shader.vertexShader=optics+shader.vertexShader.replace('#include <project_vertex>',`
+      #include <project_vertex>
+      lensPoint=vec4(position,uv.y);
+      vec3 ray=reflect(normalize(mvPosition.xyz),normalize(transformedNormal));
+      lensRay=inverse(mat3(modelViewMatrix))*ray;
+    `);
+    shader.fragmentShader=optics+shader.fragmentShader.replace('#include <roughnessmap_fragment>',`
+      #include <roughnessmap_fragment>
+      // A partial wipe near the lower outside corner, filtered before it shimmers.
+      float x=abs(lensPoint.x)-.052;
+      float wipe=lensPoint.y+.015+.002*sign(lensPoint.x)+x*(.32+13.*x);
+      float streak=sin(2200.*wipe+.8*sin(310.*x))*(1.-smoothstep(.0004,.0015,fwidth(wipe)));
+      float film=(1.-smoothstep(.002,.009,abs(wipe)))*(1.-smoothstep(.007,.024,abs(x)))*(.6+.28*streak);
+      roughnessFactor+=.19*film;
+    `).replace('#include <opaque_fragment>',`
+      // Test the reflection against the underside of the hard hat in skull space.
+      vec2 hit=lensPoint.xz+lensRay.xz*((.024-lensPoint.y)/max(.001,lensRay.y));
+      float brim=1.-smoothstep(.94,1.04,length((hit-vec2(0.,.009))/vec2(.123,.146)));
+      float edge=1.-smoothstep(.015,.083,min(lensPoint.w,1.-lensPoint.w));
+      float grazing=pow(1.-saturate(dot(geometryNormal,geometryViewDir)),4.);
+      diffuseColor.a+=.36*grazing+.21*edge+.09*film;
+      // Keep the hall reflections independent of the clear lens tint.
+      vec3 gleam=1.55*totalSpecular;
+      gleam/=1.+gleam*mix(13.,5.,edge);
+      outgoingLight=totalDiffuse*(.45+.3*film+.34*edge)+
+        mix(gleam,totalDiffuse*vec3(.017,.039,.072),brim)/diffuseColor.a;
+      #include <opaque_fragment>
+    `);
+  };
+  return glass;
+}
+
 function helmet(p) {
   const blue = enamel(0x1767b8), rim = enamel(0x0d3d71), rib = enamel(0x237ad0);
   p.shell(blue,[[.034,.117,.128,-.006],[.057,.114,.125,-.007],
@@ -1207,7 +1254,7 @@ function head(parent) {
   pivot.position.copy(visorSeat);
   const frame=group(pivot,'Skull');
   frame.position.copy(visorSeat).negate();
-  const faces = [false,true].map(jo => part(frame,jo?'Jo':'Max',p=>face(p,jo)));
+  const faces = faceForms.map((build,i)=>part(frame,i?'Jo':'Max',build));
   const eyeSurface=surface.clone();
   eyeSurface.onBeforeCompile=surface.onBeforeCompile;
   const regard=v();
@@ -1217,10 +1264,13 @@ function head(parent) {
   part(frame,'Safety glasses',p=>{
     for (const s of sides) {
       const lens=s<0?lensEdge.slice().reverse():lensEdge;
-      p.panel(0x91cde3,[0,.5,1].map(t=>lens.map(([x,top,base])=>lensAt(s,x,lerp(base,top,t)))));
+      p.panel(0x91cde3,samples(7,i=>lens.map(([x,top,base])=>{
+        const t=i/6, y=lerp(base,top,t), point=lensAt(s,x,y);
+        point[2]+=7*(top-y)*(y-base); // Bow the lens without moving either rim.
+        return [...point,1,t];
+      })));
     }
-  },false,new T.MeshStandardMaterial({vertexColors:true,transparent:true,
-    opacity:.19,roughness:.16,metalness:.27,depthWrite:false}));
+  },false,safetyGlass());
   part(frame,'Hard hat and hearing protection',helmet);
   return {node,faces,...hair(frame,node,pivot,regard),pivot,regard};
 }
@@ -2418,12 +2468,11 @@ export function createRig(scene,recorded=false) {
   const {root,pelvis,torso,head,legs,arms,tools} = technician(scene);
   const visor=v();
   if(recorded)root.name='Relay lead';
-  else {
-    head.node.traverse(node=>node.layers.set(5));
-    torso.layers.set(5);
-    for (const limb of arms) limb.upper.layers.set(5);
-    torso.getObjectByName('Neck').layers.set(5);
-  }
+  const bodyLayer=recorded?7:5;
+  head.node.traverse(node=>node.layers.set(bodyLayer));
+  torso.layers.set(bodyLayer);
+  for (const limb of arms) limb.upper.layers.set(bodyLayer);
+  torso.getObjectByName('Neck').layers.set(bodyLayer);
   const trolley = recorded?{wheels:[]}:cart(scene);
   const kit = recorded?{visible:false}:part(root,'Service case',fieldKit);
   const contact = shade(scene,recorded);

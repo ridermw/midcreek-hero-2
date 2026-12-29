@@ -80,12 +80,16 @@ function luminaires(scene, compact, illumination) {
     const intensity=base*(1-.57*scan)*(state.patrol ? .75 : 1);
     const easing=state.reduced||state.replaying?1:1-Math.exp(-dt*8);
     const x=job.bay*.8+.4;
-    if(state.patrol?.lamp||inAisle(state)&&state.hero.lamp) {
+    if(state.patrol?.lamp||state.hero?.free&&state.hero.lamp&&state.station==null&&state.inspect==null&&!state.patrol) {
       const length=listening?3.7:state.soundDistance??2;
       lamp.position.copy(camera.position);
-      if(!state.patrol&&!usesVisor(state))lamp.position.set(state.player/60,1.63,state.lane/60);
+      if(!state.patrol) {
+        const {yaw,pitch}=state.hero;
+        lamp.position.set(state.player/60,state.ponytail?1.6:1.71,state.lane/60);
+        direction.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
+      } else camera.getWorldDirection(direction);
       lamp.position.y+=.07;
-      lamp.target.position.copy(lamp.position).add(camera.getWorldDirection(direction));
+      lamp.target.position.copy(lamp.position).add(direction);
       lamp.intensity=clamp(1.15*length+.3,1.8,5.35);
     } else lamp.intensity=0;
     illumination.value.x=intensity;
@@ -430,10 +434,11 @@ export async function createStage(canvas,map,marker,context) {
       lead.update(frame,task,at,0);
       leadTracks.update(frame,task,at,0);
     }
-    const moving=lens.follow(state,job,time,cameraDt,crew.visor);
+    const moving=lens.follow(state,job,time,cameraDt,crew.visor,lead.visor);
     const eye=Boolean(state.patrol)&&!lens.transitioning();
     const direct=inAisle(state);
-    const interior=eye||direct||usesVisor(state)||lens.watchLevel();
+    const interior=eye||direct||usesVisor(state)||lens.watchLevel()||state.replayAngle===4||state.replayAngle===6;
+    const twoShot=state.replayAngle===5;
     const ceilingVisible=interior||state.replayAngle===1&&station==null;
     if(ceilingVisible)lens.camera.layers.enable(2);
     else lens.camera.layers.disable(2);
@@ -443,11 +448,11 @@ export async function createStage(canvas,map,marker,context) {
     if(!state.replaying&&!reduced&&((direct?state.speed>.01:phase==='walk')||phase==='work'||state.storm?.remaining>0||state.patrol?.speed>.1))adapt(dt);
     mainRow.visible=station==null;
     hall.visible=mainRow.visible&&!search;
-    exhaust.visible=Boolean(state.patrol||direct);
+    exhaust.visible=Boolean(state.patrol||direct||state.replayAngle===4||state.replayAngle===6);
     damage.visible=!circuit;
-    foreground.visible=interior||!lens.transitioning()&&station==null && lens.camera.position.y>2.26 && !(job.type==='fire'&&
+    foreground.visible=interior||!twoShot&&!lens.transitioning()&&station==null && lens.camera.position.y>2.26 && !(job.type==='fire'&&
       (phase==='repair'||phase==='work'));
-    otherAisles.visible=interior||!lens.transitioning()&&station==null && lens.camera.position.y>3.84 &&
+    otherAisles.visible=interior||!twoShot&&!lens.transitioning()&&station==null && lens.camera.position.y>3.84 &&
       !(inspect!=null||phase==='repair'||phase==='work'||phase==='walk');
     const scan=scanner(state,job,time,dt);
     lights(state,job,time,dt,restored,scan,circuit,lens.camera);

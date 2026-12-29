@@ -233,7 +233,11 @@ export function flightRecorder() {
     get speed(){return speed},
     get cursor(){return cursor},
     get angle(){return angle},
-    camera(){angle=(angle+1)%cameras.length},
+    camera(){
+      const latest=count&&read(count-1);
+      const views=latest?.partner?cameras.length:latest?.hero?5:4;
+      angle=(angle+1)%views;
+    },
     cycle(){speed=speed===.25?.5:speed===.5?1:.25},
     seek(t){cursor=clamp(t,0,duration());playing=false},
     play(){
@@ -247,7 +251,7 @@ export function flightRecorder() {
   };
 }
 
-const cameras=['Follow','Trackside','Cutaway','Visor'];
+const cameras=['Follow','Trackside','Cutaway','Visor','Detail','Crew','Lead cam'];
 export function attachReview(el, recorder, request, back) {
   const scrub=el('scrub');
   const play=el('play');
@@ -260,10 +264,14 @@ export function attachReview(el, recorder, request, back) {
     play.disabled=duration<.015;
     rate.textContent=recorder.speed+'×';
     lens.textContent=cameras[recorder.angle];
-    const label=job?(job.storm?'WATCH':job.grid?'ISLAND':job.rack):'REPLAY';
+    const label=recorder.angle===6?'B07':job?(job.storm?'WATCH':job.grid?'ISLAND':job.rack):'REPLAY';
     marker.textContent=label+'  −'+Math.max(0,duration-recorder.cursor).toFixed(1)+' s';
-    scrub.max=duration;
-    scrub.value=recorder.cursor;
+    // The real last frame rarely falls on an exact slider step. Round
+    // the track outwards so dragging to the end reaches that same frame.
+    const step=Number(scrub.step);
+    const end=Math.ceil(duration/step)*step;
+    scrub.max=end;
+    scrub.value=recorder.cursor===duration?end:recorder.cursor;
     scrub.setAttribute('aria-valuetext',marker.textContent);
   }
   scrub.oninput=()=>{recorder.seek(Number(scrub.value));request()};
