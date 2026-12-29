@@ -23,6 +23,7 @@ function sameScene(a,b) {
   for(const key of cuts)if(a[key]!==b[key])return false;
   if(a.echo!==b.echo||a.hero?.hit!==b.hero?.hit)return false;
   if(a.wash?.strike?.id!==b.wash?.strike?.id)return false;
+  if(a.plant?.teeth!==b.plant?.teeth)return false;
   if(a.partner?.event!==b.partner?.event||a.partner?.phase!==b.partner?.phase||
      a.partner?.step!==b.partner?.step||a.partner?.attempted!==b.partner?.attempted)return false;
   if(a.plant?.shed!==b.plant?.shed||a.plant?.alert!==b.plant?.alert||a.plant?.untimed!==b.plant?.untimed)return false;

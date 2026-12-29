@@ -8,7 +8,8 @@ import { createPlume, fireOutput } from './plume.mjs';
 import { bank, createRippleReader, createRipples } from './ripples.mjs';
 import { createJet } from './jet.mjs';
 import { jetContacts } from './deflection.mjs';
-import { sites } from './cascade.mjs';
+import { pumpSpeed, sites } from './cascade.mjs';
+import { valveStroke } from './drive.mjs';
 import { shoreline } from './spill.mjs';
 
 const tau = Math.PI * 2;
@@ -604,15 +605,15 @@ function coolant(parent, kit) {
       previous=drip=-1;
       hits=Object.freeze([]);
     }
-    const close = ramp(.18, .74, a);
+    const {closed:close}=valveStroke(a);
     const fit = ramp(.22, .74, b);
-    wheel.rotation.z = .49 - tau * 1.23 * close;
-    const head=state.plant?.trip?0:bar;
-    gauge.rotation.z = pressureAngle(head * (1-close));
+    wheel.rotation.z = .49 - 4.64*close;
+    const head=bar*pumpSpeed(state.plant)**2;
+    gauge.rotation.z = pressureAngle(head * (1-close)**2);
     seal.position.z = .181 + (alternate ? .023 : .122) * (1 - fit);
     seal.rotation.y = (alternate ? -.59 : 1.2) * (1 - fit);
     seal.rotation.z = alternate ? -.18*(1-fit) : 0;
-    const pressure = (1 - ramp(.26, .83, a)) * (state.plant?1:1 + .17 * strain) * sqrt(head/2.8);
+    const pressure = (1-close) * (state.plant?1:1 + .17 * strain) * sqrt(head/2.8);
     const impact=jet.update(t,pressure,state,bay);
     if(!state.reduced&&!archive&&(pressure>.02||impact.speed>.02||state.wash?.bay===bay))
       kit.wash.collect(state,t,dt,bay,x,jet,impact);

@@ -96,6 +96,40 @@ test('a trip before a recorded action preempts the partner and freezes both oper
   assert.equal(s.plant.time,time);
 });
 
+test('the partner closes each real valve tooth on the recorded clock but drains at the current pump speed',()=>{
+  const a=createCascade(true,()=>.4);
+  startRun(a);
+  startRelay(a);
+  recordLead(a);
+  advanceCascade(a,2);
+  arrive(a);
+  a.hero.free=false;
+  respond(a,incident(a).solution);
+  advanceTool(a,.5,1);
+  recordLead(a);
+  advanceCascade(a,4);
+  advanceTool(a,1,1);
+  finishOperation(a);
+  respond(a,incident(a).solution);
+  advanceTool(a,1,1);
+  finishOperation(a);
+  const b=handOver(a);
+  startPartner(b);
+  advanceRelay(b,5);
+  const water=b.plant.water;
+  advanceRelay(b,2);
+  assert.ok(Math.abs(water-b.plant.water-b.plant.leakRate)<1e-7);
+  assert.equal(b.plant.sites[0].step,0);
+  advanceRelay(b,3);
+  assert.ok(Math.abs(b.plant.water-a.plant.water)<1e-7);
+  const c=handOver(a);
+  startPartner(c);
+  switchLoad(c);
+  advanceRelay(c,10);
+  assert.ok(c.plant.water>b.plant.water&&c.plant.water<100);
+  assert.equal(c.plant.isolatedAt,b.plant.isolatedAt);
+});
+
 test('the replay timeline includes both technicians but seeking never rewinds the live work order',()=>{
   const s=follow(), recorder=flightRecorder();
   recorder.remember(s,0);

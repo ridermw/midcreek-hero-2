@@ -1,5 +1,6 @@
 import { createShift, incident, arrive } from './shift.mjs';
 import { enableHero, stopHero } from './hero.mjs';
+import { valveStops } from './drive.mjs';
 
 const memory=['step','jobErrors','locked','traced','surveyed','precision','attempted','prepared','hint'];
 
@@ -20,7 +21,7 @@ export function createCascade(ponytail,random=Math.random) {
   sample.extra='Flow '+flow+' L/min';
   sample.caption=[sample.channel+' '+sample.reading,sample.reference,sample.extra].join(' · ');
   state.plant={sites:jobs.map(()=>remember(state)),time:0,charge:100,low:100,water:100,temp:27,
-    deficit:0,shed:false,trip:'',load:.76,peak:27,alert:0,leakRate:100*flow/(12*60)};
+    deficit:0,shed:false,trip:'',load:.76,peak:27,alert:0,teeth:0,leakRate:100*flow/(12*60)};
   return state;
 }
 
@@ -33,7 +34,7 @@ export function startRun(state,untimed=false) {
 
 export function switchLoad(state) {
   const p=state.plant;
-  if(!p||!['walk','repair','hold'].includes(state.phase))return false;
+  if(!p||!['walk','repair','work','hold'].includes(state.phase))return false;
   p.shed=!p.shed;
   updateLoad(p);
   return true;
@@ -53,11 +54,28 @@ export function travelCost(state,metres) {
   if(state.plant.untimed)advanceCascade(state,metres/1.5);
 }
 
-// A setpoint stroke costs 2.5 plant seconds. Charge it as the tool moves
-// so that the other technician moves too, not all at once on release.
-export function advanceTool(state,progress) {
-  if(state.plant.untimed)advanceCascade(state,2.5*(progress-state.progress));
-  if(!state.plant.trip)state.progress=progress;
+function catchTooth(p) {
+  if(++p.teeth===valveStops.length)p.isolatedAt=p.time;
+  p.alert=severity(p,outlook(p));
+}
+
+// Split a long frame or a whole reduced-motion command at actual contact
+// times. A hand parked between ratchet teeth holds the last seated flow.
+export function advanceTool(state,progress,dt=0) {
+  if(state.phase!=='work')return;
+  const p=state.plant,from=p.time,stroke=progress-state.progress;
+  const seconds=p.untimed?2.5*stroke:dt;
+  if(state.index===0&&!state.step&&stroke>0) {
+    while(valveStops[p.teeth]<=progress) {
+      const fraction=(valveStops[p.teeth]-state.progress)/stroke;
+      advanceCascade(state,from+seconds*fraction-p.time);
+      if(p.trip)return;
+      catchTooth(p);
+      if(p.role==='lead')state.leadTape.strokes.push(p.time);
+    }
+  }
+  advanceCascade(state,from+seconds-p.time);
+  if(!p.trip)state.progress=progress;
 }
 
 export function scorecard(state) {
@@ -84,11 +102,21 @@ export function serviceLevel(plant) {
   return Math.round(100*(plant.time?1-plant.deficit/plant.time:plant.load));
 }
 
+// The variable-speed pump backs off with the curtailed load. Flow follows
+// shaft speed; the pressure needle and jet use the square of this ratio.
+export function pumpSpeed(plant) {
+  return plant?.trip?0:plant?.shed?.78:1;
+}
+
+export function leakage(p) {
+  return p.sites[0].step?0:p.leakRate*pumpSpeed(p)*(1-p.teeth/valveStops.length);
+}
+
 export function loopFlow(plant) {
   const loop=plant.sites[0];
   if(plant.trip||!plant.water)return 0;
-  if(loop.done)return .87;
-  return loop.step?.16:.4*plant.leakRate/2;
+  if(loop.done)return .87*pumpSpeed(plant);
+  return loop.step?.16:.16+(.4*plant.leakRate/2-.16)*leakage(plant)/plant.leakRate;
 }
 
 function trip(state,reason) {
@@ -106,8 +134,8 @@ function trip(state,reason) {
 // further action. An interrupted task retains only completed detents.
 export function outlook(p) {
   const [loop,fan,power]=p.sites;
-  const cooling=(loop.done?.37:0)+(fan.done?.28:fan.step?.091:0);
-  const spill=loop.step?0:p.leakRate;
+  const cooling=(loop.done?.37*pumpSpeed(p):0)+(fan.done?.28:fan.step?.091:0);
+  const spill=leakage(p);
   const draw=power.step?-1.25:2.53*p.load+(fan.done?.43:0);
   // A closed valve stops the loss immediately. The loop only circulates
   // after reseating the collar. Re-energizing the bus brings back heat too.
@@ -123,7 +151,7 @@ export function outlook(p) {
 function severity(p,{remaining,risk}) {
   if(!risk)return 0;
   const heat=risk==='Heat trip'?p.temp:0;
-  return heat>=39||remaining<=4?3:heat>=37||remaining<=9?2:heat>=34||remaining<=14?1:0;
+  return heat>=39||remaining<=4?3:heat>=37||remaining<=12?2:heat>=34||remaining<=20?1:0;
 }
 
 function integrate(state,seconds) {
@@ -164,7 +192,12 @@ export function advanceCascade(state,seconds) {
   const p=state.plant;
   if(p.role!=='partner')return integrate(state,seconds);
   const end=p.time+seconds;
-  const {events}=state.leadTape;
+  const {events,strokes}=state.leadTape;
+  while(strokes[p.teeth]<=end+1e-9) {
+    integrate(state,strokes[p.teeth]-p.time);
+    if(p.trip)return;
+    catchTooth(p);
+  }
   while(p.next<events.length && events[p.next].at<=end+1e-9) {
     const action=events[p.next];
     integrate(state,action.at-p.time);
@@ -175,7 +208,7 @@ export function advanceCascade(state,seconds) {
     state.precise+=Number(action.precise);
     if(p.next===1) {
       p.sites[0].step=1;
-      p.isolatedAt=p.time;
+      p.isolatedAt??=p.time;
     } else {
       p.sites[0].done=true;
       state.history.push(action.entry);
@@ -235,7 +268,7 @@ export function finishOperation(state) {
   }
   if(state.phase==='repair'){
     sites[state.index]=remember(state);
-    if(state.index===0)state.plant.isolatedAt=state.plant.time;
+    if(state.index===0)state.plant.isolatedAt??=state.plant.time;
     updateLoad(state.plant);
     return;
   }

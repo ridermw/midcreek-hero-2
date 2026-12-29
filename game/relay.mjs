@@ -8,7 +8,7 @@ import { interpolatePose } from './playback.mjs';
 export function startRelay(state) {
   if(state.phase!=='walk'||state.index!==0||state.plant.role)return false;
   state.plant.role='lead';
-  state.leadTape={poses:[],events:[],ponytail:state.ponytail};
+  state.leadTape={poses:[],events:[],strokes:[],ponytail:state.ponytail};
   // The other technician brings the field case on the second pass.
   state.route=null;
   return true;

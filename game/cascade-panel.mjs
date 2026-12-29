@@ -26,7 +26,7 @@ export function plantPanel(el,select,shed) {
     const {risk,remaining}=outlook(plant);
     const eta=Math.ceil(remaining);
     const active=['walk','repair','work','hold'].includes(state.phase);
-    const running=active&&!state.replaying&&!setting&&state.phase!=='work';
+    const running=active&&!state.replaying&&!setting;
     const urgent=active&&plant.alert>=2;
     const values=[Math.ceil(water)+'%',temp.toFixed(1)+'°C',Math.ceil(charge)+'%','Load '+Math.round(100*load)+'%'];
     const next=[...values,state.index,state.step,state.phase,plant.shed,state.history.length,eta,
@@ -55,18 +55,18 @@ export function plantPanel(el,select,shed) {
       const selected=site?state.index===i&&!site.done:plant.shed;
       const remote=site&&assigned(plant.role,i);
       const name=remote&&!i&&!site.done?(state.ponytail?'Max':'Jo'):names[i];
-      const label=site?name+(site.done?' ✓':site.step?' ½':''):plant.shed?'Restore':'Shed';
+      const label=site?name+(site.done?' ✓':site.step?' ½':'')+(warning[i]&&urgent?' !':''):plant.shed?'Restore':'Shed';
       b.classList.toggle('risk',!!warning[i]);
       b.classList.toggle('urgent',!!warning[i]&&urgent);
       b.classList.toggle('restored',!!site?.done);
       b.setAttribute('aria-pressed',String(selected));
       if(b.firstElementChild.textContent!==label)b.firstElementChild.textContent=label;
-      b.disabled=!running||!!site?.done||!!remote;
+      b.disabled=!running||!!site&&(state.phase==='work'||state.phase==='hold'||!!site.done||!!remote);
       b.classList.toggle('remote',!!remote&&!site.done);
       const text=(site?'B'+String(state.jobs[i][1]+7).padStart(2,'0')+' ':'')+values[i];
       if(meters[i].textContent!==text)meters[i].textContent=text;
       const status=site?(site.done?'online':site.step?'one step left':'fault'):'';
-      b.setAttribute('aria-label',label+' '+text+', '+status);
+      b.setAttribute('aria-label',label+' '+text+(status?', '+status:''));
     }
   };
 }

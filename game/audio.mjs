@@ -1,5 +1,6 @@
 import { pickup } from './spill.mjs';
-import { loopFlow } from './cascade.mjs';
+import { leakage, loopFlow } from './cascade.mjs';
+import { valveStroke } from './drive.mjs';
 
 const db = level => 10 ** (level/20);
 const clamp = (x,min,max) => Math.max(min,Math.min(max,x));
@@ -390,7 +391,7 @@ export function createScene(ctx,output=ctx.destination) {
         if(level>1)voice(target,1042,-29,.21,{attack:.012,hold:.036,delay:.16});
         alarm=time+(level===1?4.2:level===2?2.14:1.09);
       }
-      if(!valve.step&&time>=drop)drop=time+detail('coolant',0);
+      if(!valve.step&&leakage(p)>0&&time>=drop)drop=time+detail('coolant',0);
       if(!intake.step&&time>=rub)rub=time+detail('thermal',0);
       if(time>=hum) {
         const standby=!feed.step;
@@ -943,9 +944,9 @@ export function createScene(ctx,output=ctx.destination) {
       const angle=t*6*Math.PI;
       switch (job.solution) {
         case 'Close valve': {
-          const rotation=ramp(.18,.74,t)*6*Math.PI-.5;
-          load=.29+.49*Math.abs(Math.cos(rotation));
-          body=409+126*Math.sin(rotation); tip=1290;
+          const stroke=valveStroke(t);
+          load=.21+(stroke.effort>0?.61:.22)*Math.abs(stroke.effort);
+          body=409+210*stroke.angle; tip=1290;
           break;
         }
         case 'Fit seal':
@@ -1353,7 +1354,7 @@ export function createScene(ctx,output=ctx.destination) {
 
     const work=working ? progress : 0;
     const a=step ? 1 : work, b=step ? work : 0;
-    const isolated=type==='coolant' ? ramp(.26,.83,a) : type==='thermal' ? ramp(.17,.8,a) :
+    const isolated=type==='coolant' ? valveStroke(a).closed : type==='thermal' ? ramp(.17,.8,a) :
       type==='fire' ? ramp(.34,.52,a) : ramp(.31,.62,a);
     const repaired=type==='fire' ? ramp(.33,.71,b) : ramp(.23,.84,b);
     const strain=1+.24*(state.pressure??0)+.18*(state.shock??0);
@@ -1387,9 +1388,8 @@ export function createScene(ctx,output=ctx.destination) {
     set(blade,130+555*spin,.065);
     set(exhaust,412+1278*spin,.079);
     set(fan.gain,hunt || type==='fire' || hero && fixed && !plant ? 0 : spin*(1-standby),type==='thermal' ? .079 : .23);
-    const open=plant ? !plant.sites[0].step : type==='coolant';
     const obstructed=plant ? !plant.sites[1].step : type==='thermal';
-    set(spill.gain,open ? (plant?plant.leakRate/2:strain)*(type==='coolant'?1-isolated:1) : 0);
+    set(spill.gain,plant ? leakage(plant)/2 : type==='coolant'?strain*(1-isolated):0);
     // The shut joint drips until the O-ring seats. Match the fall from
     // the 450 mm outlet instead of continuing the pressurised spray.
     const drip=Math.floor((time-.18-Math.sqrt(.9/9.81))/1.14);

@@ -137,7 +137,9 @@ function visit(index) {
 function changeLoad() {
   if(!state.plant||menu.open||replaying||setting||!switchLoad(state))return;
   feedback('relay');
-  controls();
+  // Do not replace the button holding pointer capture on a live tool.
+  plantDisplay(state,true);
+  invalidate();
 }
 
 function stopOnTrip() {
@@ -348,7 +350,7 @@ function frame(time) {
     gridPanel(state.grid,clock);
   } else if(state.plant) {
     state.shock=Math.max(0,state.shock-dt);
-    if(!['lost','done'].includes(state.phase)){
+    if(!animation&&!['lost','done'].includes(state.phase)){
       tickPlant(state,dt);
       if(partnerStep()||stopOnTrip())return;
     }
@@ -367,8 +369,8 @@ function frame(time) {
     }
     if(state.reduced)t=1;
     if(state.plant) {
-      advanceTool(state,t);
-      if(state.plant.untimed&&(partnerStep()||stopOnTrip()))return;
+      advanceTool(state,t,dt);
+      if(partnerStep()||stopOnTrip())return;
     } else state.progress=t;
     if(animation.drive?.detent!==detent)feedback('detent');
     if (animation.path) Object.assign(state,stride(animation.path,t));
@@ -674,6 +676,7 @@ function act(choice,bay) {
       const path=journey(state.player,target,state.route==='cart',state.parked,routes(state).foot>2,bypass);
       animation={elapsed:0, path, duration:path.duration};
     } else if (state.phase==='work') {
+      if(untimed())state.usedSetpoint=true;
       if(state.plant?.role==='lead')recordLead(state,clock);
       const band=lockBand(state);
       animation={elapsed:0,duration:actionDuration[incident(state).action],band};
@@ -829,7 +832,8 @@ function controls() {
     active?state.traced?'Trace: '+job.telemetry:job.symptom:'No active faults on this rack.',
     [['previous','Previous'],['next','Next'],['tour','Tour'],['return','Return']],
   ]:{
-    brief:['Three alarms at once','Solo or play both technicians in Relay. Cool before restoring power.',
+    brief:['Three alarms at once',untimed()?'Only travel and tools cost time. Cool before powering up.':
+      'Water ~'+Math.ceil(100/state.plant?.leakRate)+' s. Shed load to slow the leak and stay below 40°C.',
       [['begin','Start solo'],['relay','Relay'],['crew',state.ponytail?'Crew: Jo':'Crew: Max']]],
     handoff:['B07 recorded · '+state.plant?.time.toFixed(1)+' s',
       'Rewind. Your first repair will play beside you.',
@@ -867,12 +871,14 @@ function controls() {
   el('message').innerHTML=`<strong>${title}</strong><small>${description}</small>`;
   const group=el('actions');
   const focused=group.contains(document.activeElement)?document.activeElement.value:null;
+  const choosingTool=state.phase==='repair'&&!inspecting&&!station;
   const controls=buttons.map(([choice,label],index)=>{
     const button=document.createElement('button');
     if ((inspecting || station) ? choice==='return' : !index && !['repair','work','walk'].includes(state.phase)) button.className='primary';
     if (!setting && !inspecting && !station && !['lock','setpoint','drive','auto','report'].includes(choice))
       button.innerHTML=toolIcon(({begin:'dispatch',join:'dispatch',swap:'crew',relay:'crew'})[choice]??choice);
     if (choice==='setpoint')button.className='setpoint';
+    if(choosingTool)button.setAttribute('aria-keyshortcuts',String(index+1));
     button.append(label);
     button.value=choice;
     button.disabled=choice==='cart' && (path.blocked||state.challenge && !state.cartCharges);
@@ -900,7 +906,11 @@ function controls() {
   });
   group.replaceChildren(...controls);
   if(piloting)pilotControls(job,true);
-  if (focused) (controls.find(button=>button.value===focused)??controls[0]).focus({preventScroll:true});
+  // Never carry Repair/Lock focus onto a shuffled tool or Restart.
+  if(focused){
+    const neutral=choosingTool||state.phase==='lost'||state.phase==='done';
+    (neutral?group:controls.find(button=>button.value===focused)??controls[0]).focus({preventScroll:true});
+  }
   gaugesFor(job);
   invalidate();
 }
@@ -1264,6 +1274,12 @@ el('sound').onclick=()=>{
 };
 el('sound').hidden=!window.AudioContext&&!window.webkitAudioContext;
 document.addEventListener('keydown',event=>{
+  if(!menu.open&&!replaying&&(event.code==='Space'||event.code==='Enter')&&
+      (event.target===el('actions')&&['repair','lost','done'].includes(state.phase)||
+       event.repeat&&el('actions').contains(event.target))){
+    event.preventDefault();
+    return;
+  }
   if(!world||event.repeat||event.altKey||event.ctrlKey||event.metaKey||forecast.open)return;
   if(replaying){
     if(event.key==='Escape'){event.preventDefault();leaveReview()}

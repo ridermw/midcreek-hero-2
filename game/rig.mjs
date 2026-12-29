@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dock, pose, stride, travel } from './motion.mjs';
 import { createFooting, soleOffset } from './footing.mjs';
 import { riseTime } from './hero.mjs';
+import { valveStroke } from './drive.mjs';
 import { seeded } from './fabrication.mjs';
 import { readChronograph } from './chronograph.mjs';
 
@@ -2102,9 +2103,8 @@ function workHands(root,tools,p,state,target,pelvis,job) {
   // Offsets from the common service axes to the moving control faces.
   switch (p.tool) {
     case 'Close valve': {
-      const stroke = ease(.18,.74,t);
       tip.z=.264;
-      q.multiply(rot(0,0,.68*sin(stroke*3*tau-.5)));
+      q.multiply(rot(0,0,valveStroke(t).angle));
       grip.set(-.111,0,-.092);
       paired = true;
       break;
@@ -2202,6 +2202,7 @@ function workHands(root,tools,p,state,target,pelvis,job) {
 // mechanism travel, not a clock, so a paused manual stroke stays under load.
 function resistance(tool,t,angle) {
   switch(tool) {
+    case 'Close valve': return valveStroke(t).effort;
     case 'Use backup': return ease(.15,.38,t)-1.32*ease(.46,.62,t)+.32*ease(.62,.78,t);
     case 'Isolate rack': return ease(.13,.29,t)-1.24*ease(.35,.48,t)+.24*ease(.48,.64,t);
     case 'Boot switch': return ease(.24,.43,t)-ease(.52,.67,t);

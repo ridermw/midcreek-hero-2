@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCascade, startRun, selectSite, finishOperation, sites, advanceCascade, switchLoad, tickPlant, runScore, outlook, serviceLevel, loopFlow } from '../game/cascade.mjs';
+import { createCascade, startRun, selectSite, finishOperation, sites, advanceCascade, advanceTool, switchLoad, tickPlant, runScore, outlook, serviceLevel, loopFlow } from '../game/cascade.mjs';
 import { pickup, shoreline } from '../game/spill.mjs';
 import { incident, respond, calibrate } from '../game/shift.mjs';
 import { requestUse, heroStep, stepAway } from '../game/hero.mjs';
@@ -21,6 +21,7 @@ function atStation(state,id) {
   assert.equal(requestUse(state,job),true);
   heroStep(state,job,.1);
   assert.equal(state.phase,'repair');
+  return job;
 }
 
 function operate(state,locked=false) {
@@ -204,6 +205,57 @@ test('the projected danger escalates before a trip and recedes after interventio
   operate(s,true);
   assert.ok(p.alert<3);
   assert.equal(outlook(p).risk,'Cell empty');
+});
+
+test('shedding on an urgent warning during a stroke can rescue a power-first route at either pressure extreme',()=>{
+  for(const roll of [0,.999]){
+    const s=createCascade(true,()=>roll),p=s.plant;
+    startRun(s);
+    for(const [id,first,last] of [[2,7.5,13],[1,25,30],[0,43,48]]){
+      const job=atStation(s,id);
+      for(const target of [first,last]){
+        const task=incident(s);
+        respond(s,task.solution);
+        while(p.time<target-.00001&&!p.trip){
+          advanceCascade(s,Math.min(.1,target-p.time));
+          if(!p.shed&&p.alert>=2) {
+            const before=outlook(p);
+            assert.ok(before.remaining>11,'warn early enough to intervene');
+            assert.ok(switchLoad(s));
+            assert.equal(s.phase,'work');
+            assert.ok(outlook(p).spill<before.spill);
+            assert.equal(selectSite(s,0),false);
+          }
+        }
+        calibrate(s,task.sample.target);
+        finishOperation(s);
+      }
+      assert.notEqual(s.phase,'lost',job.type+' '+p.trip);
+    }
+    assert.equal(s.phase,'done');
+    assert.ok(p.peak<39.5&&p.water>0);
+    assert.ok(serviceLevel(p)<70);
+  }
+});
+
+test('each valve tooth reduces measured loss, including a parked handle and a command that spans several teeth',()=>{
+  const totals=[];
+  for(const steps of [1,30,144]){
+    const s=start({untimed:true}),p=s.plant;
+    const task=atStation(s,0);
+    respond(s,task.solution);
+    for(let i=1;i<=steps;i++)advanceTool(s,.5*i/steps);
+    assert.equal(outlook(p).spill,p.leakRate/2);
+    const water=p.water;
+    advanceCascade(s,2);
+    assert.ok(Math.abs(water-p.water-p.leakRate)<1e-6);
+    for(let i=1;i<=steps;i++)advanceTool(s,.5+.5*i/steps);
+    assert.equal(outlook(p).spill,0);
+    finishOperation(s);
+    assert.ok(Math.abs(p.time-4.5)<1e-6);
+    totals.push(p.water);
+  }
+  assert.ok(Math.max(...totals)-Math.min(...totals)<1e-6);
 });
 
 test('the first projected trip matches the interrupted run, even across a long frame',()=>{
