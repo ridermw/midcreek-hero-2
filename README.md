@@ -27,7 +27,7 @@ npm run test:browser
 
 `npm run test:browser` serves the production-path build and plays all four Practice calls using touch taps in Chromium at 390×844 portrait and 844×390 landscape. It tests the WebGL2 hall under SwiftShader software rendering and the illustrated `?classic` Canvas variant, follows both foot and cart routes, repairs the systems, wins, retries and starts a fresh shift. It also opens the single-file offline build and completes a touch-only run. CI captures each variant and records browser, renderer, startup, JavaScript transfer, viewport and touch-mode details under `artifacts/captures/`. Captures distinguish SwiftShader/emulated touch from real hardware; WebKit, physical-device and live Pages checks remain separate evidence.
 
-The **Validate Cel Shift** workflow uploads the offline HTML as the playable `cel-shift-offline` artifact and uploads browser captures separately, each retained for seven days. The manual owner-gated Pages workflow remains an opt-in publish path; CI validation does not deploy or change Pages settings.
+The **Validate Cel Shift** workflow uploads the offline HTML as the playable `cel-shift-offline` artifact and uploads browser captures separately, each retained for seven days. The repository owner can also dispatch it with `enable_preview` checked to run the same full cloud validation on a selected branch and produce the separate renderer-preview artifact. The manual owner-gated Pages workflow remains an opt-in publish path; CI validation does not deploy or change Pages settings.
 
 ```sh
 npm ci
