@@ -1,5 +1,6 @@
 import { MathUtils, Vector3 } from 'three';
 import { stride } from './motion.mjs';
+import { sealLift, sealFit } from './instruments.mjs';
 
 const {clamp,lerp,smoothstep}=MathUtils;
 const wrap=angle=>Math.atan2(Math.sin(angle),Math.cos(angle));
@@ -18,6 +19,7 @@ export function controlPoint(out,state,job) {
   if(state.grid||state.storm)return out.set(-5.94+((state.grid?.focus??state.focus??1)-1)*.218,1.15,.57);
   if(job.type==='fire')return out.set(job.target/60-.23,1.113,.522);
   if(job.action==='Close valve')return out.set(x,.63,.265);
+  if(state.hero&&job.solution==='Fit seal')return out.set(x,.46+sealLift(t),.181+.122*(1-sealFit(t)));
   if(job.action==='Boot switch')return out.set(x+.187,.961,.233);
   if(job.solution==='Change filter') {
     const slide=smoothstep(t,.17,.8);

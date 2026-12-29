@@ -22,7 +22,13 @@ export function objective(state,job) {
   const near=cart?distance<=1.28:p.z>=.72&&p.z<=(fire?1.21:.96)&&Math.abs(x-p.x)<=.32;
   const ready=near&&Math.abs(bearing)<.76;
   const name=cart?'Cart':fire?'Exit console':job.rack;
-  const direction=Math.abs(bearing)<.32?'Approach':bearing<0?'Turn left':'Turn right';
+  let direction=bearing<0?'Turn left':'Turn right';
+  if(!near) {
+    if(p.z<.72&&p.x> -5.19&&p.x<8.4)direction='Circle to front';
+    else if(!cart&&!fire&&p.z>=.72&&p.z<=.96&&Math.abs(x-p.x)>.32&&Math.cos(p.yaw)>.7)
+      direction=x>p.x?'Step right':'Step left';
+    else if(Math.abs(bearing)<.45)direction=distance<1.25?'Step closer':'Approach';
+  }
   return {ready,near,name,distance,bearing,direction};
 }
 

@@ -6,6 +6,7 @@ import { finishes, pressureAngle, stampUV } from './faceplates.mjs';
 import { createPlume, fireOutput } from './plume.mjs';
 import { createRipples } from './ripples.mjs';
 import { createJet } from './jet.mjs';
+import { valveClosure, sealFit, sealLift } from './instruments.mjs';
 
 const tau = Math.PI * 2;
 const { sin, cos, sqrt } = Math;
@@ -525,11 +526,12 @@ function coolant(parent, kit) {
       previous=drip=-1;
       touch.w=0;
     }
-    const close = ramp(.18, .74, a);
-    const fit = ramp(.22, .74, b);
+    const close = valveClosure(a);
+    const fit = sealFit(b);
     wheel.rotation.z = .49 - tau * 1.23 * close;
     gauge.rotation.z = pressureAngle(bar * (1-close));
     seal.position.z = .181 + (alternate ? .023 : .122) * (1 - fit);
+    seal.position.y = -.17 + (state.hero&&!alternate?sealLift(b):0);
     seal.rotation.y = (alternate ? -.59 : 1.2) * (1 - fit);
     seal.rotation.z = alternate ? -.18*(1-fit) : 0;
     const pressure = (1 - ramp(.26, .83, a)) * (1 + .17 * strain) * sqrt(bar/2.8);

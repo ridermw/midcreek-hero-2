@@ -1,6 +1,6 @@
 import { createWorld } from './world.mjs';
 import { createShift, incident, respond, arrive, routes, readings, advancePlant, calibrate, calibration, survey, trace } from './shift.mjs';
-import { lockBand } from './instruments.mjs';
+import { lockBand, valveClosure, sealFit } from './instruments.mjs';
 import { bays } from './hall.mjs';
 import { stations } from './facility.mjs';
 import { toolIcon } from './tools.mjs';
@@ -48,9 +48,7 @@ function driver() {
 function guidance(job) {
   const target=objective(state,job);
   const button=el('actions').firstElementChild;
-  const direction=target.near?(target.bearing<0?'Turn left':'Turn right'):
-    target.direction==='Approach'&&target.distance<1.25?'Step closer':target.direction;
-  const label=target.ready?(state.collecting?'Load kit':'Engage')+' [R]':direction+' · '+target.distance.toFixed(1)+' m';
+  const label=target.ready?(state.collecting?'Load kit':'Engage')+' [R]':target.direction+' · '+target.distance.toFixed(1)+' m';
   if(button.textContent!==label)button.textContent=label;
   button.disabled=!target.ready;
   button.setAttribute('aria-disabled',String(button.disabled));
@@ -189,6 +187,11 @@ function positionGrip(job) {
   hand.style.setProperty('--give',1-.067*drive.load);
   hand.classList.toggle('window',drive.travel>=band.start&&drive.travel<=band.end);
   hand.classList.toggle('active',Boolean(dragging?.tool||drive.held));
+  if(state.hero&&job.type==='coolant'&&drive.travel>.16) {
+    const label=job.action==='Close valve'?`${(job.sample.target*(1-valveClosure(drive.travel))).toFixed(1)} bar`:
+      job.alternate?'Clamp':`${Math.round(sealFit(drive.travel)*100)}% seated`;
+    if(hand.dataset.action!==label)hand.dataset.action=label;
+  }
 }
 
 function releaseTool(auto=false) {
@@ -605,7 +608,8 @@ function controls() {
   const job=incident(state);
   const current=`${job.rack} · ${job.name}`;
   const listen=state.hero&&!state.surveyed&&job.type!=='fire';
-  const sampleNote=state.hero?.call===state.index&&state.hero.crossed?'Pass logged · Wider lock band':null;
+  const sampleNote=state.hero?.call===state.index&&state.hero.crossed?
+    state.phase==='ready'?'Pass logged · Dispatch to choose a kit':'Wider lock band · Face the fitting and press R':null;
   const tasks=state.jobs.length;
   const path=routes(state);
   const cost=key=>state.challenge?` · ${path[key]}`:'';
@@ -647,7 +651,7 @@ function controls() {
       [['foot','On foot'+cost('foot')],['cart',path.blocked?'Cordon':(state.hero?'Cart kit':'Cart ramp')+cost('cart')]]],
     walk:state.hero?[objective(state,job).name+' · '+job.name,state.collecting?'Face the cart to take the powered kit.':job.type==='fire'?'Use the outer aisle. Face the exit panel.':sampleNote||'WASD · Face the cabinet up close · R to engage',[['engage','Approach']]]:
       [current,job.type==='fire'?'Heading to the exit panel.':state.route==='cart'?'Taking the cart ramp.':'Taking the service aisle.',[['busy','Walking…']]],
-    repair:[current,state.hint||diagnosis,workTools],
+    repair:[current,state.hint||diagnosis+(state.hero&&!state.challenge&&!untimed()?' · 1 mark for correct tools without Trace. 1 for both locks.':''),workTools],
     work:untimed()?[job.solution,state.precision?'Setpoint matched.':'Automatic calibration.',[['busy','Working…']]]
       :drive?[job.solution,(world.contact?grips[drive.kind][1]+' or hold':'Hold')+' '+drive.label+'. Release on mint.',[['drive',drive.label],['auto','Auto']]]
       :[job.solution,'Lock in the mint band for precision.',[['lock','Lock']]],

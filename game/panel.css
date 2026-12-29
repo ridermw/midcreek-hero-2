@@ -478,6 +478,9 @@ button.primary:hover:enabled { background-color: #ffdc80; }
 }
 #grip.active::after, #grip.window::after { display: none; }
 #grip.window { --band: var(--mint); }
+#hall[data-control=technician] ~ #grip.active:not(.window)::after {
+  display: block; white-space: nowrap;
+}
 #grip.seat b, #grip.seat i {
   mask: none; border-radius: 2px; inset: 0; transform: none;
 }

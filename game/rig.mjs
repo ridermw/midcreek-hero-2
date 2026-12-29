@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dock, pose, stride, travel } from './motion.mjs';
 import { seeded } from './fabrication.mjs';
+import { valveClosure, sealFit, sealLift } from './instruments.mjs';
 
 // All lengths are metres. Bones point down -Y; the technician looks along +Z.
 const { sin, cos, PI, atan2, sqrt, hypot, min, max } = Math;
@@ -1574,7 +1575,7 @@ function workHands(root,tools,p,state,target,pelvis,job) {
   // Offsets from the common service axes to the moving control faces.
   switch (p.tool) {
     case 'Close valve': {
-      const stroke = ease(.18,.74,t);
+      const stroke = valveClosure(t);
       tip.z=.264;
       q.multiply(rot(0,0,.68*sin(stroke*3*tau-.5)));
       grip.set(-.111,0,-.092);
@@ -1583,7 +1584,8 @@ function workHands(root,tools,p,state,target,pelvis,job) {
     }
     case 'Fit seal':
       tip.y -= .17;
-      tip.z = .181+(job.alternate?.023:.122)*(1-ease(.22,.74,t));
+      if(state.hero&&!job.alternate)tip.y+=sealLift(t);
+      tip.z = .181+(job.alternate?.023:.122)*(1-sealFit(t));
       q.multiply(rot(0,.41*p.angle));
       grip.set(-.144,0,-.1);
       palm = rot(PI/2,PI-.56).multiply(rot(-.92));

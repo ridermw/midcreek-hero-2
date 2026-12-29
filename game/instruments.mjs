@@ -59,6 +59,15 @@ export function measure(type,alternate,random) {
   return alternate?line(volts,0):line(0,volts);
 }
 
+// The gauge, coupling, hands and grip indicator follow the same stroke.
+function stroke(progress,start,end) {
+  const t=Math.max(0,Math.min(1,(progress-start)/(end-start)));
+  return t*t*(3-2*t);
+}
+export const valveClosure=progress=>stroke(progress,.18,.74);
+export const sealFit=progress=>stroke(progress,.22,.74);
+export const sealLift=progress=>.065*(1-sealFit(progress));
+
 // Actual drive travel, not a timer. A partner's field sample gives the
 // operator a broader tolerance without changing the energy budget.
 const detents={

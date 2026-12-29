@@ -65,6 +65,18 @@ test('crossing the leak earns the field sample, but not from the rear aisle',()=
   assert.ok(!rear.surveyed);
 });
 
+test('approach guidance distinguishes an obstructed rear approach from a lateral correction',()=>{
+  const s=run('',0),job=incident(s);
+  Object.assign(s.hero,{x:.4,z:-2,yaw:Math.PI});
+  assert.equal(objective(s,job).direction,'Circle to front');
+  Object.assign(s.hero,{x:.8,z:.73,yaw:0});
+  assert.equal(objective(s,job).direction,'Step left');
+  s.hero.x=0;
+  assert.equal(objective(s,job).direction,'Step right');
+  Object.assign(s.hero,{x:.4,z:1.1});
+  assert.equal(objective(s,job).direction,'Step closer');
+});
+
 test('direct seal grip responds to compression, not rotation',()=>{
   const drive=driveFor({solution:'Fit seal'},true);
   for(let i=0;i<5;i++)driveStep(drive,.1);
