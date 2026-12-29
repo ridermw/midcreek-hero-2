@@ -351,6 +351,22 @@ const glass = `
     return rain*vec4(water,wake,normal);
   }
 
+  // A fixed channel beyond the yard, in angular coordinates. Vary the
+  // path in altitude, never per frame; the storm clock drives its radiance.
+  float channel(vec2 sky) {
+    float h=sky.y;
+    float x=${westSun[2]}+(h-.44)*.13+.018*sin(37.*h)+.006*sin(133.*h)
+      +.0025*cos(413.*h)+.0014*sin(623.*h);
+    float main=abs(sky.x-x);
+    float side=abs(sky.x-(.205+.49*(.54-h)+.009*sin(84.*h)+.003*sin(285.*h)));
+    float width=clamp(fwidth(sky.x),.0004,.004);
+    float core=.0017/(width+.0017);
+    float branch=smoothstep(.33,.48,h)*(1.-smoothstep(.538,.545,h));
+    float d=min(main,side+(1.-branch)*.1);
+    return core*(1.-smoothstep(.0003,.0012+width,main))+
+      .43*core*branch*(1.-smoothstep(.0,.00094+width,side))+.096*exp(-188.*d);
+  }
+
   vec3 skyLight(vec3 ray,vec3 horizon) {
     // Two cloud banks on the celestial dome. Texture scale contracts
     // towards the horizon and neither layer follows the camera.
@@ -370,8 +386,14 @@ const glass = `
     vec3 sky=mix(blue,cloud,density);
     sky=mix(horizon,sky,smoothstep(.02,.42,ray.y));
     sky+=sun*vec3(1.,.78,.53)*((.8-.35*density)/(1.+angle*angle*44.)+3.*(1.-smoothstep(.004,.009,angle)));
-    vec2 strike=vec2(ray.z+.36,ray.y-.238)*vec2(2.6,4.1);
-    return max(sky,vec3(.035,.065,.12))+flash*vec3(.53,.58,.69)*(1.53-billow)/(1.+dot(strike,strike));
+    if(flash>.002){
+      vec2 angular=ray.zy/max(.09,-ray.x);
+      vec2 strike=(angular-vec2(${westSun[2]},.44))*vec2(2.6,4.1);
+      float cloudLight=(1.53-billow)/(1.+dot(strike,strike));
+      float streak=channel(angular)*smoothstep(.034,.16,ray.y);
+      sky+=flash*vec3(.57,.71,1.)*(.52*cloudLight+4.6*streak);
+    }
+    return max(sky,vec3(.035,.065,.12));
   }
 
   vec3 layer(vec3 behind,sampler2D map,vec2 hit,vec2 span,vec3 haze,float mist,float gloss) {

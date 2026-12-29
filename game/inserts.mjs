@@ -62,7 +62,7 @@ async function generate(pitch) {
 export async function createInserts({ compact = false } = {}) {
   const pitch = compact ? 72 : 96, w = 8 * pitch, h = 21 * pitch;
   const plates = await generate(pitch);
-  return plates.map(({albedo, normal, orm}) => {
+  return plates.map(({albedo, normal, orm},kind) => {
     const map = texture(albedo, w, h, RGBAFormat);
     map.colorSpace = SRGBColorSpace;
     const properties = texture(orm, w, h, RGBAFormat, UnsignedShort4444Type);
@@ -72,6 +72,7 @@ export async function createInserts({ compact = false } = {}) {
       roughness:1, metalness:1, vertexColors:true,
     });
     material.defines.BACKLIT_TRAY=1;
+    if(kind===0)material.defines.COMPUTE_TRAY=1;
     return material;
   });
 }

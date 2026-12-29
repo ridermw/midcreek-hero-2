@@ -11,8 +11,11 @@ const probeShader = `
   uniform sampler2D rackEmitters;
   uniform float bounceGain;
   uniform vec3 rackDrive;
+  #ifdef COMPUTE_TRAY
+    uniform bool listening;
+  #endif
   uniform vec3 windowLight, sunlight;
-  uniform vec3 shoulders, trolley;
+  uniform vec3 shoulders, trolley, partner;
   #ifdef ACCESS_FLOOR
     uniform sampler2D floorLight;
   #endif
@@ -47,6 +50,7 @@ const probeShader = `
   }
   float movingShade(vec3 p,vec3 line,float invSquare,float spread) {
     float crew=silhouette(shoulders-p,.301,line,invSquare,spread);
+    if(partner.y>0.)crew=max(crew,silhouette(partner-p,.301,line,invSquare,spread));
     float cart=silhouette(trolley-p,.476,line,invSquare,spread);
     return 1.-max(crew,cart)*.77;
   }
@@ -120,6 +124,29 @@ const probeShader = `
     float window=smoothstep(.21,.56,circuit);
     return tint*filament*aperture*vent*(.18+window);
   }
+  #ifdef COMPUTE_TRAY
+  // Behind the two compute intakes, not the sockets or indicator rail.
+  vec3 backplane(vec3 site,vec3 eye,vec2 uv,float aperture,vec3 lamp,float rimLight) {
+    vec2 face=uv*vec2(627.,1866.9);
+    float intake=1.-smoothstep(64.,73.,min(abs(face.x-157.5),abs(face.x-368.5)));
+    float bay=floor(site.x/.8);
+    float offset=fract(floor(face.y/88.9)*.419+bay*.618);
+    vec2 board=face-eye.xy*(11./max(.24,eye.z));
+    float resolved=1.-smoothstep(7.,21.,fwidth(board.x));
+    vec2 cell=fract(board/vec2(32.,88.9)+vec2(offset,.10+.09*offset))-.5;
+    float rib=exp2(-22.*cell.x*cell.x);
+    float chip=exp2(-164.*cell.y*cell.y);
+    vec3 rear=lamp*(.25+.65*rib+chip*(.92+2.8*rib));
+    float peak=max(rear.g,rear.b);
+    rear=mix(rear,peak*vec3(.58,.87,1.),.86*smoothstep(.58,4.5,peak));
+    rear/=max(1.,peak/(.27+.73*aperture));
+    // The fold catches light from the perforations 7.5 mm above it.
+    float ledge=max(0.,1.-.29*abs(mod(face.y,88.9)-17.8));
+    vec2 feed=vec2((bay+6.5)/16.,(site.y-.17)/1.869);
+    vec3 reflected=liner(texture2D(rackEmitters,feed),bay)*rimLight*ledge*(.85+.85*rib);
+    return mix(lamp,rear+min(reflected,vec3(.33)),intake*resolved);
+  }
+  #endif
   #endif
 
   float floorContacts(vec3 p) {
@@ -270,11 +297,13 @@ export function indirectLight(scene,ceiling,cabinets) {
   texture.minFilter=texture.magFilter=LinearFilter;
   texture.needsUpdate=true;
   const gain={value:1};
-  const shoulders=new Vector3(),trolley=new Vector3();
+  const shoulders=new Vector3(),trolley=new Vector3(),partner=new Vector3();
   const windowLight=new Vector3();
   const sunlight=new Vector3();
   const rackDrive={value:new Vector3(1,0,1)};
+  const listening={value:false};
   const vest=scene.getObjectByName('High visibility vest');
+  const second=scene.getObjectByName('Relay lead').getObjectByName('High visibility vest');
   const cart=scene.getObjectByName('Field cart');
   const touched=new Set();
   scene.traverse(({material})=>{
@@ -290,10 +319,12 @@ export function indirectLight(scene,ceiling,cabinets) {
       shader.uniforms.tubes={value:ceiling.radiance};
       shader.uniforms.rackEmitters={value:cabinets.light};
       shader.uniforms.rackDrive=rackDrive;
+      if(material.defines.COMPUTE_TRAY)shader.uniforms.listening=listening;
       shader.uniforms.windowLight={value:windowLight};
       shader.uniforms.sunlight={value:sunlight};
       shader.uniforms.bounceGain=gain;
       shader.uniforms.shoulders={value:shoulders};
+      shader.uniforms.partner={value:partner};
       shader.uniforms.trolley={value:trolley};
       shader.fragmentShader=probeShader+shader.fragmentShader.replace('#include <lights_fragment_begin>',`
         vec3 sampleSite=cameraPosition-(vec4(vViewPosition,0.)*viewMatrix).xyz;
@@ -304,7 +335,16 @@ export function indirectLight(scene,ceiling,cabinets) {
         irradiance+=daylight(sampleSite,worldN)+aisleTransfer(sampleSite,worldN);
         #ifdef BACKLIT_TRAY
           float aperture=texture2D(roughnessMap,vRoughnessMapUv).a;
-          totalEmissiveRadiance+=trayLight(sampleSite,normalize(cameraPosition-sampleSite),aperture);
+          vec3 eye=normalize(cameraPosition-sampleSite);
+          vec3 tray=trayLight(sampleSite,eye,aperture);
+          #ifdef COMPUTE_TRAY
+            if(listening) {
+              float hole=texture2D(roughnessMap,vRoughnessMapUv+vec2(0.,.004)).a;
+              float rim=hole*metalnessFactor*(.47+max(0.,worldN.y));
+              tray=backplane(sampleSite,eye,vRoughnessMapUv,aperture,tray,rim);
+            }
+          #endif
+          totalEmissiveRadiance+=tray;
         #endif
         float baseContact=floorContacts(sampleSite);
         irradiance*=baseContact;
@@ -324,8 +364,9 @@ export function indirectLight(scene,ceiling,cabinets) {
   return (level,state)=>{
     gain.value=level;
     const p=state.plant;
+    listening.value=state.phase==='listen';
     const cut=gridDown(p);
-    const drive=state.phase==='listen'?4.15:cut?2.25:p&&!p.sites[2].step?1.81:.97;
+    const drive=listening.value?4.15:cut?2.25:p&&!p.sites[2].step?1.81:.97;
     const emergency=p?Math.max(cut?.62:p.sites[2].step?0:.34,p.alert/3):0;
     rackDrive.value.set(drive,emergency,drive*cabinets.returnPower);
     const storm=state.storm??frontWeather(p,state.reduced);
@@ -333,9 +374,14 @@ export function indirectLight(scene,ceiling,cabinets) {
     const flash=state.reduced?0:storm?.flash??0;
     const evening=storm||state.grid||state.echo?0:state.plant?.54:Math.max(0,1-state.index*.36);
     sunlight.set(9.25,6.34,3.92).multiplyScalar(evening);
+    // Use the same shadowed west aperture for the short blue-white sky
+    // impulse. A point light inside the hall illuminates the back of the wall.
+    if(p?.squall&&flash)sunlight.set(14.1*flash,18.2*flash,24.7*flash);
     windowLight.set(1.36-1.1*sun+flash*3.6,1.54-1.34*sun+flash*4.2,1.87-1.5*sun+flash*5.1);
     if(state.echo)windowLight.multiplyScalar(.32);
     vest.localToWorld(shoulders.set(0,.34,0));
+    if(state.partner)second.localToWorld(partner.set(0,.34,0));
+    else partner.y=0;
     cart.localToWorld(trolley.set(0,.57,0));
   };
 }

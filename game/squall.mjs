@@ -16,12 +16,12 @@ export function frontWeather(p,reduced=false) {
   // One broad lightning front, never a train of strobes. It cannot be
   // left flashing by a paused command clock.
   const held=p.role==='lead'&&p.sites[0].done;
-  const flash=reduced||p.untimed||age<0||p.trip||held?0:Math.exp(-age*6.4);
+  const flash=reduced||p.untimed||age<0||age>.58||p.trip||held?0:Math.exp(-age*11.5);
   return {rain,flash,power:gridDown(p)||p.trip?0:1};
 }
 
 export function returnAge(state,time) {
-  if(!state.plant?.squall||state.reduced||state.plant.untimed)return Infinity;
+  if(!state.plant?.squall||state.reduced||state.plant.untimed||state.phase==='handoff')return Infinity;
   return state.plant.time-returnAt+Math.max(0,time-(state.restoredAt??time));
 }
 

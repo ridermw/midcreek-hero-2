@@ -5,7 +5,7 @@ import {
 } from 'three';
 import { fabricate } from './fabrication.mjs';
 import { fittingHeight, rows, runs, tubeColor } from './lighting-layout.mjs';
-import { gridDown, returnAge } from './squall.mjs';
+import { cutAt, gridDown, returnAge } from './squall.mjs';
 
 const west = -7.6, east = 9.8, span = east - west, mid = (east + west) / 2;
 const frames = [-6.4, -3.2, 0, 3.2, 6.4, 9.6];
@@ -344,7 +344,7 @@ function strips(group, f) {
     radiance.needsUpdate=true;
   }
   refresh();
-  const target = new Color();
+  const target = new Color(), reserve = new Color();
   let previous, syncedAt;
   function update(state, job, time, dt) {
     const { grid, storm, reduced } = state;
@@ -355,7 +355,8 @@ function strips(group, f) {
     const live = !grid && state.phase !== 'clear' && state.phase !== 'done';
     const fire = live && job.type === 'fire';
     const outage = live && job.type === 'power' && !state.step;
-    const blend = reduced || state.replaying || previous !== grid || !dt ? 1 : 1 - Math.exp(-dt * 15);
+    const blend = reduced || cut || state.replaying || previous !== grid || !dt ? 1 : 1 - Math.exp(-dt * 15);
+    const transfer=cut&&!state.plant.untimed&&!reduced?state.plant.time-cutAt:Infinity;
     if (!stable || previous !== grid) syncedAt = undefined;
     if (stable) syncedAt ??= state.restoredAt ?? time;
     previous = grid;
@@ -384,16 +385,18 @@ function strips(group, f) {
         const {load,alert,sites,trip}=state.plant;
         const offline=!sites[2].step&&tube.bank===1;
         if(trip)target.copy(tube.backup?emergency:battery).multiplyScalar(tube.backup?.69:.025);
-        else if(cut) {
-          target.multiplyScalar(tube.primary&&sites[2].step?.18:.015);
-          if(tube.backup)target.copy(caution).lerp(emergency,alert*.22);
-        } else if(tube.backup&&(offline||alert)) {
+        else if(tube.backup&&(offline||alert)) {
           target.copy(caution).lerp(emergency,Math.min(1,alert*.34));
           target.multiplyScalar(.66+.14*alert);
         } else if(offline)target.multiplyScalar(tube.primary?.065:.006);
         else target.multiplyScalar(tube.primary?.68+.32*load:load*load);
-        if(!trip&&rising>=0&&rising<2.6)
-          target.multiplyScalar(.18+.82*MathUtils.smoothstep(rising-tube.delay,0,.34));
+        // Keep the reserve lit until this ballast has its own feed again.
+        if(!trip&&(cut||rising>=0&&rising<tube.delay+.34)) {
+          const online=MathUtils.smoothstep(transfer,.045+tube.bank*.019,.18+tube.bank*.019);
+          if(tube.backup)reserve.copy(caution).lerp(emergency,alert*.22).multiplyScalar(.32+.68*online);
+          else reserve.copy(tube.white).multiplyScalar(.015+(tube.primary&&sites[2].step?.165*online:0));
+          target.lerp(reserve,cut?1:1-MathUtils.smoothstep(rising-tube.delay,0,.34));
+        }
       } else if (state.phase==='listen') {
         target.multiplyScalar(tube.primary?.075:.018);
         if(tube.backup)target.setRGB(.95,2.01,2.77);

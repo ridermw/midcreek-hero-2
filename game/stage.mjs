@@ -77,11 +77,11 @@ function luminaires(scene, compact, illumination) {
     const squall=frontWeather(state.plant,state.reduced);
     const cut=gridDown(state.plant);
     const flash=state.reduced?0:storm?.flash??squall?.flash??0;
-    const base=state.plant?state.plant.trip?.22:cut?.38+.19*state.plant.load+.67*flash:.7+.3*state.plant.load-.045*power:
+    const base=state.plant?state.plant.trip?.22:cut?.38+.19*state.plant.load+.29*flash:.7+.3*state.plant.load-.045*power:
       listening?.49:storm ? .42+.62*storm.power-.137*storm.rain :
       circuit ? (.295+.705*circuit.energy)*sag : 1-.18*power-.17*fire;
     const intensity=base*(1-.57*scan)*(state.patrol ? .75 : 1);
-    const easing=state.reduced||state.replaying?1:1-Math.exp(-dt*8);
+    const easing=state.reduced||state.replaying||cut?1:1-Math.exp(-dt*8);
     const x=job.bay*.8+.4;
     if(state.patrol?.lamp||state.hero?.free&&state.hero.lamp&&state.station==null&&state.inspect==null&&!state.patrol) {
       const length=listening?3.7:state.soundDistance??2;
@@ -129,18 +129,11 @@ function luminaires(scene, compact, illumination) {
       bridge.position.set(state.jobs[1][1]*.8+.4,1.84,.48);
       bridge.color.setHex(p.alert>=2?0xff5421:0xffb457);
       bridge.intensity=fan.done||p.trip?0:.16+heat*.32;
-      if(squall&&!p.trip&&!state.reduced){
-        const age=returnAge(state,time);
-        if(flash>.005) {
-          bridge.position.set(-6.92,3.19,-.65);
-          bridge.color.setHex(0xc3e2ff);
-          bridge.distance=13;
-          bridge.intensity=flash*29;
-        } else if(age>=0&&age<2.4){
-          bridge.position.set(-5.2+age*5.5,1.42,1.22);
-          bridge.color.setHex(0x9dd5ff);
-          bridge.intensity=1.7*(1-age/2.4);
-        }
+      const age=returnAge(state,time);
+      if(!p.trip&&age>=0&&age<2.4){
+        bridge.position.set(-5.2+age*5.5,1.42,1.22);
+        bridge.color.setHex(0x9dd5ff);
+        bridge.intensity=1.7*(1-age/2.4);
       }
     }
     if(fire && !scan && !boot) {
@@ -148,7 +141,7 @@ function luminaires(scene, compact, illumination) {
       bridge.color.setHex(0xff5421);
       bridge.intensity=fault.intensity*.254;
     }
-    if(boot && restored<2.7) {
+    if(boot && restored<2.7 && !(squall&&returnAge(state,time)<2.4)) {
       const center=clamp(x+Math.sin(restored*2)*restored*3.18,-5.4,6.5);
       bridge.position.set(center,1.07,.73);
       bridge.intensity=1.39*Math.max(0,1-restored/2.7);
