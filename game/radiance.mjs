@@ -241,9 +241,12 @@ const probeShader = `
   }
 `;
 
+// Standard materials weight both direct terms by max(N·L,0). Skip shadow
+// and BRDF work for zero contributions without switching shader variants.
 const localLights=ShaderChunk.lights_fragment_begin.replace(
   'getPointLightInfo( pointLight, geometryPosition, directLight );',`
     getPointLightInfo( pointLight, geometryPosition, directLight );
+    directLight.visible=directLight.visible && dot(geometryNormal,directLight.direction)>0.;
     if(directLight.visible) {
       vec3 toFault=(vec4(pointLight.position-geometryPosition,0.)*viewMatrix).xyz;
       float sq=dot(toFault,toFault);
@@ -251,9 +254,11 @@ const localLights=ShaderChunk.lights_fragment_begin.replace(
       directLight.color*=clear;
     }`).replace('getDirectionalLightInfo( directionalLight, directLight );',`
     getDirectionalLightInfo( directionalLight, directLight );
+    directLight.visible=dot(geometryNormal,directLight.direction)>0.;
     #if UNROLLED_LOOP_INDEX == 0
-      directLight.color+=sunlight*glazing(sampleSite);
-    #endif`);
+      if(directLight.visible)directLight.color+=sunlight*glazing(sampleSite);
+    #endif`).replaceAll(
+  'RE_Direct( directLight,','if(directLight.visible) RE_Direct( directLight,');
 
 export function indirectLight(scene,ceiling,cabinets) {
   const source=atob(bytes.slice(bytes.indexOf(',')+1));
