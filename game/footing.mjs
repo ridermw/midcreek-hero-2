@@ -128,7 +128,7 @@ export function createFooting() {
     // A side step opens with the leading boot and closes with the other.
     // Shorten its beat so neither hip needs to pass the supporting ankle.
     const pivot=smoothstep(abs(rotation)/(dt||1),2.4,8);
-    const length=min(forward<0?.48:.64,.303*scale/hypot(.5*forward,side),speed*.5)*(1-.47*pivot);
+    const length=min(forward<0?.51:.71,.344*scale/hypot(.49*forward,side),speed*.5)*(1-.47*pivot);
     if (!step) {
       const error=boots.map(({s,position,angle})=>position.distanceTo(neutral(s,center,yaw,scale))+
         .11*abs(turn(angle-yaw-s*.115)));

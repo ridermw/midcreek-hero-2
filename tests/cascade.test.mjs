@@ -171,6 +171,41 @@ test('a missed grip can exhaust a nearly empty cell, including on the last tool'
   assert.equal(runScore(s),0);
 });
 
+test('shedding buys a careful operator time without rewarding a wait at the live bus',()=>{
+  function complete(wait) {
+    const s=start();
+    switchLoad(s);
+    for(const i of [0,1,2]) {
+      advanceCascade(s,5);
+      atStation(s,i);
+      advanceCascade(s,5.2);
+      operate(s,true);
+      advanceCascade(s,5.2+(i===2?wait:0));
+      operate(s,true);
+    }
+    assert.equal(s.phase,'done');
+    return s;
+  }
+  const careful=complete(0),waiting=complete(25);
+  assert.ok(runScore(careful)>=60);
+  assert.ok(waiting.plant.charge>careful.plant.charge);
+  assert.ok(runScore(waiting)<runScore(careful));
+});
+
+test('the projected danger escalates before a trip and recedes after intervention',()=>{
+  const s=start(),p=s.plant;
+  assert.equal(p.alert,0);
+  advanceCascade(s,outlook(p).remaining-3);
+  assert.equal(p.alert,3);
+  assert.equal(s.phase,'walk');
+  switchLoad(s);
+  atStation(s,0);
+  operate(s,true);
+  operate(s,true);
+  assert.ok(p.alert<3);
+  assert.equal(outlook(p).risk,'Cell empty');
+});
+
 test('the first projected trip matches the interrupted run, even across a long frame',()=>{
   for(const reason of ['Heat trip','Cell empty','Loop dry']) {
     const s=start(),p=s.plant;

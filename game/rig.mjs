@@ -29,23 +29,23 @@ swatches.needsUpdate = true;
 const surface = new T.MeshStandardMaterial({
   vertexColors:true, metalness:1, roughness:1, roughnessMap:swatches, metalnessMap:swatches,
 });
-// The swatch U is constant within each part. Anchor the weave and wear to the
-// local cut of the fabric so it travels with the arm, not the camera.
+// Within one nearest-filtered swatch the fractional U is free. Reflective
+// bands use it across the cut, with V measured along the seam in metres.
 surface.onBeforeCompile=function(shader) {
   shader.uniforms.regard={value:this.userData.regard??v()};
-  shader.vertexShader='varying vec4 grainAt; varying float textile; uniform vec3 regard;\n'+shader.vertexShader
+  shader.vertexShader='varying vec4 grainAt; varying float swatch; uniform vec3 regard;\n'+shader.vertexShader
     .replace('#include <begin_vertex>',`
       #include <begin_vertex>
-      textile=floor(uv.x*${finishes.length}.);
+      swatch=uv.x*${finishes.length}.;
       // On the eye mesh V holds each lid's signed travel to the closed arc.
       transformed.y+=regard.z*uv.y;
       grainAt=vec4(transformed,uv.y);
       // Keep forearm detail in the rest pose as the elbow folds.
-      if(textile==6. && uv.y<0.) grainAt.y=uv.y+.5;
+      if(floor(swatch)==6. && uv.y<0.) grainAt.y=uv.y+.5;
     `);
   shader.fragmentShader=`
     varying vec4 grainAt;
-    varying float textile;
+    varying float swatch;
     uniform vec3 regard;
     float fiberHash(vec2 n){
       vec3 f=fract(vec3(n.xyx)*vec3(.1031,.1467,.11369));
@@ -59,6 +59,7 @@ surface.onBeforeCompile=function(shader) {
     }
     `+shader.fragmentShader.replace('#include <color_fragment>',`
       #include <color_fragment>
+      float textile=floor(swatch);
       vec2 pattern=vec2(grainAt.x+grainAt.z*.638,grainAt.y-grainAt.z*.34);
       vec2 twill=pattern*337.;
       float fleck=clothNoise(twill)-.5;
@@ -82,6 +83,14 @@ surface.onBeforeCompile=function(shader) {
         diffuseColor.rgb*=1.-(.07+cloth*.12+leather*.19)*pow(1.-dirt,2.);
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.205,.163,.106),
           smoothstep(.7,.86,dirt)*(.066*cloth+.175*leather));
+        if(cloth>.5 && grainAt.w>0.) {
+          // Grime transferred at the belt and below the arms.
+          float transfer=grainAt.w*smoothstep(.44,.81,.57*dirt+.43*rubbed+.26*fleck);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.071,.053,.029),.72*transfer);
+          diffuseColor.rgb*=1.+.18*weave+.16*fleck;
+          relief=.044*fleck+.033*weave-.06*valley;
+          finish=.07*transfer-.092*rubbed;
+        }
         float scuff=leather*grainAt.w*smoothstep(.52,.81,rubbed+.22*fleck);
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.59,.33,.145),.41*scuff);
         if(leather>.5 && grainAt.w>0.) {
@@ -110,6 +119,22 @@ surface.onBeforeCompile=function(shader) {
         if(tape>.5) {
           diffuseColor.rgb*=.9+.24*fleck;
           relief=.074*fleck;
+          if(grainAt.w>0.) {
+            // Two recessed rows of short lockstitches, filtered to a
+            // continuous seam as the camera moves back.
+            float edge=abs(fract(swatch)-.5)*2.5;
+            float blur=min(.084,.45*fwidth(edge));
+            float d=abs(edge-.81);
+            float puncture=1.-smoothstep(.038,.102+blur,d);
+            float thread=1.-smoothstep(.01,.042+blur,d);
+            float dash=cos(grainAt.w*820.)*(1.-smoothstep(.002,.006,fwidth(grainAt.w)));
+            float stitch=thread*(.5+.44*dash)-.54*puncture;
+            float wear=smoothstep(.6,.87,rubbed+.31*fleck+.11*edge);
+            diffuseColor.rgb*=max(.12,.95+.13*fleck+.18*(dirt-.5)+stitch-.28*wear);
+            relief+=.19*stitch;
+            finish=.12+.2*wear+.18*puncture;
+            tape*=(1.-.65*wear)*(1.-.51*puncture);
+          }
         }
         if(abs(textile-4.)<.5 && grainAt.w<-.5) {
           // The knit is measured in the unbent cuff, not in world space.
@@ -277,10 +302,11 @@ class Parts {
     }
     const {color,uv}=this.add(c,sheet(points,indices)).attributes;
     let i=0;
-    for(const row of rows) for(const [,,,tint=1,detail=0] of row) {
+    for(const row of rows) for(const [,,,tint=1,detail=0,across=0] of row) {
       const [r,g,b]=Array.isArray(tint) ? tint : [tint,tint,tint];
       color.setXYZ(i,color.getX(i)*r,color.getY(i)*g,color.getZ(i)*b);
-      uv.setY(i++,detail);
+      uv.setXY(i,uv.getX(i)+across*.4/finishes.length,detail);
+      i++;
     }
   }
 
@@ -329,79 +355,144 @@ function part(parent,name,build,cast=true,material=surface) {
   return mesh;
 }
 
+// Lay short runs of topstitch on a turned edge. The path already includes
+// the clearance from the underlying panel; front chooses its winding.
+function sew(p,c,path,front=-1) {
+  const positions=[], indices=[];
+  for(let i=1;i<path.length;i++) {
+    const [x,y,z]=path[i-1], [u,v,w]=path[i];
+    const dx=u-x, dy=v-y, dz=w-z;
+    const n=max(1,Math.round(hypot(dx,dy,dz)/.008));
+    const half=.00078*front/max(.0001,hypot(dx,dy));
+    for(let j=0;j<n;j++) {
+      const a=positions.length/3;
+      for(const s of sides) for(const t of [.1,.78]) {
+        const k=(j+t)/n;
+        positions.push(x+k*dx-s*dy*half,y+k*dy+s*dx*half,z+k*dz);
+      }
+      indices.push(a,a+1,a+2,a+1,a+3,a+2);
+    }
+  }
+  p.add(c,sheet(positions,indices));
+}
+
 function vest(p) {
-  const lime = 0xc0d52c, edge = 0xe5762a;
+  const lime=0x96aa17, edge=0xb95620, silver=[0x849698,5];
   const profile = [
-    [.052,.17,.121,0,.004,.75],[.068,.177,.128,0,.005],
-    [.077,.172,.122,.001,.002,.76],[.088,.175,.125,.001,-.003,1.06],
-    [.095,.173,.124,.001,-.004],[.14,.163,.116,0,-.006],
-    [.152,.161,.114,0,-.004,.79],[.166,.165,.119,0,.006,1.08],
-    [.184,.16,.114,0,.007],[.229,.162,.116,0,.003],
-    [.241,.164,.118,.001,.003],[.256,.16,.116,.003,-.007,.82],
-    [.284,.17,.125,.006,-.013],[.32,.178,.134,.009,.008],
-    [.369,.185,.138,.01,.005],[.411,.185,.131,.009,.002],
-    [.462,.176,.111,.004,.001],[.493,.154,.093,0,0],
+    [.043,.155,.107,0,.001,.46],[.068,.18,.128,0,.002],
+    [.076,.175,.122,.001,.002,.64],[.085,.179,.128,.001,-.003,1.06],
+    [.093,.176,.124,.001,-.004],[.138,.164,.116,0,-.006],
+    [.152,.155,.11,0,-.004,.62],[.166,.163,.119,0,.006,1.08],
+    [.183,.156,.113,0,.007],[.228,.155,.111,.001,.003],
+    [.239,.161,.117,.001,.003],[.257,.151,.109,.003,-.007,.63],
+    [.284,.169,.125,.006,-.013],[.32,.179,.134,.009,.008],
+    [.369,.19,.138,.01,.005],[.411,.191,.131,.009,.002],
+    [.462,.179,.111,.004,.001],[.493,.154,.093,0,0],
     [.512,.124,.081,0,0],[.522,.079,.072,0,0],
   ];
-  // Sample the same crumpled surface for the tape, neckline and binding.
-  // Chords across a curved chest let the safety yellow show through.
+  function at(y) {
+    const j=profile.findIndex(r=>r[0]>=y), a=profile[j-1], b=profile[j];
+    return samples(6,k=>lerp(a[k]??1,b[k]??1,(y-a[0])/(b[0]-a[0])));
+  }
+  // The hem catches on the pouches. Fan the folds towards the side darts,
+  // leaving room over the blades. Every layer follows the same cut.
   function cut([y,w,d,z,fold,shade=1],a,lift=0) {
     const round=x=>Math.sign(x)*Math.abs(x)**.88;
-    const ripple=sin(a)*cos(4*a+23*y);
-    const gather=falloff(y-.33,.089)*sin(a)**4;
-    const radius=lift+fold*.34*ripple+.004*gather*cos(43*y+4*a);
-    const shading=(1-.29*gather-.21*falloff(y-.508,.036)*cos(a)**4)*(1+.086*ripple);
-    return [(w+radius)*round(sin(a)),y+fold*(.68*sin(a)+.29*sin(3*a)),
-      z+(d+radius)*round(cos(a)),shade*shading];
+    const side=sin(a), back=max(0,-cos(a)), waist=falloff(y-.19,.13);
+    const gather=falloff(y-.327,.094)*side**4;
+    const pull=sin(5*a-12*y+.3)+.56*cos(9*a+14*y);
+    const tuck=waist*(.64*pull+.39*sin(7*a-19*y))+.62*gather*cos(43*y+4*a);
+    const radius=lift+.005*tuck+.3*fold*sin(3*a+8*y);
+    const drop=ease(.05,.126,y)*(1-ease(.2,.39,y))*(.008*side+.005*sin(3*a+.3)-.007*back*back);
+    const dart=falloff(y-.29,.088)*sin(4*a+.82);
+    const height=y+drop+fold*(.68*side+.29*sin(3*a))+.009*dart
+      -.014*falloff(y-.422,.055)*back**3;
+    const tone=shade*(1-.35*gather-.35*falloff(y-.508,.036)*cos(a)**4)
+      *(.95+.14*tuck+.052*pull);
+    return [(w+radius)*round(side),height,z+(d+radius)*round(cos(a)),tone];
   }
-  const band=(row,lift)=>samples(24,i=>cut(row,tau*i/24,lift));
-  p.panel(lime,profile.map(row=>band(row,0)),true,true);
+  const n=40;
+  const band=(row,lift)=>samples(n,i=>cut(row,tau*i/n,lift));
+  p.panel(lime,profile.map(row=>band(row,0).map(([x,y,z,t])=>{
+    const wear=.1+.76*falloff(y-.089,.091)+.61*falloff(Math.abs(x)-.16,.041);
+    return [x,y,z,t,min(1,wear)];
+  })),true,true);
   p.panel(edge,profile.slice(0,2).map(row=>band(row,.0016)),true);
-  const tapeEdges=[-1,-.86,0,.86,1];
+
+  // A shallow vented yoke laps over the back. The shoulder bands cross it.
+  const yoke=(y,u,lift)=>cut(at(y),PI+u*1.1,lift);
+  p.panel(0x81941d,[[.404,.0008,.36],[.409,.0038,1.14],[.42,.002,1],
+    [.462,.0017,1],[.493,.0015,1],[.512,.001,.87],[.522,.001,.78]].map(([y,lift,t])=>
+    samples(17,i=>{
+      const point=yoke(y,i/8-1,lift);
+      point[3]*=t;
+      return point;
+    })));
+  sew(p,0x4b5517,samples(13,i=>yoke(.415,i/6-1,.004)));
+
+  const margins=[-1,-.926,-.6,0,.6,.926,1];
+  function reflector(rows) {
+    let along=.01, last;
+    p.panel(silver,rows.map(row=>{
+      const point=v().fromArray(row[3]);
+      if(last)along+=point.distanceTo(last);
+      last=point;
+      return row.map(([x,y,z,t],i)=>{
+        const across=margins[i];
+        return [x,y,z,t*(Math.abs(across)===1?.21:1),along,across];
+      });
+    }));
+  }
   for(const row of [4,8]) {
-    const lo=band(profile[row],.0015),hi=band(profile[row+1],.0015);
-    p.panel(tape,tapeEdges.map(t=>lo.map((a,i)=>{
-      const pt=a.map((u,k)=>lerp(u,hi[i][k],.5+.5*t));
-      pt[3]*=Math.abs(t)===1?.46:1;
-      return pt;
-    })),true);
+    reflector(samples(n+1,i=>margins.map(t=>{
+      const lift=Math.abs(t)===1?.0008:.0026;
+      const lo=cut(profile[row],tau*i/n,lift), hi=cut(profile[row+1],tau*i/n,lift);
+      return lo.map((a,k)=>lerp(a,hi[k],.5-.5*t));
+    })));
   }
   const chest=profile.slice(12);
   const opening=[.009,.085,.21,.283,.41,.523,.667,1.2];
   p.panel(navy,chest.map((r,j)=>samples(9,i=>cut(r,(i/4-1)*opening[j],.0025))));
   for (const s of sides) {
     const strap=[];
+    const gusset=[.036,.32,.46,.53,.55,.5,.36,.18];
+    p.panel(0x25374a,gusset.map((w,j)=>samples(9,i=>
+      cut(profile[11+j],PI*.5*s+w*(i/4-1),.002))));
     for (const front of [1,-1]) {
-      const across=(r,a)=>cut(r,front>0?a:PI-a,.004);
-      const tapeRows=profile.slice(9,19).map((r,i)=>tapeEdges.map(t=>{
-        const point=across(r,i===9?1.03*s+t*.252:.711*s+t*.164);
-        point[3]*=Math.abs(t)===1?.46:1;
-        return point;
+      const across=(r,a,lift)=>cut(r,front>0?a:PI-a,lift);
+      const tapeRows=profile.slice(9,19).map(r=>margins.map(t=>{
+        const top=ease(.433,.515,r[0]);
+        const shoulder=s*Math.asin(min(1,(.106+s*t*.017)/r[1])**(1/.88));
+        const a=lerp((.693+.019*sin(29*r[0]+s))*s+t*.159,shoulder,top);
+        return across(r,a,(Math.abs(t)===1?.0035:.0054)+.001*top);
       }));
-      const armhole=[1.44,1.17,1.01,.99,1.02,1.16,1.47];
-      const binding=armhole.map((a,j)=>sides.map(t=>across(chest[j],s*a+t*.041)));
+      const binding=gusset.map((w,j)=>[-1,0,1].map(t=>
+        across(profile[11+j],s*(PI*.5-w)+t*.036,t?.003:.005)));
       if(front<0) {
-        strap.push(tapeEdges.map(t=>[.108*s+t*.018,.524-t*s*.006,0,Math.abs(t)===1?.46:1]));
+        strap.push(margins.map(t=>[.109*s+t*.019,.525-t*s*.004,0,1]));
         tapeRows.reverse();
         binding.reverse();
       }
       strap.push(...tapeRows);
       p.panel(edge,binding);
     }
-    p.panel(tape,strap);
+    reflector(strap);
     p.panel(edge,chest.map((r,j)=>sides.map(t=>cut(r,opening[j]*s+t*.035,.005))));
     const collar=[[.18,.205],[.05,.345],[.047,.46],[.077,.58],[.18,1.03]];
-    p.panel(0x355778,collar.map(([a,b],j)=>samples(4,i=>{
-      const u=s>0?i/3:1-i/3;
-      return cut(profile[15+j],s*lerp(a,b,u),.005+.005*sin(PI*u));
-    })));
-    p.panel(0x8eaa29,profile.slice(1,14).map(r=>sides.map(t=>cut(r,s*1.84+t*.019,.002))));
+    const lapel=(j,u,lift=0)=>cut(profile[15+j],s*lerp(...collar[j],u),.005+.005*sin(PI*u)+lift);
+    p.panel(0x355778,collar.map((_,j)=>samples(5,i=>lapel(j,s>0?i/4:1-i/4))));
+    for(const u of [.12,.88])sew(p,0x64809b,collar.map((_,j)=>lapel(j,u,.0014)),1);
+    p.panel(0x536221,profile.slice(1,12).map(r=>sides.map(t=>cut(r,s*1.84+t*.019,.003))));
   }
   p.shell(navy,[[.507,.085,.079],[.517,.088,.081],[.537,.077,.073,.004],
     [.541,.073,.068,.006]],16);
-  const zip=profile.slice(0,13).map(r=>cut(r,0,.0035));
-  p.panel(edge,zip.map(([,y,z])=>[[-.011,y,z],[0,y,z+.002],[.011,y,z]]));
-  p.panel(0x694b27,zip.map(([,y,z])=>sides.map(s=>[s*.003,y,z+.003])));
+  const zip=profile.slice(0,13).map(r=>cut(r,0,.0045));
+  p.panel(edge,zip.map(([,y,z])=>[[-.012,y,z],[0,y,z+.002],[.012,y,z]]));
+  p.panel(0x443022,zip.map(([,y,z])=>sides.map(s=>[s*.004,y,z+.003])));
+  for(let i=0;i<34;i++){
+    const [,y,z]=cut(at(.065+i*.0059),0,.009);
+    p.strip(0x796445,[-.0013,.0013].flatMap(dy=>sides.map(s=>[s*.0027,y+dy,z])));
+  }
   p.box(alloy,0,.273,.14,.012,.033,.009,0,rot(.22));
   // Radio, badge pocket and a short coiled lead across the shoulder.
   p.box(rubber,-.104,.38,.133,.063,.091,.025,.006,rot(.04,-.33,-.05));
@@ -411,23 +502,65 @@ function vest(p) {
   p.box(0xe0e7db,.076,.306,.132,.081,.052,.008,0,rot(.16,.29));
   p.box(navy,.076,.317,.138,.071,.012,.003,0,rot(.16,.29));
   p.box(0x7b8a8d,.069,.297,.141,.046,.006,.003,0,rot(.16,.29));
-  p.box(navy,0,.351,-.134,.163,.073,.012,.005,rot(-.1));
-  for(let i=0;i<3;i++) p.box(tape,-.048+.037*i,.352,-.142,.019,.047,.004,0,rot(-.1,0,-.38));
+
+  // Curve the crew patch and its three silver marks around the back.
+  function patch(u,t,lift=0) {
+    const a=PI+Math.sign(u)*Math.abs(.46*u)**(1/.88);
+    return cut(at(.352+.037*t+.003*u),a,.0048+lift);
+  }
+  const border=[-1,-.944,-.72,-.35,0,.35,.72,.944,1];
+  p.panel(0x1a344c,border.map(t=>border.map(u=>{
+    const rim=Math.abs(t)===1||Math.abs(u)===1;
+    const [x,y,z,tone]=patch(u*(1-.04*t**8),t,rim?-.003:0);
+    return [x,y,z,tone*(rim?.38:1)];
+  })));
+  for(const s of sides) {
+    sew(p,0x788d99,samples(9,i=>patch(i*.224-.896,s*.826,.0014)));
+    sew(p,0x788d99,samples(5,i=>patch(s*.91,i*.412-.824,.0016)));
+  }
+  for(let i=-1;i<=1;i++)p.panel([0xabb8b5,5],[-1,0,1].map(t=>
+    [-1,0,1].map(u=>patch(.43*i-.102*t+.105*u,.605*t,.0025))));
 }
 
 function belt(p) {
   p.shell(indigo,[[-.103,.141,.095,-.018],[-.059,.182,.122,-.013],
     [.01,.179,.125,-.007],[.058,.166,.112]],18,.83);
-  p.shell(hide,[[.007,.182,.128,-.006],[.059,.177,.126]],18,.86);
+  p.shell(hide,[[.006,.18,.126,-.006],[.01,.184,.131,-.006],
+    [.016,.182,.129,-.006],[.05,.179,.127,-.002],[.056,.181,.13,-.001],
+    [.059,.176,.124]],24,.86);
   p.box(alloy,0,.034,.128,.085,.05,.016,.006);
   p.box(hide,0,.034,.139,.063,.032,.008);
   p.box(brass,-.028,.034,.144,.038,.007,.006);
   for (const s of sides) {
+    const loop=[[.001,-.003,.55],[.007,.009,1.21],[.015,.008,.88],
+      [.047,.008,.93],[.054,.009,1.17],[.061,-.004,.54]];
+    const wrap=x=>Math.sign(x)*Math.abs(x)**.86;
     for (const t of [.52,1.09,2.29,2.83]) {
-      p.box(tan,s*.18*sin(t),.034,.129*cos(t)-.002,.025,.061,.016,0,rot(0,s*t));
+      p.panel(tan,loop.map(([y,lift,tint])=>[-1,-.68,.68,1].map(u=>{
+        const a=s*t+.08*u, rim=Math.abs(u)===1;
+        const h=lift-(rim?.005:0);
+        return [(.182+h)*wrap(sin(a)),y,(.129+h)*wrap(cos(a))-.004,
+          tint*(rim?.51:1),rim?.6:.13];
+      })));
     }
-    p.box(0x31567b,s*.085,-.04,-.125,.108,.113,.016,.007,rot(.1,-s*.25));
-    p.box(seam,s*.085,-.003,-.135,.102,.007,.005,0,rot(.1,-s*.25));
+    // A tapered patch pocket, darted around the seat with a turned lip.
+    function pocket(u,t,lift=0) {
+      const outside=-s*u;
+      const x=s*.079-.058*u*(1-.12*(1-t)**3);
+      const y=-.111+.107*t+.021*Math.abs(u)*(1-t)+.006*outside;
+      const z=-.14+.011*outside+.008*u*u+.014*(1-t)**3-.005*sin(PI*t)*(1-u*u);
+      return [x,y,z-lift];
+    }
+    const cloth=[[0,-.006,.42],[.06,0,1.12],[.32,0,.94],[.6,0,1.01],
+      [.795,0,.6],[.85,.003,1.22],[.958,.003,1.13],[1,-.004,.47]];
+    p.panel(indigo,cloth.map(([t,lift,tone])=>
+      [-1,-.914,-.71,-.36,0,.36,.71,.914,1].map(u=>{
+        const rim=Math.abs(u)===1;
+        return [...pocket(u,t,lift-(rim?.005:0)),tone*(rim?.46:1+.17*u*u)];
+      })));
+    const thread=0x817158;
+    for(const u of [-.88,.88])sew(p,thread,cloth.slice(1,-1).map(([t,lift])=>pocket(u,t,lift+.0016)));
+    for(const t of [.066,.9])sew(p,thread,samples(9,i=>pocket(.22*i-.88,t,t>.8?.0044:.0016)));
   }
   p.box(hide,-.19,-.031,-.028,.089,.175,.17,.016);
   for (let i=0;i<4;i++) {
@@ -478,19 +611,19 @@ function boot(p) {
 function clothCut(s,cut,underarm=false) {
   return cut.map(([y,w,d,z=0,fold=0,tone=1,shift=0])=>samples(16,i=>{
     const a=i*tau/16;
-    const bias=.62*sin(a+s*.68)+.34*cos(2*a-.5);
-    const pinch=fold*(.23*cos(3*a+y*8)+.14*sin(5*a+s*.76));
+    const bias=.64*sin(a+s*.68)+.39*cos(2*a-.5)+.14*sin(4*a+s);
+    const pinch=fold*(.31*cos(3*a+y*12)+.23*sin(5*a+s*.76));
     const underside=underarm?max(0,-s*sin(a))*ease(-.2,-.025,y):0;
     return [s*shift+(w+pinch)*sin(a),y+fold*bias,z+(d+pinch)*cos(a),
-      tone*(.98+.048*sin(a*4+.58)+pinch*14-.26*underside)];
+      tone*(.96+.069*sin(a*4+.58)+pinch*26-.35*underside)];
   }));
 }
 
 function outseam(p,c,s,rows) {
   p.panel(c,rows.map(row=>{
-    const [x,y,z,t]=row[s>0?4:12];
-    return [[x+s*.0004,y,z+s*.005,.55*t],[x+s*.0021,y,z+s*.002,1.55*t],
-      [x+s*.001,y,z-s*.001,.49*t],[x+s*.0003,y,z-s*.004,1.17*t]];
+    const [x,y,z,t]=row[s>0?5:11], nx=s*cos(PI/8), nz=-sin(PI/8);
+    return [[-.006,0,.58],[-.004,.002,1.5],[-.001,.003,.71],[.002,.002,1.41],[.005,0,.6]]
+      .map(([u,lift,tint])=>[x+nz*u+nx*lift,y,z-nx*u+nz*lift,t*tint]);
   }));
 }
 
@@ -1927,9 +2060,34 @@ export function createRig(scene) {
   const footing = createFooting();
   let previousTime, approach = 0, lowering = 0, speed = 0, load = 0, check = 0;
   let yaw = 0, grip = 0, sway = 0, pendulum = 0;
-  let plan, stance, rising;
+  let plan, stance, rising, resume;
+
+  // Replay drives this same skeleton. Keep the live solver, including
+  // the starting footprint of a half-finished pivot, outside the scrub.
+  function suspend() {
+    const saved={previousTime,approach,lowering,speed,load,check,yaw,grip,sway,pendulum,plan,
+      stance:stance&&{...stance}};
+    const position=root.position.clone(), eyes=head.regard.clone();
+    const boots=legs.map(({plant,from,angle,lift,pitch,startAngle,startLift,startPitch})=>
+      ({plant:plant.clone(),from:from.clone(),angle,lift,pitch,startAngle,startLift,startPitch}));
+    const wheels=trolley.wheels.map(({fork,wheel})=>[fork.rotation.y,wheel.rotation.x]);
+    return ()=>{
+      ({previousTime,approach,lowering,speed,load,check,yaw,grip,sway,pendulum,plan,stance}=saved);
+      root.position.copy(position);
+      head.regard.copy(eyes);
+      legs.forEach((leg,i)=>Object.assign(leg,boots[i]));
+      trolley.wheels.forEach(({fork,wheel},i)=>{
+        [fork.rotation.y,wheel.rotation.x]=wheels[i];
+      });
+    };
+  }
 
   function update(state,job,time,dt) {
+    if(state.replaying)resume??=suspend();
+    else if(resume) {
+      resume();
+      resume=null;
+    }
     const p = pose(state,job);
     const jo = !!p.ponytail;
     const service = state.phase==='repair' || !!p.tool;
@@ -2051,8 +2209,10 @@ export function createRig(scene) {
       : velocity*(.015+.018*(1-cos(2*cycle))+.017*(1-forward*forward));
     const transfer = free?.transfer ?? cos(cycle)*velocity*(plan?.first??1);
     const support = walk || state.grid ? 0 : .27*(legs[0].lift-legs[1].lift);
-    const swayX = shift-(.033+.017*Math.abs(side))*transfer+.016*load+support;
-    pelvis.position.set(swayX,lerp(.905-bob,.481,kneel),kneelingHip*kneel-.019*load-.032*grip);
+    const effortShift=reach*(reduced?0:sin(state.progress*tau*1.5));
+    const swayX = shift-(.033+.017*Math.abs(side))*transfer+.016*load+support+.013*effortShift;
+    pelvis.position.set(swayX,lerp(.905-bob,.481,kneel)-.007*Math.abs(effortShift),
+      kneelingHip*kneel-.019*load-.032*grip+.011*effortShift);
     pelvis.rotation.set(0,-.098*swing*(free ? 1 : forward),.022*transfer);
     const sockets = legs.map(({s})=>onBone(pelvis,v(s*.094,0,0)));
     // Lower the pelvis before extending a leg beyond its real length.

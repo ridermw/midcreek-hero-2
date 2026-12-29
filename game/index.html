@@ -22,6 +22,7 @@
       <button data-site="2" aria-keyshortcuts="C" title="B09 reserve cell (C)"><b>Bus</b><span></span></button>
       <button id="load" aria-keyshortcuts="V" title="Shed or restore load (V)"><b>Shed</b><span></span></button>
     </section>
+    <span id="plantWarning" role="alert"></span>
     <div id="loading" role="status">Powering up Hall 01</div>
     <aside id="review" class="panel" aria-label="Shift replay" hidden>
       <div class="strip"><span>SHIFT REPLAY</span><output id="timecode"></output></div>
@@ -179,7 +180,7 @@
           <div><dt>Dispatch</dt><dd>Tap the alarm and choose a kit. <kbd>1–4</kbd> select actions. <kbd>Esc</kbd> pauses or backs out.</dd></div>
           <div id="heroGuide"><dt>Walk</dt><dd><kbd>WASD</kbd> or the pad moves your technician. Drag to look, use left/right to turn and <kbd>Q/E</kbd> to tilt. <kbd>R</kbd> faces the goal. Approach and press <kbd>Space</kbd> to work. Walk away between steps without paying again. <kbd>L</kbd> toggles your lamp.</dd></div>
           <div id="echoGuide"><dt>Echo shift</dt><dd>In 3D only. Place A, move at least 1.6 m along the row and place B. Each ring shows how far the fault's sound travelled. Walk to their crossing, face the cabinet and Verify. A wrong guess costs the direct mark. <kbd>T</kbd> hides the waves. The meter works with sound off.</dd></div>
-          <div id="cascadeGuide"><dt>Cascade</dt><dd>Pick a rack or use <kbd>Z</kbd> Loop, <kbd>X</kbd> Fan or <kbd>C</kbd> Bus, then walk there. You can leave between tools. Closing the valve saves water; resealing cools the hall. The fan cools but draws charge. Restoring power recharges the cell and adds heat. <kbd>V</kbd> sheds load at a service cost. The estimate assumes no further action. Avoid 40°C and empty reserves. Missed locks cost 2% cell. Save water, charge, time and service for a better score. In Untimed, only travel and tool use advance the plant clock.</dd></div>
+          <div id="cascadeGuide"><dt>Cascade</dt><dd>Pick a rack or use <kbd>Z</kbd> Water, <kbd>X</kbd> Heat or <kbd>C</kbd> Cell, then walk there. You can leave between tools. Closing the valve saves water; resealing cools the hall. The fan cools but draws charge. Restoring power recharges the cell and adds heat. <kbd>V</kbd> sheds load at a service cost. The estimate assumes no further action. Avoid 40°C and empty reserves. Missed locks cost 2% cell. Scores reward clean repairs, water left, lowest charge, service and speed. In Untimed, only travel and tool use advance the plant clock.</dd></div>
           <div id="cartGuide"><dt>Cart</dt><dd>Face the handle and take it. Steer with the same controls, brake near the job in the outer aisle, then approach the fixture on foot.</dd></div>
           <div id="hudGuide"><dt>Instruments</dt><dd><kbd>M</kbd> opens the full map, zoom controls and system gauges. Tap the map button again to stow them. The alarm arrow points toward the work site, not a fixed route.</dd></div>
           <div><dt>Inspect</dt><dd>Use the magnifier to inspect or tour. <kbd>T</kbd> traces faults. Tap the zoom % to recenter.</dd></div>

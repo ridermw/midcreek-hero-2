@@ -22,7 +22,7 @@ export function createLens(canvas) {
   const stationTargets = [-5,0,5];
   let yaw, pitch, radius, width, height, focus, lastStation;
   let onFloor=false,cut;
-  let boom, handoff, operator;
+  let boom, handoff, operator, lastLook, pushing=0;
   let orbitX = 0, orbitY = 0;
   let watchLevel=false;
   const velocity=new Float64Array(7);
@@ -46,7 +46,7 @@ export function createLens(canvas) {
     camera.updateProjectionMatrix();
     yaw = undefined;
     cut=null;
-    handoff=operator=null;
+    handoff=operator=lastLook=null;
   }
   resize();
 
@@ -81,6 +81,14 @@ export function createLens(canvas) {
     return false;
   }
 
+  function boomLimit(x,z,dx,dz) {
+    const steps=Math.ceil(Math.hypot(dx,dz)/.045);
+    for(let i=1;i<=steps;i++) {
+      if(!clearHall(x+dx*i/steps,z+dz*i/steps,-.19))return (i-1)/steps;
+    }
+    return 1;
+  }
+
   function shoulder(state,job,dt) {
     if(state.replayAngle===1)return trackside(state);
     const h=state.hero;
@@ -89,30 +97,37 @@ export function createLens(canvas) {
     const narrow=camera.aspect<.85;
     const nearJob=state.phase==='walk'&&!h.pushing&&!state.collecting?
       1-MathUtils.smoothstep(Math.hypot(x-job.target/60,z-64/60),.44,1.5):0;
-    const side=narrow?.34:.57+.19*nearJob;
-    const tilt=limit(h.pitch*.7-.18,-.76,.28);
+    const reset=boom==null||state.reduced||state.replaying;
+    pushing=reset?+h.pushing:mix(pushing,+h.pushing,1-Math.exp(-dt*10));
+    const side=(narrow?.34:.57+.19*nearJob)+.21*pushing;
+    const tilt=limit(h.pitch*.7-.18-.18*pushing,-.91,.28);
     const length=(narrow?2.05:2.32)*Math.cos(tilt)/state.zoom;
     const dx=side*Math.cos(angle)-length*sin(angle);
     const dz=side*sin(angle)+length*Math.cos(angle);
-    // Cast the entire boom, not just its end: a short arm can span a row.
-    // Shorten immediately at an obstruction and ease out on the far side.
-    let allowed=1;
-    const steps=Math.ceil(Math.hypot(dx,dz)/.045);
-    for(let i=1;i<=steps;i++) {
-      if(clearHall(x+dx*i/steps,z+dz*i/steps,-.19))continue;
-      allowed=(i-1)/steps;
-      break;
+    // Anticipate the sweep into a wall. The present cast is always a
+    // hard upper bound, even on a single-frame turn or a quick reversal.
+    let allowed=boomLimit(x,z,dx,dz);
+    if(!reset&&lastLook!=null&&dt>0) {
+      const turn=limit(Math.atan2(sin(angle-lastLook),Math.cos(angle-lastLook))/dt,-4,4);
+      if(Math.abs(turn)>.12)for(const ahead of [.06,.12]){
+        const a=angle+turn*ahead;
+        const next=boomLimit(x+h.vx*ahead,z+h.vz*ahead,side*Math.cos(a)-length*sin(a),
+          side*sin(a)+length*Math.cos(a));
+        allowed=Math.min(allowed,next+ahead*1.18);
+      }
     }
-    boom=boom==null||state.reduced||state.replaying?allowed:Math.min(allowed,mix(boom,allowed,1-Math.exp(-dt*8)));
+    lastLook=angle;
+    boom=reset?allowed:Math.min(allowed,mix(boom,allowed,1-Math.exp(-dt*8)));
     const high=1-MathUtils.smoothstep(boom,.14,.68);
-    const y=limit(mix(1.24-length*Math.tan(tilt),1.86-.22*tilt,high),.76,2.97);
+    const y=limit(mix(1.24-length*Math.tan(tilt),1.86-.22*tilt,high)+pushing*(.25+.35*high),.76,2.97);
     camera.position.set(x+dx*boom,y,z+dz*boom);
-    camera.rotation.set(tilt-.085*high,-angle,0,'YXZ');
+    const bar=-Math.atan2(y-1.04,.87+boom*length)+.49*(h.pitch+.3);
+    camera.rotation.set(mix(tilt-.085*high,bar,pushing),-angle,0,'YXZ');
     if(boom*length<.38)camera.layers.disable(5);
     camera.fov=(narrow?77:59)+high*9;
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
-    return allowed-boom>.002;
+    return allowed-boom>.002||Math.abs(pushing-Number(h.pushing))>.002;
   }
 
   // Free look and the close service shot have different pivots. Carry

@@ -73,7 +73,7 @@ export function faceGoal(state,job) {
     job.type==='thermal'?1.48:job.type==='fire'?1.11:state.step?.96:1.21;
   const distance=hypot(goal.targetX-state.player/units,goal.targetZ-state.lane/units);
   h.aim=goal.yaw;
-  h.aimPitch=goal.close&&goal.kind!=='park'?atan2(y-(state.ponytail?1.6:1.72),distance):-.12;
+  h.aimPitch=goal.kind==='park'?-.3:goal.close?atan2(y-(state.ponytail?1.6:1.72),distance):-.12;
   h.turn=h.tilt=0;
 }
 
@@ -189,7 +189,7 @@ function advance(state,job,tick) {
 export function heroStep(state,job,dt) {
   const h=state.hero;
   if(!h||!h.free||state.patrol||state.inspect!=null||state.station!=null)return false;
-  const heavy=state.route==='foot'&&(state.plant||job.type==='power'||job.type==='thermal');
+  const heavy=state.route==='foot'&&(!!state.plant||job.type==='power'||job.type==='thermal');
   const pace=h.pushing?1.32:heavy?1.33:1.62;
   let distance=0;
   for(let left=dt;left>1e-9;){
@@ -221,12 +221,18 @@ export function heroStep(state,job,dt) {
       if(t===1)h.aim=null;
     }
     const {x,z}=walkInput(h,tick,state.reduced);
+    // Side travel opens the hips under a steady gaze. Keep the exact
+    // input ray on diagonals, just shorten the stride when backing up.
+    const across=x*cos(h.yaw)+z*sin(h.yaw);
+    const back=Math.max(0,z*cos(h.yaw)-x*sin(h.yaw));
+    const rate=pace*(1-(h.pushing?.1:.29)*back*back);
     const response=1-Math.exp(-tick*(h.recovery>.14&&h.pushing?2.25:h.pushing?7.5:state.reduced?34:x||z?13:19));
-    h.vx+=(x*pace-h.vx)*response;
-    h.vz+=(z*pace-h.vz)*response;
+    h.vx+=(x*rate-h.vx)*response;
+    h.vz+=(z*rate-h.vz)*response;
     const moved=advance(state,job,tick);
     distance+=moved;
-    const turn=wrap(PI-h.yaw-h.bodyYaw);
+    const open=h.pushing?0:1.29*across*(1-.91*back);
+    const turn=wrap(PI-h.yaw-open-h.bodyYaw);
     if(h.pushing) {
       // Four swivelling casters allow a sideways push. Turning the bar
       // pivots the operator around the axle only while actually rolling.
@@ -242,7 +248,7 @@ export function heroStep(state,job,dt) {
           state.lane=v*units;
         }
       }
-    } else h.bodyYaw+=turn*(1-Math.exp(-tick*15));
+    } else h.bodyYaw+=Math.max(-6.1*tick,Math.min(6.1*tick,turn*(1-Math.exp(-tick*13))));
   }
   state.speed=h.free?Math.min(1,distance/Math.max(.0001,dt*pace)):0;
   if(state.speed>.01)state.heading=atan2(h.vx,h.vz);

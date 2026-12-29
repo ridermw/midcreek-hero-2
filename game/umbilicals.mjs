@@ -546,8 +546,11 @@ export function createUmbilicals(parent) {
       const { pendant } = live;
       const local = bay === active && !state.grid && !state.storm;
       const tool = local && work ? Math.sin(Math.PI*work) : 0;
+      const intake=state.plant?.sites[1];
       const fan = state.storm ? (state.storm.plan?.id==='cool'?.88:.13) :
-        local && type === 'thermal' ? spin : vented && !state.grid ? .4 : 0;
+        state.plant?.trip ? 0 : intake && bay===state.jobs[1][1] ?
+          intake.done ? 1 : local ? spin : intake.step ? 0 : .16 :
+          local && type === 'thermal' ? spin : vented && !state.grid ? .4*(state.plant?.load??1) : 0;
       const wake = draft*Math.max(0, 1-Math.abs(mesh.position.x-cartX)/1.28);
       if (tool || wake || fan) pendant.awake = settle;
       if (!pendant.awake) continue;

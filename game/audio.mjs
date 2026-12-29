@@ -65,6 +65,10 @@ export function pauseSound(value) {
   if (enabled) scene.gate(!paused,false);
 }
 
+export function changeShift(state) {
+  if(scene)scene.changeShift(state);
+}
+
 export function updateSound(state,job,time,dt) {
   if (enabled && !paused) scene.update(state,job,time,dt);
 }
@@ -369,13 +373,23 @@ export function createScene(ctx,output=ctx.destination) {
     spill.connect(loop);
     fan.connect(rotor);
     stall.connect(rotor);
-    let drop=0,rub=0,hum=0,last;
+    let drop=0,rub=0,hum=0,last,alarm=0,level=0;
     function drive(state,time,x,z,yaw,earY) {
       const p=state.plant, [valve,intake,feed]=p.sites;
       for(const source of sources)source.locate(x,z,yaw,earY);
-      if(time<last)drop=rub=hum=0;
+      if(time<last)drop=rub=hum=alarm=0;
       last=time;
       if(p.trip)return;
+      if(p.alert!==level){
+        level=p.alert;
+        alarm=time;
+      }
+      if(level&&time>=alarm){
+        const target=p.temp>=34?rotor:!feed.step&&p.charge<p.water?supply:loop;
+        voice(target,771,-27,.27,{attack:.016,hold:.048});
+        if(level>1)voice(target,1042,-29,.21,{attack:.012,hold:.036,delay:.16});
+        alarm=time+(level===1?4.2:level===2?2.14:1.09);
+      }
       if(!valve.step&&time>=drop)drop=time+detail('coolant',0);
       if(!intake.step&&time>=rub)rub=time+detail('thermal',0);
       if(time>=hum) {
@@ -387,7 +401,8 @@ export function createScene(ctx,output=ctx.destination) {
         hum=time+.53;
       }
     }
-    return {bus,loop,supply,drive,source:type=>({coolant:loop,thermal:rotor,power:supply})[type]};
+    return {bus,loop,supply,drive,source:type=>({coolant:loop,thermal:rotor,power:supply})[type],
+      reset(){drop=rub=hum=alarm=level=0}};
   }
 
   const crew=pan(hall), boots=[pan(crew,-.13),pan(crew,.13)];
@@ -1336,7 +1351,7 @@ export function createScene(ctx,output=ctx.destination) {
     const plant=state.plant;
     const standby=plant ? plant.trip?1:1-plant.load+(plant.sites[2].step?0:.19) :
       type==='power' ? 1-.48*isolated : type==='fire' ? .16+.36*isolated : .52*coast;
-    const speed=1-.64*standby;
+    const speed=(1-.64*standby)*(plant&&!plant.trip?1+.085*plant.alert:1);
     const focus=state.scan || (phase==='work' && state.precision);
     if (state.station!=null) space(...serviceRooms[state.station]);
     else if (listener?.occluded) space(.81,4520);
@@ -1409,5 +1424,21 @@ export function createScene(ctx,output=ctx.destination) {
     if (open) ctx.resume().catch(()=>{});
     else suspend=setTimeout(()=>ctx.suspend().catch(()=>{}),60);
   }
-  return {play,update,gate};
+  function changeShift(state) {
+    // The master is behind the pause gate here. Reset shared source sends
+    // before opening it, rather than one render frame after the first note.
+    for(const source of playing)source.stop(ctx.currentTime);
+    selectMode(state);
+    plantMix?.reset();
+    for(const channel of [spill,stall,flame,fan,contact,tyres,rack,plantMix?.bus])if(channel) {
+      channel.gain.cancelScheduledValues(ctx.currentTime);
+      channel.gain.setValueAtTime(0,ctx.currentTime);
+    }
+    local.gain.cancelScheduledValues(ctx.currentTime);
+    local.gain.setValueAtTime(coupled?0:1,ctx.currentTime);
+    previousBeat=previousProgress=previousFault=undefined;
+    nextMix=effort=breathEnd=nextBreath=0;
+    sole.fill(0);
+  }
+  return {play,update,gate,changeShift};
 }

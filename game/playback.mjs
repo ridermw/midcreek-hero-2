@@ -12,7 +12,7 @@ const patrolFields=['x','z','vx','vz','pitch','yaw','speed','cycle','distance','
 const heroFields=['vx','vz','pitch','yaw','bodyYaw','cartX','cartZ','cartYaw','front','kick'];
 const gridFields=['spin','power','frequency','voltage','temp','charge','surge','demand'];
 const stormFields=['time','remaining','flash','rain','charge','power','temp','flywheel','loss','service'];
-const plantFields=['time','charge','water','temp','peak','deficit'];
+const plantFields=['time','charge','low','water','temp','peak','deficit'];
 const gaitFields=['time','beat','d','acceleration'];
 const cuts=['phase','index','step','route','collecting','station','inspect','scan','traced','surveyed',
   'ponytail','reduced','zoom','errors','attempted','precision','prepared','restoredAt','visor','handsOn','infrared'];
@@ -22,7 +22,7 @@ const cuts=['phase','index','step','route','collecting','station','inspect','sca
 function sameScene(a,b) {
   for(const key of cuts)if(a[key]!==b[key])return false;
   if(a.echo!==b.echo||a.hero?.hit!==b.hero?.hit)return false;
-  if(a.plant?.shed!==b.plant?.shed)return false;
+  if(a.plant?.shed!==b.plant?.shed||a.plant?.alert!==b.plant?.alert||a.plant?.untimed!==b.plant?.untimed)return false;
   if(a.sweep&&(a.pulse>b.pulse||a.pulse<0&&b.pulse>=0))return false;
   const p=a.patrol,q=b.patrol,g=a.grid,h=b.grid;
   if(a.history.length!==b.history.length || !!p!==!!q || !!g!==!!h)return false;

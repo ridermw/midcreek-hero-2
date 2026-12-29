@@ -617,9 +617,11 @@ button.primary:hover:enabled { background-color: #ffdc80; }
 #plant button:hover:enabled { background: #2a5362; }
 #plant button[aria-pressed=true] { border-color: var(--mint); color: var(--mint); background: #154144; }
 #plant .restored { opacity: .82; color: #91e3cd; }
-#plant button.risk { border-color: #ff906c; color: #ffad8d; }
+#plant button.risk { border-color: var(--brass); color: var(--brass); }
+#plant button.urgent { background: #502624; color: #ffdfce; border-color: #ff916f; }
+#plantWarning { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #plant span, #plantStats { font: 700 .71rem/1.15 var(--mono); display: block; padding-top: 3px; }
-#plantStats { text-align: center; color: var(--mint); }
+#plantStats { text-align: center; color: var(--mint); white-space: pre-line; line-height: 1.38; }
 #plant #load { color: var(--brass); }
 @media(max-width: 1000px) {
   main.cascade #tools { left: var(--left); transform: none; }
@@ -696,6 +698,7 @@ button.primary:hover:enabled { background-color: #ffdc80; }
   top: calc(var(--top) + 63px); width: 188px; height: auto; padding: 5px;
 }
 .onboard.cascade.instruments #map { display: block; margin: 0; height: auto; }
+.onboard.cascade.instruments:has([value=report]) #map { display: none; }
 @media (max-width: 640px) {
   .onboard.cascade.instruments #overview { top: calc(var(--top) + 118px); width: 154px; }
   .onboard.cascade #tools { left: 50%; transform: translateX(-50%); }

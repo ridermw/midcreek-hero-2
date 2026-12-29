@@ -146,6 +146,22 @@ test('the kneeling leg clears the falling jet without losing either valve grip',
   }
 });
 
+test('scrubbing into a nearby walk cannot replace the live work stance on return',()=>{
+  const {rig,hero,state,job,tick,boots}=technician(true);
+  state.player=job.target-33;
+  state.phase='walk';
+  const time=tick();
+  const prior={...state,hero:{...hero},replaying:true};
+  state.player=job.target;
+  state.phase='repair';
+  hero.free=false;
+  for(let n=0;n<60;n++)tick();
+  const contacts=lugs(boots);
+  rig.update(prior,job,time,0);
+  tick();
+  lugs(boots).forEach((p,i)=>assert.ok(p.distanceTo(contacts[i])<1e-5,'replay foot leaked into live pose'));
+});
+
 test('standing up from a repair keeps a support foot and carries the head back into free movement',()=>{
   for (const jo of [true,false]) {
     const {rig,hero,state,job,root,boots,tick}=technician(jo);

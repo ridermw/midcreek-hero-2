@@ -19,8 +19,8 @@ export function createCascade(ponytail,random=Math.random) {
   const flow=Math.round(14*Math.sqrt(sample.target/2.8));
   sample.extra='Flow '+flow+' L/min';
   sample.caption=[sample.channel+' '+sample.reading,sample.reference,sample.extra].join(' · ');
-  state.plant={sites:jobs.map(()=>remember(state)),time:0,charge:100,water:100,temp:27,
-    deficit:0,shed:false,trip:'',load:.76,peak:27,leakRate:100*flow/(12*60)};
+  state.plant={sites:jobs.map(()=>remember(state)),time:0,charge:100,low:100,water:100,temp:27,
+    deficit:0,shed:false,trip:'',load:.76,peak:27,alert:0,leakRate:100*flow/(12*60)};
   return state;
 }
 
@@ -42,6 +42,7 @@ export function switchLoad(state) {
 function updateLoad(p) {
   const power=p.sites[2];
   p.load=p.shed?.59:power.done?1:power.step?.87:.76;
+  p.alert=severity(p,outlook(p));
 }
 
 export function tickPlant(state,dt) {
@@ -52,11 +53,24 @@ export function travelCost(state,metres) {
   if(state.plant.untimed)advanceCascade(state,metres/1.5);
 }
 
-export function runScore(state) {
+export function scorecard(state) {
   const p=state.plant;
-  const penalty=.42*(100-p.water)+.23*(100-p.charge)+2.4*p.deficit+
-    .4*p.time+12*state.errors+3*(6-state.precise);
-  return p.trip?0:Math.max(1,Math.round(100-penalty));
+  // Count the lowest charge, not the charge at handover: there is no
+  // reward for idling with the supply live. Service loss is in full-load seconds.
+  const scores=[
+    ['Repairs',Math.max(0,12+3*state.precise-4*state.errors),30],
+    ['Water',Math.round(.15*p.water),15],
+    ['Cell low',Math.round(.15*p.low),15],
+    ['Service',Math.max(0,25-Math.round(.78*p.deficit)),25],
+    ['Time',Math.max(0,15-Math.round(.3*Math.max(0,p.time-20))),15],
+  ];
+  const total=p.trip?0:scores.reduce((sum,[,value])=>sum+value,0);
+  const grade=total>=92?'A+':total>=84?'A':total>=74?'B':total>=60?'C':'D';
+  return {scores,total,grade};
+}
+
+export function runScore(state) {
+  return scorecard(state).total;
 }
 
 export function serviceLevel(plant) {
@@ -72,6 +86,7 @@ export function loopFlow(plant) {
 
 function trip(state,reason) {
   state.plant.trip=reason;
+  state.plant.alert=3;
   state.phase='lost';
   stopHero(state);
   state.hero.free=false;
@@ -98,6 +113,12 @@ export function outlook(p) {
   return {remaining,risk,draw,spill,equilibrium};
 }
 
+function severity(p,{remaining,risk}) {
+  if(!risk)return 0;
+  const heat=risk==='Heat trip'?p.temp:0;
+  return heat>=39||remaining<=4?3:heat>=37||remaining<=9?2:heat>=34||remaining<=14?1:0;
+}
+
 export function advanceCascade(state,seconds) {
   if(!['walk','work','repair'].includes(state.phase)||!(seconds>0))return;
   const p=state.plant;
@@ -106,12 +127,14 @@ export function advanceCascade(state,seconds) {
   p.time+=span;
   p.water=Math.max(0,p.water-spill*span);
   p.charge=Math.min(100,Math.max(0,p.charge-draw*span));
+  p.low=Math.min(p.low,p.charge);
   p.temp=equilibrium+(p.temp-equilibrium)*Math.exp(-span/34);
   p.peak=Math.max(p.temp,p.peak);
   p.deficit+=span*(1-p.load);
   state.pressure=Math.max(0,Math.min(1,(p.temp-27)/13));
   state.elapsed+=span;
   if(span===remaining)trip(state,risk);
+  else p.alert=severity(p,{remaining:remaining-span,risk});
 }
 
 export function sites(state) {
@@ -140,6 +163,7 @@ export function finishOperation(state) {
   if(state.phase==='lost')return;
   // A clean connection keeps the bus alive without a restart surge.
   if(!state.precision)state.plant.charge=Math.max(0,state.plant.charge-2);
+  state.plant.low=Math.min(state.plant.low,state.plant.charge);
   if(!state.plant.charge)return trip(state,'Cell empty');
   arrive(state);
   const {sites}=state.plant;
@@ -156,6 +180,7 @@ export function finishOperation(state) {
     state.phase='done';
     state.plant.shed=false;
     updateLoad(state.plant);
+    state.plant.alert=0;
     return;
   }
   state.phase='walk';

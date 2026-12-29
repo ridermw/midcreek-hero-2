@@ -1,6 +1,6 @@
-import { outlook, serviceLevel } from './cascade.mjs';
+import { outlook, scorecard, serviceLevel } from './cascade.mjs';
 
-const names=['Loop','Fan','Bus'];
+const names=['Water','Heat','Cell'];
 
 export function plantPanel(el,select,shed) {
   const strip=el('plant');
@@ -9,7 +9,8 @@ export function plantPanel(el,select,shed) {
   const meters=strip.querySelectorAll('span');
   const stats=el('plantStats');
   const call=el('call');
-  let key;
+  const warningText=el('plantWarning');
+  let key,announced='';
   buttons.forEach((b,i)=>{b.onclick=()=>select(i)});
   power.onclick=shed;
 
@@ -17,40 +18,51 @@ export function plantPanel(el,select,shed) {
     const plant=state.plant;
     strip.hidden=!plant||state.phase==='brief';
     stats.hidden=!plant;
-    if(strip.hidden)return;
+    if(strip.hidden){
+      announced=warningText.textContent='';
+      return;
+    }
     const {water,temp,charge,load}=plant;
     const {risk,remaining}=outlook(plant);
     const eta=Math.ceil(remaining);
     const active=['walk','repair','work'].includes(state.phase);
     const running=active&&!state.replaying&&!setting&&state.phase!=='work';
-    const urgent=active&&eta<=10;
-    const values=[Math.ceil(water)+'%',temp.toFixed(1)+'°',Math.ceil(charge)+'%',Math.round(100*load)+'%'];
+    const urgent=active&&plant.alert>=2;
+    const values=[Math.ceil(water)+'%',temp.toFixed(1)+'°C',Math.ceil(charge)+'%','Load '+Math.round(100*load)+'%'];
     const next=[...values,state.index,state.step,state.phase,plant.shed,state.history.length,eta,
-      Math.floor(plant.time),running,serviceLevel(plant)].join('/');
+      Math.floor(plant.time),running,plant.alert,serviceLevel(plant)].join('/');
     if(!force&&key===next)return;
     key=next;
     const list=plant.sites;
-    const warning=[(water<26||urgent&&risk==='Loop dry')&&!list[0].step,
-      temp>37||urgent&&risk==='Heat trip',(charge<26||urgent&&risk==='Cell empty')&&!list[2].step,false];
+    const warning=['Loop dry','Heat trip','Cell empty'].map(kind=>active&&risk===kind&&plant.alert>0);
+    if(!state.replaying){
+      const message=active&&plant.alert>0?risk+':'+plant.alert:'';
+      if(message!==announced){
+        announced=message;
+        warningText.textContent=message?`${risk} estimated in ${eta} plant seconds.`:'';
+      }
+    }
     if(active&&!setting&&!state.replaying) {
       const mode=plant.untimed?'Plant':'Live';
       const status=risk?`${risk} ~${eta}s`:'Holding';
       call.textContent=`${mode} · ${state.history.length}/3 · ${status}`;
       call.classList.toggle('deficit',urgent);
     }
-    stats.textContent=`${Math.floor(plant.time)} s · ${serviceLevel(plant)}% served`;
+    stats.textContent=state.phase==='done'?scorecard(state).scores.map(([name,value,max])=>
+      name+' '+value+'/'+max).join('\n'):`${Math.floor(plant.time)} s · ${serviceLevel(plant)}% served`;
     for(const [i,b] of [...buttons,power].entries()) {
       const site=list[i];
       const selected=site?state.index===i&&!site.done:plant.shed;
       const label=site?names[i]+(site.done?' ✓':site.step?' ½':''):plant.shed?'Restore':'Shed';
       b.classList.toggle('risk',warning[i]);
+      b.classList.toggle('urgent',warning[i]&&urgent);
       b.classList.toggle('restored',!!site?.done);
       b.setAttribute('aria-pressed',String(selected));
       if(b.firstElementChild.textContent!==label)b.firstElementChild.textContent=label;
       b.disabled=!running||!!site?.done;
-      const text=(site?'B'+String(state.jobs[i][1]+7).padStart(2,'0')+' · ':'')+values[i];
+      const text=(site?'B'+String(state.jobs[i][1]+7).padStart(2,'0')+' ':'')+values[i];
       if(meters[i].textContent!==text)meters[i].textContent=text;
-      const status=site?(site.done?'online':site.step?'one step left':'fault'):'load';
+      const status=site?(site.done?'online':site.step?'one step left':'fault'):'';
       b.setAttribute('aria-label',label+' '+text+', '+status);
     }
   };

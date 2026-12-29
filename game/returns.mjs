@@ -9,7 +9,7 @@ const jackets=[0xdf983a,0x398fab];
 const doors=['PSU  A+B','LEAF  48','AIR  RTN','FABRIC'];
 
 // The far side of the aisle needs relief at grazing angles, but not a
-// mesh per socket. Press reusable doors and one square cooler grille.
+// mesh per socket. Press reusable doors and inserts.
 function press(c, seed) {
   const rand = seeded(seed);
   function rect(x,y,w,h,color) {
@@ -197,7 +197,7 @@ function press(c, seed) {
     tag(291,16);
     vent(19,872,298,32);
   }
-  return {door,fan,rect,tag,vent,stamp,bolt};
+  return {door,rect,tag,vent,stamp};
 }
 
 // Keep the lit cores and their footprint together in a half-resolution
@@ -336,7 +336,7 @@ function sightGlass(fronts,glow,worn) {
   });
 }
 
-// The last column holds the chiller grilles and serial plates. Merge stamps
+// The last column holds the chiller coils and serial plates. Merge stamps
 // per visibility group, so neither extra labels nor variants add draw calls.
 export function returnPanels(worn=null) {
   const tiles = new Map();
@@ -350,16 +350,24 @@ export function returnPanels(worn=null) {
       tile(i,width*i,0,width,height);
       press(c,182+i).door(i);
     }
-    const {fan,rect,tag,vent,stamp,bolt}=press(c,309);
-    tile('fan',margin+8,8,320,320);
-    rect(0,0,320,320,'#27343d');
-    fan(160,160,147);
-    for (let y=10;y<315;y+=11) {
-      rect(9,y,302,4,'#15222c');
-      rect(9,y,302,1,steel);
+    const {rect,tag,vent,stamp}=press(c,309);
+    tile('coil',margin+8,8,256,256);
+    rect(0,0,256,256,'#071016');
+    for(let x=1;x<256;x+=6) {
+      rect(x,0,3,256,'#13222b');
+      rect(x,0,1,256,'#263741');
     }
-    for (const x of [16,304]) for (const y of [16,304]) bolt(x,y);
-    tag(268,281);
+    for(const y of [48,126,204])rect(0,y,256,5,'#0d1922');
+    const shade=c.createRadialGradient(128,128,32,128,128,123);
+    shade.addColorStop(0,'#02070a00');
+    shade.addColorStop(1,'#02070ae6');
+    rect(0,0,256,256,shade);
+    tile('rating',margin+8,272,152,50);
+    rect(0,0,152,50,ink);
+    stamp(4,4,144,21,'CDU  /  EC',paper);
+    tag(7,30);
+    rect(42,31,94,3,steel);
+    rect(42,37,67,3,steel);
     tile('vent',margin+8,336,152,192);
     vent(0,0,152,192);
     tile('log',margin+170,336,154,192);

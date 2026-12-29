@@ -2,6 +2,7 @@ import { Group, MeshStandardMaterial, Quaternion, Vector3 } from 'three';
 import { fabricate, seeded, stencil } from './fabrication.mjs';
 import { frameWindows, westWall, windowSill } from './weather.mjs';
 import { returnPanels, wireDoor } from './returns.mjs';
+import { createExtractors, extractorOffsets } from './extractors.mjs';
 
 const alloy = 0x919fa6;
 const charcoal = 0x172934;
@@ -292,17 +293,18 @@ function rearPlant(f, face) {
   }
 }
 
-function exchanger(f, face) {
+function exchanger(f, face, parent) {
   const rand = seeded(457);
   const label = sign(stencil('CDU  /  RETURN', '#27464e','#eef3ed',512,96));
-  for(const i of [-7,-4,0,4,7]) {
-    const x = i+.21;
-    const z = 4.4;
+  const banks = [-7,-4,0,4,7].map(i=>i+.21);
+  const z = 4.4;
+  for(const x of banks) {
     f.box(x,.07,z,1.74,.14,.77,0x20323b);
-    f.body(x,.61,z,1.81,1.073,.81,0xb4c1bf);
-    for(const u of [x-.435,x+.435]){
+    for(const offset of extractorOffsets){
+      const u=x+offset;
       face('vent',u,.64,z+.411,.75,.806,0);
-      face('fan',u,.64,z-.411,.75,.806);
+      face('coil',u,.64,z-.217,.68,.68);
+      face('rating',u-.22,.983,z-.415,.114,.038);
       f.box(u,1.136,z,.684,.04,.734,0x56656a);
       face('vent',u,1.159,z,.637,.666,onTop);
       for(let j=0;j<7;j++){
@@ -316,10 +318,10 @@ function exchanger(f, face) {
       f.box(x+.922,.593,z-.184+j*.084,.024,.104,.026,rand()>.23?0x4ae2b4:0xc8ae54,f.light);
     }
     for (let j=0;j<2;j++){
-      const xx=x-.51+j*.93;
-      f.pipe([xx,.23,3.73],[xx,.23,4.07],.064, j?teal:0x447187,f.enamel);
-      f.pipe([xx,.23,3.78],[xx,.23,3.82],.091,alloy);
-      f.pipe([xx,.23,3.865],[xx,.374,3.865],.022,alloy);
+      const xx=x-.51+j*.93, inlet=.214;
+      f.pipe([xx,inlet,3.73],[xx,inlet,4.07],.064, j?teal:0x447187,f.enamel);
+      f.pipe([xx,inlet,3.78],[xx,inlet,3.82],.091,alloy);
+      f.pipe([xx,inlet,3.865],[xx,.374,3.865],.022,alloy);
       f.box(xx,.385,3.865,.235,.026,.052,j?yellow:0xb43c2d);
     }
   }
@@ -330,6 +332,7 @@ function exchanger(f, face) {
       f.box(j+.03,.054,z,.076,.112,.102,charcoal);
     }
   }
+  return createExtractors(parent,banks,z,f.enamel);
 }
 const onTop = new Quaternion().setFromAxisAngle(new Vector3(1,0,0), -Math.PI/2);
 
@@ -383,7 +386,7 @@ export function createArchitecture(scene, worn) {
   const foreground = new Group();
   const near = fabricate(foreground);
   near.enamel.roughnessMap = worn;
-  exchanger(near,panels.face);
+  const extractors=exchanger(near,panels.face,foreground);
   near.finish();
   panels.mount(foreground);
   // Like the ceiling, these tall closures belong only to interior shots.
@@ -404,5 +407,5 @@ export function createArchitecture(scene, worn) {
   back.finish();
   panels.mount(exhaust);
   scene.add(foreground,closure,otherAisles,exhaust);
-  return {foreground,otherAisles,exhaust};
+  return {foreground,otherAisles,exhaust,extractors};
 }

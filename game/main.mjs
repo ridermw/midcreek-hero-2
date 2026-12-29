@@ -5,7 +5,7 @@ import { bays } from './hall.mjs';
 import { stations } from './facility.mjs';
 import { toolIcon } from './tools.mjs';
 import { journey, stride } from './motion.mjs';
-import { toggleSound, cue, pauseSound, updateSound } from './audio.mjs';
+import { toggleSound, cue, pauseSound, updateSound, changeShift } from './audio.mjs';
 import { createGrid, advanceGrid, gridAction } from './grid.mjs';
 import { createDrill, drillAction, drillProfiles } from './drill.mjs';
 import { switchboard } from './switchboard.mjs';
@@ -20,7 +20,7 @@ import { duration as testDuration, probeAction, runPulse } from './thermal.mjs';
 import { probePanel } from './probe-panel.mjs';
 import { startEcho, nextEcho, listen, faceEcho } from './echo.mjs';
 import { echoPanel } from './echo-panel.mjs';
-import { createCascade, startRun, selectSite, switchLoad, finishOperation, tickPlant, travelCost, runScore, serviceLevel } from './cascade.mjs';
+import { createCascade, startRun, selectSite, switchLoad, finishOperation, tickPlant, travelCost, scorecard, serviceLevel } from './cascade.mjs';
 import { plantPanel } from './cascade-panel.mjs';
 
 const el = id => document.getElementById(id);
@@ -161,6 +161,8 @@ function pilotControls(job,force=false) {
     take?'Walk to the handle on the rack side.':
     park?h.cartZ<1.83?'Wheel the cart away from the racks.':
       h.cartZ>2.34?'Pull back toward the racks. Leave room to pass.':'Park the cart in the mint box.':
+    state.plant?['Valve stops loss. Seal cools the hall.','Fan cools the hall but draws charge.',
+      'Power recharges the cell but adds heat.'][state.index]:
     job.type==='fire'?'Stay in the outer aisle to the exit.':
     'Walk to '+job.rack+'. '+(touch.matches?'Drag to look or tap Face.':'Drag to look or press R.');
   el('message').lastElementChild.textContent=hint;
@@ -398,7 +400,9 @@ function frame(time) {
   if(state.phase==='listen')receivers(state,clock);
   else if(state.patrol)patrolControls(job);
   else if(state.hero&&state.phase==='walk')pilotControls(job);
-  const active=animation || walking || moving || state.storm?.remaining>0 || state.pulse>=0&&state.pulse<testDuration ||
+  const liveAisle=state.hero&&!state.reduced&&!state.patrol&&state.inspect==null&&
+    (state.phase==='walk'||state.phase==='repair'||state.phase==='listen'||state.scan||state.servicePose);
+  const active=animation || walking || moving || liveAisle || state.storm?.remaining>0 || state.pulse>=0&&state.pulse<testDuration ||
     state.shock>0 || state.restoredAt!=null && clock-state.restoredAt<3.8;
   if (active || time-lastPaint>=32) {
     const visualStep=lastPaint===-Infinity?dt:Math.min(.1,Math.max(0,time-lastPaint)/1000);
@@ -417,6 +421,7 @@ function frame(time) {
 }
 
 function act(choice,bay) {
+  if(state.plant&&choice==='report')return el('hud').click();
   if(state.plant&&choice==='begin'){
     startRun(state,untimed());
     feedback('dispatch');
@@ -646,6 +651,7 @@ function controls() {
   const searching=Boolean(state.sweep);
   const listening=state.phase==='listen';
   const cascade=!!state.plant;
+  const report=cascade&&state.phase==='done'&&scorecard(state);
   canvas.parentNode.classList.toggle('cascade',cascade);
   if(!listening)el('gauges').removeAttribute('aria-label');
   el('call').classList.remove('deficit');
@@ -766,8 +772,8 @@ function controls() {
     active?state.traced?'Trace: '+job.telemetry:job.symptom:'No active faults on this rack.',
     [['previous','Previous'],['next','Next'],['tour','Tour'],['return','Return']],
   ]:{
-    brief:['Three alarms at once',untimed()?'Travel and tools cost plant time. Shed load to slow heating.':
-      'Walk to any fault. Stay below 40°C. Shed load to buy time.',
+    brief:['Three alarms at once',untimed()?'Only travel and tools cost time. Shed load to slow heating.':
+      'Cool before restoring power. Shedding buys time but costs service. Limit: 40°C.',
       [['begin','Start'],['crew',state.ponytail?'Crew: Jo':'Crew: Max']]],
     ready:[current,state.scan?'Tap the warm rack for help (costs a mark).':
       direct?touch.matches?'Use the pad to walk. Drag to look.':'WASD to walk. Drag to look. H for Visor.':
@@ -789,8 +795,9 @@ function controls() {
       state.plant.trip==='Heat trip'?'Shed load until cooling is back.':state.plant.trip==='Loop dry'?
         'Close the valve at B07 first.':'Bring up B09 before the cell drains.',[['again','Try again']]]:
       ['Reserve depleted',`${state.index} of ${tasks} restored. Save the cart for heavy kits.`,[['again','Try again']]],
-    done:cascade?[`Hall stable · ${runScore(state)}/100`,
-      `${state.plant.time.toFixed(1)} s · ${serviceLevel(state.plant)}% served · Peak ${state.plant.peak.toFixed(1)}°C · ${state.precise}/6 locks`,[['again','Play again']]]:
+    done:cascade?[`Hall stable · ${report.grade} · ${report.total}/100`,
+      `${state.plant.time.toFixed(1)} s · ${serviceLevel(state.plant)}% served · Peak ${state.plant.peak.toFixed(1)}°C · ${state.precise}/6 locks`,
+      [['again','Play again'],['report',expanded?'Hide score':'Scorecard']]]:
       ['Hall stable',`${state.usedSetpoint?'Setpoints':'Timed'} · ${state.marks}/${tasks*2} marks · ${state.errors===0?'No mistakes':`${state.errors} mistake${state.errors===1?'':'s'}`}`,[['again','Play again'],['grid','Black start'],['storm','Storm watch']]],
   }[state.phase];
   el('message').classList.toggle('bad',Boolean(state.hint&&!station&&!inspecting||state.phase==='lost'));
@@ -800,7 +807,7 @@ function controls() {
   const controls=buttons.map(([choice,label],index)=>{
     const button=document.createElement('button');
     if ((inspecting || station) ? choice==='return' : !index && !['repair','work','walk'].includes(state.phase)) button.className='primary';
-    if (!setting && !inspecting && !station && !['lock','setpoint','drive','auto'].includes(choice)) button.innerHTML=toolIcon(choice==='begin'?'dispatch':choice);
+    if (!setting && !inspecting && !station && !['lock','setpoint','drive','auto','report'].includes(choice)) button.innerHTML=toolIcon(choice==='begin'?'dispatch':choice);
     if (choice==='setpoint')button.className='setpoint';
     button.append(label);
     button.value=choice;
@@ -1179,6 +1186,7 @@ function startMode(mode) {
     feedback(state.phase+':entry');
   }
   if(!state.echo&&!state.plant)assignHero();
+  changeShift(state);
   menu.close();
   resetCamera();
   controls();

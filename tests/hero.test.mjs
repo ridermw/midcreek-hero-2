@@ -58,6 +58,21 @@ test('diagonal contact slides along cabinets, with the same stop at 30 and 120 H
   assert.ok(Math.abs(positions[0]-positions[1])<1e-6);
 });
 
+test('the torso opens into a sidestep while head and input direction stay fixed; backwards travel is slower',()=>{
+  const s=shift();
+  const h=s.hero;
+  h.yaw=0;
+  h.bodyYaw=Math.PI;
+  walk(s,['KeyD'],.75);
+  assert.ok(h.bodyYaw<Math.PI-.84);
+  assert.equal(h.yaw,0);
+  assert.equal(s.lane,64);
+  const side=h.vx;
+  walk(s,['KeyS'],.62);
+  assert.ok(h.vz>0 && h.vz<side*.91);
+  assert.ok(Math.abs(h.vx)<.01);
+});
+
 test('a new fire permits escape, not entry; the outer aisle reaches the remote panel',()=>{
   const state=shift();
   state.index=3;
