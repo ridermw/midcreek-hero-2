@@ -416,7 +416,7 @@ export function createHandover(parent) {
     const outage=job?.type==='power' && job.bay<=-4 && !state.step && state.phase!=='clear' && state.phase!=='done';
     const running=state.grid?state.grid.ties?.[1]:!outage;
     let draft=running ? -.042+.022*Math.sin(time*5.1)+.013*Math.sin(time*8.4) : 0;
-    if(state.phase==='walk'&&state.route==='cart'&&!state.collecting) {
+    if(!state.hero&&state.phase==='walk'&&state.route==='cart'&&!state.collecting) {
       const [u,v]=state.offset??dock;
       const yaw=Math.atan2(u+v/.63,v/.63-u);
       const dx=(state.player??0)/60+.87*Math.sin(yaw)-tag.position.x;

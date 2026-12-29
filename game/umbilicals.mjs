@@ -346,7 +346,7 @@ export function createUmbilicals(parent) {
     const spin = state.phase === 'done' || state.phase === 'clear' ? 1 :
       state.step ? smoothstep(work, .23, .84) : .16*(1-smoothstep(work, .17, .8));
     let cartX = 0, draft = 0;
-    if (state.phase === 'walk' && state.route === 'cart' && !state.collecting) {
+    if (!state.hero && state.phase === 'walk' && state.route === 'cart' && !state.collecting) {
       // Match the drawbar projection in rig.steer, not the operator's feet.
       const [u, v] = state.offset ?? dock;
       const yaw = Math.atan2(u+v/.63, v/.63-u);

@@ -404,7 +404,7 @@ export function createScene(ctx,output=ctx.destination) {
   }
   const sole=[0,0];
   function stride(state,job,fixed,side,weight,pace,late) {
-    const p=state.patrol, foot=boots[side], offset=side ? .11 : -.11;
+    const p=state.patrol??state.hero, foot=boots[side], offset=side ? .11 : -.11;
     const yaw=p?.yaw ?? state.heading ?? 0;
     const sin=Math.sin(yaw), cos=Math.cos(yaw);
     const x=(p?.x ?? state.player/60)+offset*cos+(p ? .15*(p.vx??0) : .24*pace*sin);
@@ -1069,8 +1069,9 @@ export function createScene(ctx,output=ctx.destination) {
     const hunt=phase==='hunt';
     const fixed=!hunt && (phase==='clear' || phase==='done' || state.survey && state.history?.at(-1)?.bay===job.bay);
     const type=hunt || fixed ? null : job.type;
-    const walking=phase==='walk' && (!state.reduced || !!state.patrol);
-    const rolling=walking && state.route==='cart' && !state.collecting;
+    const listener=state.patrol??state.hero;
+    const walking=listener?listener.speed>.01:phase==='walk'&&!state.reduced;
+    const rolling=walking && !state.hero && state.route==='cart' && !state.collecting;
     const wet=state.patrol ? 0 : clamp(state.wet??0,0,1);
     const weight=(state.patrol ? !state.ponytail : state.ponytail) ? 1.04 : .93;
     if (time<previousTime) {
@@ -1078,7 +1079,7 @@ export function createScene(ctx,output=ctx.destination) {
       previousBeat=previousProgress=undefined;
       sole.fill(0);
     }
-    if (!state.patrol && (sole[0]||sole[1])) sole.fill(0);
+    if (!listener && (sole[0]||sole[1])) sole.fill(0);
     const restoring=fixed && (job.type==='power' || job.type==='fire');
     if (!restoring) restoredAt=null;
     const coast=restoring ? recovery(state,job,time) : 0;
@@ -1141,20 +1142,20 @@ export function createScene(ctx,output=ctx.destination) {
     const sourceX=hunt ? earX : job.bay*.8+.4, dx=sourceX-earX;
     const distance=hunt ? 0 : state.soundDistance ?? Math.hypot(dx,dz);
     const direction=hunt ? 0 : clamp(state.soundPan ?? (dx+dz)/4,-1,1);
-    const yaw=state.patrol?.yaw ?? (visor ? Math.atan2(dx,dz)-Math.asin(direction) : state.station!=null ? -.24 : 0);
+    const yaw=listener?.yaw ?? (visor ? Math.atan2(dx,dz)-Math.asin(direction) : state.station!=null ? -.24 : 0);
     const blocked=state.station!=null || (!hunt && state.inspect!=null && state.inspect!==job.bay);
-    const shadow=blocked ? 1 : state.patrol ? 1-ramp(-.48,.43,dz) : 0;
-    const rear=state.patrol?.front<0;
+    const shadow=blocked ? 1 : listener ? 1-ramp(-.48,.43,dz) : 0;
+    const rear=listener?.front<0;
     set(rackPan.pan,direction*(1-.25*direction*direction));
     if(binaural) {
       const height={coolant:step ? .46 : .63,thermal:1.48,power:step ? .96 : 1.21,fire:.94}[hunt ? null : job.type]??1;
       const kneeling=atTool && job.type==='coolant';
-      const depth=state.patrol?.front ?? Math.sqrt(Math.max(0,1-direction*direction));
+      const depth=listener?.front ?? Math.sqrt(Math.max(0,1-direction*direction));
       set(binaural.positionX,direction*distance,.039);
       set(binaural.positionY,height-(kneeling ? 1.11 : 1.605),.105);
       set(binaural.positionZ,-depth*distance,.039);
-      set(planar.gain,state.patrol || visor ? .31 : 1);
-      set(direct.gain,state.patrol ? .98 : visor ? .78 : 0);
+      set(planar.gain,listener || visor ? .31 : 1);
+      set(direct.gain,listener ? .98 : visor ? .78 : 0);
     }
     const clearHz=(rear?7220:15000)/(1+.18*distance);
     set(occlusion.frequency,clearHz+(920-clearHz)*shadow);

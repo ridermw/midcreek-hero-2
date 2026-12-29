@@ -7,7 +7,10 @@ const [html, css, result] = await Promise.all([
   readFile('game/panel.css', 'utf8'),
   build({
     entryPoints: ['game/main.mjs'], bundle: true, write: false, minify: true, format:'esm',
-    loader: { '.bin':'dataurl' }, define: { __PRESS_SOURCE__: JSON.stringify(worker.outputFiles[0].text) },
+    loader: { '.bin':'dataurl' }, define: {
+      __TECHNICIAN__: JSON.stringify(process.env.OWNER_TECHNICIAN === '1'),
+      __PRESS_SOURCE__: JSON.stringify(worker.outputFiles[0].text),
+    },
   }),
 ]);
 const standalone = html

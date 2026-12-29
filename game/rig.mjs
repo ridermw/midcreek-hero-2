@@ -1486,6 +1486,19 @@ function walkFoot(f,root,{prints,first},beat,speed) {
   if (trailing>.21) f.pitch=lerp(f.pitch,max(f.pitch,.61*ease(.21,.48,trailing)),ease(.21,.29,trailing));
 }
 
+function freeFoot(f,root,p) {
+  // The support foot travels backwards relative to the pelvis at ground speed.
+  const phase=(p.cycle/(2*PI)+.26+(f.s<0?.5:0))%1;
+  const swing=max(0,2*phase-1);
+  const stride=.34-1.36*phase+1.36*ease(0,1,swing);
+  const speed=hypot(p.vx,p.vz);
+  f.angle=root.rotation.y+f.s*.09;
+  f.plant.copy(world(root,v(f.s*.125,0,0)));
+  if(speed>.001)f.plant.addScaledVector(v(p.vx,0,p.vz),stride*p.speed/speed);
+  f.lift=.082*sin(PI*swing)*p.speed;
+  f.pitch=.23*sin(2*PI*swing)*p.speed;
+}
+
 function restFoot(f,root,stance) {
   const {target,angle,kneel,grid,elapsed,lead,pivot}=stance;
   const back = kneel && f.s<0;
@@ -1758,10 +1771,11 @@ export function createRig(scene) {
     const walk = plan?.frame(gait.time,gait.d);
     const cartYaw = steer(trolley,p,state,walk,reset,contact);
     const heading = walk?.heading ?? state.heading ?? (state.away?-PI/2:PI/2);
-    const workZ = job.type==='fire' ? 1.01 : .58;
+    const workZ = state.hero ? z : job.type==='fire' ? 1.01 : .58;
     const idleYaw = job.target<state.player ? -.91 : 1.19;
     const stanceYaw = state.grid? -2.78 : atan2(target.x-x,target.z-workZ)+.12;
-    const facing = walk?.yaw ?? (p.push ? cartYaw : p.walk ? heading : service ? stanceYaw : idleYaw);
+    const facing = state.hero ? (service?stanceYaw:heading) :
+      walk?.yaw ?? (p.push ? cartYaw : p.walk ? heading : service ? stanceYaw : idleYaw);
     const reach = ease(0,1,p.reach);
     const arriving = p.tool ? ease(0,.18,state.progress) : 0;
     const delta = turn(facing-yaw);
@@ -1780,7 +1794,7 @@ export function createRig(scene) {
     lowering = max(coolant?arriving:0,move(lowering,+(service&&coolant),state.grid ? 1.72 : 1/(settle+.1)));
     const kneel = ease(.1,1,lowering);
     const oldYaw=yaw;
-    if (walk || reset) yaw+=delta;
+    if (walk || reset || state.hero&&!service) yaw+=delta;
     else if (state.grid || p.walk) yaw+=delta*(1-(1-arriving)*Math.exp(-dt*12));
     else yaw=stance.angle-stance.rotation*(1-max(arriving,ease(0,settle,stance.elapsed)));
     const steering=state.grid ? delta : dt && !reset ? (yaw-oldYaw)/(4*dt) : 0;
@@ -1805,6 +1819,7 @@ export function createRig(scene) {
 
     for (const f of legs) {
       if (walk) walkFoot(f,root,plan,gait.beat,velocity);
+      else if(state.hero&&p.walk)freeFoot(f,root,state.hero);
       else restFoot(f,root,stance);
       footContact(f,root,contact);
     }
@@ -1865,7 +1880,7 @@ export function createRig(scene) {
     for (const tool of Object.values(tools)) tool.visible = false;
     const work = p.tool && workHands(root,tools,p,state,target,pelvis,job);
     const board = work && rot(0,PI-root.rotation.y);
-    kit.visible = heavy && (p.walk || service || state.phase==='clear');
+    kit.visible = heavy && (state.hero || p.walk || service || state.phase==='clear');
     // Place the watch arm first so the pointing finger can find its dial.
     for(let i=arms.length-1;i>=0;i--) {
       const limb=arms[i];

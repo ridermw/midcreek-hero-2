@@ -220,6 +220,7 @@ export function respond(state,choice) {
     if (!spend(state,routes(state)[choice])) return;
     if (state.challenge && choice==='cart') state.cartCharges--;
     state.route=choice;
+    if(state.hero)state.collecting=choice==='cart';
     state.parked??=state.player;
     state.phase='walk';
     state.facing=job.target>=state.player?1:-1;
@@ -255,6 +256,7 @@ export function respond(state,choice) {
 
 export function arrive(state) {
   if (state.phase==='walk') {
+    if(state.hero)return;
     state.player=incident(state).target;
     if (state.route==='cart') state.parked=state.player;
     state.lane=64;

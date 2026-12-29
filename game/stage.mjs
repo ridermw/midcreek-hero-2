@@ -161,7 +161,7 @@ function routeLines(scene) {
   }
   return (state,job)=>{
     const {phase,player,parked}=state;
-    root.visible=phase==='route'&&state.inspect==null&&state.station==null;
+    root.visible=!state.hero&&phase==='route'&&state.inspect==null&&state.station==null;
     if(!root.visible) {previous=null;return}
     const signature=[player,parked,job.target].join('/');
     if(signature===previous)return;
@@ -357,7 +357,7 @@ export async function createStage(canvas,map,marker,context) {
         {type:'fire',target:state.player,action:'Suppress',control:state.grid?.focus??state.focus??1},time,dt);
     } else crew.update(state,job,time,dt);
     const moving=lens.follow(state,job,time,cameraDt,crew.visor);
-    const eye=Boolean(state.patrol)&&!lens.transitioning();
+    const eye=Boolean(state.patrol||state.hero&&!state.replayAngle&&inspect==null&&station==null)&&!lens.transitioning();
     const interior=eye||usesVisor(state)||lens.watchLevel();
     const ceilingVisible=interior||state.replayAngle===1&&station==null;
     if(ceilingVisible)lens.camera.layers.enable(2);

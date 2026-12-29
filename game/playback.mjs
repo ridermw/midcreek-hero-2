@@ -68,6 +68,7 @@ function snapshot(source,target) {
     frame.grid.drill=g.drill?{...g.drill}:null;
   }
   frame.patrol=p?{...p}:null;
+  if(source.hero)frame.hero={...source.hero,keys:new Set(source.hero.keys),axis:source.hero.axis.slice()};
   if(p?.keys)frame.patrol.keys=new Set(p.keys);
   if(p?.axis)frame.patrol.axis=p.axis.slice();
   if(source.storm) {
@@ -180,6 +181,7 @@ export function flightRecorder() {
       if(a.gait?.path===b.gait?.path && sameScene(a,b)){
         interpolate(frame,b,fields,k);
         if(a.patrol)interpolate(frame.patrol,b.patrol,patrolFields,k);
+        if(a.hero)interpolate(frame.hero,b.hero,patrolFields,k);
         if(a.grid)interpolate(frame.grid,b.grid,gridFields,k);
         if(a.storm)interpolate(frame.storm,b.storm,stormFields,k);
         if(a.offset&&b.offset)interpolate(frame.offset,b.offset,[0,1],k);

@@ -1,5 +1,6 @@
 import { MathUtils, PerspectiveCamera, Vector3 } from 'three';
 import { patrolView } from './patrol.mjs';
+import { followHero } from './hero.mjs';
 import { createVisor, usesVisor } from './visor.mjs';
 
 const mix = MathUtils.lerp;
@@ -63,6 +64,15 @@ export function createLens(canvas) {
     if(below&&(!state.storm||state.replayAngle||state.storm.phase==='won'||state.storm.phase==='lost')){
       yaw=undefined;
       velocity.fill(0);
+    }
+    if(state.hero&&!state.patrol&&state.inspect==null&&state.station==null&&
+      (!state.replayAngle||state.replayAngle===3)&&
+      !(usesVisor(state)&&['repair','work'].includes(state.phase))) {
+      cut=null;
+      onFloor=false;
+      yaw=undefined;
+      visor.reset();
+      return followHero(camera,state,job,head,dt);
     }
     if(head&&usesVisor(state)) {
       cut=null;

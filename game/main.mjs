@@ -17,6 +17,7 @@ import { flightRecorder, attachReview } from './playback.mjs';
 import { replayCapture } from './capture.mjs';
 import { duration as testDuration, probeAction, runPulse } from './thermal.mjs';
 import { probePanel } from './probe-panel.mjs';
+import { takeControl, objective, engage, stepHero } from './hero.mjs';
 
 const el = id => document.getElementById(id);
 let canvas = el('hall');
@@ -37,6 +38,22 @@ let best=-1;
 const marks={timed:-1,setpoint:-1};
 let setting=false;
 let patrolKey;
+function enableHero() {
+  if(__TECHNICIAN__&&canvas.dataset.renderer==='webgl2'&&!el('guided').checked&&!state.hunt&&!state.grid&&!state.storm)
+    takeControl(state);
+}
+function driver() {
+  return state.patrol??(!animation&&!setting&&state.inspect==null&&state.station==null&&!replaying&&!menu.open?state.hero:null);
+}
+function guidance(job) {
+  const target=objective(state,job);
+  const button=el('actions').firstElementChild;
+  const label=target.ready?(state.collecting?'Load kit':'Engage')+' [R]':target.direction+' · '+target.distance.toFixed(1)+' m';
+  if(button.textContent!==label)button.textContent=label;
+  button.disabled=!target.ready;
+  button.setAttribute('aria-disabled',String(button.disabled));
+  button.classList.toggle('primary',target.ready);
+}
 function untimed() { return reduced.matches || el('untimed').checked; }
 function motionPreference() {
   el('untimed').disabled=reduced.matches;
@@ -289,7 +306,10 @@ function frame(time) {
     }
   }
   const job=incident(state);
-  const walking=state.patrol&&patrolStep(state,job,dt);
+  const phase=state.phase;
+  const walking=state.patrol?patrolStep(state,job,dt):driver()&&stepHero(state,job,dt);
+  if(phase!==state.phase){controls();return}
+  if(state.hero&&driver()===state.hero&&state.phase==='walk')guidance(job);
   if(state.patrol)patrolControls(job);
   const active=animation || walking || moving || state.storm?.remaining>0 || state.pulse>=0&&state.pulse<testDuration ||
     state.shock>0 || state.restoredAt!=null && clock-state.restoredAt<3.8;
@@ -409,6 +429,10 @@ function act(choice,bay) {
     return;
   }
   if (animation) return;
+  if(choice==='engage'){
+    if(engage(state)){feedback('menu');controls()}
+    return;
+  }
   if(choice==='setpoint') {
     setting=true;
     controls();
@@ -445,6 +469,7 @@ function act(choice,bay) {
   }
   if (choice==='again') {
     state = createShift(state.ponytail,state.challenge,Math.random,state.hunt);
+    enableHero();
     state.reduced=reduced.matches;
     zoom(1);
   } else if (choice==='crew') {
@@ -453,11 +478,12 @@ function act(choice,bay) {
     respond(state,choice);
     const { target }=incident(state);
     feedback(state.hint?'wrong':choice==='dispatch'?choice:state.phase);
-    if (state.phase==='walk') {
+    if (state.phase==='walk'&&!state.hero) {
       const bypass=incident(state).type==='fire';
       const path=journey(state.player,target,state.route==='cart',state.parked,routes(state).foot>2,bypass);
       animation={elapsed:0, path, duration:path.duration};
     } else if (state.phase==='work') {
+      stopMoving();
       const band=lockBand(state);
       animation={elapsed:0,duration:actionDuration[incident(state).action],band};
       const zone=el('meter').firstElementChild;
@@ -498,6 +524,11 @@ function controls() {
   el('probe').hidden=!searching;
   canvas.parentNode.classList.toggle('patrol',patrol);
   el('move').hidden=el('crosshair').hidden=!patrol;
+  if(state.hero) {
+    el('move').hidden=!driver();
+    if(state.inspect!=null||state.station!=null||setting)stopMoving();
+  }
+  canvas.dataset.control=state.hero?'technician':'guided';
   el('floor').hidden=grid||searching||canvas.dataset.renderer!=='webgl2';
   el('floor').disabled=Boolean(animation||setting||state.station!=null);
   el('floor').setAttribute('aria-pressed',String(patrol));
@@ -570,12 +601,13 @@ function controls() {
     active?state.traced?'Trace: '+job.telemetry:job.symptom:'No active faults on this rack.',
     [['previous','Previous'],['next','Next'],['tour','Tour'],['return','Return']],
   ]:{
-    ready:[current,state.scan?'Tap the warm rack for help (costs a mark).':job.type==='fire'?'Use the remote panel at the exit.':
+    ready:[current,state.scan?'Tap the warm rack for help (costs a mark).':state.hero?'WASD / pad · Drag or ← → to turn · H Visor · C level':job.type==='fire'?'Use the remote panel at the exit.':
       state.challenge?state.surveyed?'Sample logged. Wide lock band.':world.orbit?'Floor: sample for a wider lock band.':'Inspect to read the instruments.':'Tap the alarm to dispatch.',
-      [['dispatch',job.type==='fire'?'Go to console':'Go to rack'],['crew',state.ponytail?'Crew: Jo':'Crew: Max']]],
+      [['dispatch',state.hero?'Dispatch':job.type==='fire'?'Go to console':'Go to rack'],['crew',state.ponytail?'Crew: Jo':'Crew: Max']]],
     route:[`${job.rack} · ${path.load}`,path.blocked?'Cart inside the cordon. Take the outer aisle.':state.challenge?`${state.cartCharges} cart charges left. Choose a route.`:job.type==='fire'?'Use the outer aisle to reach the exit.':'Walk directly or take the cart ramp.',
-      [['foot','On foot'+cost('foot')],['cart',path.blocked?'Cordon':'Cart ramp'+cost('cart')]]],
-    walk:[current,job.type==='fire'?'Heading to the exit panel.':state.route==='cart'?'Taking the cart ramp.':'Taking the service aisle.',[['busy','Walking…']]],
+      [['foot','On foot'+cost('foot')],['cart',path.blocked?'Cordon':(state.hero?'Cart kit':'Cart ramp')+cost('cart')]]],
+    walk:state.hero?[objective(state,job).name+' · '+job.name,state.collecting?'Face the cart to take the powered kit.':job.type==='fire'?'Use the outer aisle. Face the exit panel.':'WASD · Face the cabinet up close · R to engage',[['engage','Approach']]]:
+      [current,job.type==='fire'?'Heading to the exit panel.':state.route==='cart'?'Taking the cart ramp.':'Taking the service aisle.',[['busy','Walking…']]],
     repair:[current,state.hint||diagnosis,workTools],
     work:untimed()?[job.solution,state.precision?'Setpoint matched.':'Automatic calibration.',[['busy','Working…']]]
       :drive?[job.solution,(world.contact?grips[drive.kind][1]+' or hold':'Hold')+' '+drive.label+'. Release on mint.',[['drive',drive.label],['auto','Auto']]]
@@ -610,6 +642,7 @@ function controls() {
     return button;
   });
   group.replaceChildren(...controls);
+  if(state.hero&&state.phase==='walk'&&!inspecting&&!station)guidance(job);
   if (focused) (controls.find(button=>button.value===focused)??controls[0]).focus({preventScroll:true});
   gaugesFor(job);
   invalidate();
@@ -625,6 +658,7 @@ el('visor').onclick=()=>{
 el('floor').onclick=()=>{
   if(state.patrol)return leaveFloor();
   if(el('floor').hidden||el('floor').disabled)return;
+  stopMoving();
   resetPatrol(state,incident(state));
   state.inspect=null;
   state.scan=false;
@@ -651,17 +685,19 @@ let dragging;
 function stopMoving() {
   if(animation?.drive)animation.drive.held=false;
   stopPatrol(state.patrol);
+  stopPatrol(state.hero);
   el('move').firstElementChild.style.transform='';
   dragging=null;
 }
 const pad=el('move');
 function thumb(e) {
-  if(!state.patrol||!pad.hasPointerCapture(e.pointerId))return;
+  const p=driver();
+  if(!p||!pad.hasPointerCapture(e.pointerId))return;
   const box=pad.getBoundingClientRect();
   const x=e.clientX-(box.x+box.width/2),y=e.clientY-(box.y+box.height/2);
   const scale=Math.max(box.width*.34,Math.hypot(x,y));
-  state.patrol.axis=[x/scale,y/scale];
-  state.patrol.sample=null;
+  p.axis=[x/scale,y/scale];
+  p.sample=null;
   pad.firstElementChild.style.transform=`translate(${x/scale*24}px,${y/scale*24}px)`;
   invalidate();
 }
@@ -669,6 +705,7 @@ pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);thumb(e)};
 pad.onpointermove=thumb;
 pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=()=>{
   if(state.patrol)state.patrol.axis=[0,0];
+  if(state.hero)state.hero.axis=[0,0];
   pad.firstElementChild.style.transform='';
 };
 function bindScene() {
@@ -713,7 +750,8 @@ function bindScene() {
     if(state.patrol) {
       state.patrol.sample=null;
       look(state.patrol,dx*2.37/canvas.clientWidth,dy*1.87/canvas.clientHeight);
-    } else world.orbit(dx,dy);
+    } else if(driver())look(state.hero,-dx*4/canvas.clientWidth,-dy*2/canvas.clientHeight);
+    else world.orbit(dx,dy);
     invalidate();
   };
   canvas.onpointercancel=canvas.onlostpointercapture=()=>{
@@ -752,6 +790,7 @@ function bindScene() {
 function resetCamera() {
   world.home?.();
   if(state.patrol)resetPatrol(state,incident(state));
+  else if(state.hero)state.hero.pitch=-.14;
   zoom(1);
 }
 function fallback() {
@@ -762,6 +801,11 @@ function fallback() {
   el('beacon').hidden=true;
   el('advanced').hidden=true;
   state.visor=false;
+  el('guideMode').hidden=true;
+  if(state.hero){
+    delete state.hero;
+    if(state.phase==='walk')arrive(state);
+  }
   el('visor').hidden=el('visorGuide').hidden=true;
   el('angle').hidden=el('angle').disabled=true;
   world=createWorld(canvas,el('map'));
@@ -780,6 +824,8 @@ async function start() {
       const {createStage}=await import('./stage.mjs');
       world=await createStage(canvas,el('map'),el('beacon'),context);
       canvas.dataset.renderer='webgl2';
+      el('guideMode').hidden=!__TECHNICIAN__;
+      enableHero();
       bindScene();
       canvas.addEventListener('webglcontextlost',e=>{
         e.preventDefault();
@@ -896,6 +942,7 @@ function startMode(mode) {
     state.lane=64;
     feedback(state.phase+':entry');
   }
+  enableHero();
   menu.close();
   resetCamera();
   controls();
@@ -933,6 +980,11 @@ document.addEventListener('keydown',event=>{
     if(event.key==='Escape'){event.preventDefault();leaveFloor();return}
     if(event.code==='KeyL'){act('lamp');return}
   }
+  if(state.hero&&driver()===state.hero) {
+    if(event.code==='KeyR'&&state.phase==='walk'){act('engage');return}
+    if(event.code==='KeyC'){resetCamera();return}
+    if(steer(state.hero,event.code,true)){event.preventDefault();invalidate();return}
+  }
   if (!menu.open && setting && event.key==='Escape') {
     event.preventDefault();
     act('cancel');
@@ -965,6 +1017,7 @@ document.addEventListener('keydown',event=>{
 });
 document.addEventListener('keyup',e=>{
   if(state.patrol)steer(state.patrol,e.code,false);
+  if(state.hero)steer(state.hero,e.code,false);
   if(e.code==='Space'&&!menu.open&&animation?.drive?.held)releaseTool();
 });
 window.addEventListener('blur',stopMoving);
