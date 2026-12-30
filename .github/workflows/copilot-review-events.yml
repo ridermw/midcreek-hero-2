@@ -1,0 +1,37 @@
+name: Copilot review events
+
+# GitHub can put bot-authored pull_request_review jobs on hold for approval.
+# Start from the PR event instead. Only the trusted workflow publishes statuses.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, closed]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: copilot-review-events-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  signal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Wait up to ten minutes for the submitted review
+        if: github.event.action != 'closed' && !github.event.pull_request.draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          for attempt in {1..20}; do
+            if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews?per_page=100" |
+              jq -e --arg sha "$HEAD_SHA" 'any(.[][];
+                .user.login == "copilot-pull-request-reviewer[bot]" and .user.type == "Bot"
+                and .commit_id == $sha and .submitted_at != null)' >/dev/null; then
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "No review observed yet. The scheduled workflow will recheck."
