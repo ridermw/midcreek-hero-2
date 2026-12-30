@@ -58,20 +58,28 @@ not bundle the PNG files.
 
 ## Contributing to `main`
 
-The `Protect main` ruleset blocks direct pushes, force pushes, and deletion of
-`main`. Nobody can bypass it. To merge a change:
+The `Protect main` ruleset requires pull requests and blocks force pushes and
+deletion of `main`. To merge a change:
 
 1. Open a pull request into `main`.
 2. Wait for Copilot. GitHub requests a Copilot review after each push.
-3. Wait for the required `copilot-verdict` status to pass. It passes only when
-   the latest Copilot review of the current head commit is a formal approval or
-   an "Approval recommended" overview. A new push resets it.
+3. Wait for `copilot-verdict`. Only the latest Copilot review of the exact head
+   commit counts. An approval, "Approval recommended", or an explicit "No open
+   issues" or "No new issues" verdict passes. A new push needs a new review.
 4. Resolve all review conversations and update the branch if it is behind `main`.
 5. Merge with **Squash and merge**. This is the only enabled merge method.
 
-The **Copilot verdict** workflow sets this status. It runs from `main` after each
-push and every 5 minutes for all open PRs. To recheck at once, open **Actions**,
-select **Copilot verdict**, and select **Run workflow**.
+A blue "Needs a closer look" or "Requires a closer look" review passes only
+with an explicit clean summary. Open findings, requests for changes, dismissed
+reviews and unrecognized verdicts still block. Human comments do not override
+the check. The workflow links each clean advisory in a separate follow-up
+issue. Closing the issue is respected. Issue filing failures do not block a PR.
+
+**Copilot review events** signals PR and review changes without write access.
+**Copilot verdict** runs from `main` and reads the current reviews for every
+open PR. A five-minute schedule provides a fallback if GitHub delays or misses
+an event. To refresh manually, select **Actions → Copilot verdict → Run workflow**
+on `main`. Run the policy tests with `node --test .github/scripts/copilot-verdict.test.mjs`.
 
 ## GitHub Pages
 

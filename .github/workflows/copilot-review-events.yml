@@ -1,0 +1,16 @@
+name: Copilot review events
+
+# Signal the trusted workflow without checking out the PR or passing it any data.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, closed]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions: {}
+
+jobs:
+  signal:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Refresh Copilot verdicts on the default branch."

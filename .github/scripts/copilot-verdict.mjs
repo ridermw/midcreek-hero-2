@@ -1,26 +1,35 @@
-// Decides whether Copilot gave a positive verdict on the exact PR head commit.
+// Decides whether Copilot gave a clean verdict on the exact PR head commit.
 // Runs from the trusted default branch. It never executes pull request content.
 
 export const COPILOT_LOGIN = "copilot-pull-request-reviewer[bot]";
+const ACTIONS_LOGIN = "github-actions[bot]";
 const OVERVIEW_MARKER = "<!-- ccr-overview-v2 -->";
-const POSITIVE_HEADING = /^###\s+🟢\s+Approval recommended\s*$/u;
+const CLEAN_HEADING = /^###\s+(?:🟢\s+Approval recommended|(?:🟢\s+)?No (?:open|new) issues)$/u;
+const ADVISORY_HEADING = /^###\s+🔵\s+(?:Needs|Requires) a closer look$/u;
+const CLEAN_BADGE = /^\*\*(No (?:open|new) issues)\*\*(?:\s+🎉)?$/u;
+const FINDINGS = /(?:<summary>\s*(?:<strong>\s*)?|^\s*\*\*)[1-9]\d*\s+(?:open|new)\s+issues?\b/imu;
 
 function isCopilot(user) {
   return user?.login === COPILOT_LOGIN && user?.type === "Bot";
 }
 
-function isPositive(review) {
-  if (review.state === "APPROVED") return true;
-  if (review.state !== "COMMENTED") return false;
-  // The verdict is the first nonblank line after the overview marker. Later text can quote anything.
+function reviewOutcome(review) {
+  if (review.state === "APPROVED") return "clean";
+  if (review.state !== "COMMENTED") return;
   const body = review.body ?? "";
-  const start = body.indexOf(OVERVIEW_MARKER);
-  if (start === -1) return false;
-  const firstLine = body
-    .slice(start + OVERVIEW_MARKER.length)
+  const [marker, heading, ...lines] = body
     .split(/\r?\n/u)
-    .find((line) => line.trim() !== "");
-  return POSITIVE_HEADING.test(firstLine?.trim() ?? "");
+    .map((line) => line.trimEnd())
+    .filter(Boolean);
+  if (marker !== OVERVIEW_MARKER || FINDINGS.test(body)) return;
+  if (CLEAN_HEADING.test(heading) || CLEAN_BADGE.test(heading)) return "clean";
+  if (!ADVISORY_HEADING.test(heading)) return;
+  // Only the top-level overview counts, never examples, quotes or issue details.
+  for (const line of lines) {
+    if (/^\s*(?:<|>|#|\x60{3}|~{3})/u.test(line)) break;
+    const badge = CLEAN_BADGE.exec(line);
+    if (badge) return badge[1];
+  }
 }
 
 export function evaluateCopilotVerdict(reviews, headSha) {
@@ -35,15 +44,23 @@ export function evaluateCopilotVerdict(reviews, headSha) {
   if (!latest) {
     return {
       state: "pending",
-      description: "Waiting for a Copilot review of the latest commit. The check updates every 5 minutes.",
+      description: "Waiting for a Copilot review of the latest commit.",
     };
   }
-  if (isPositive(latest)) {
-    return { state: "success", description: "Copilot gave a positive verdict on the latest commit" };
+  const outcome = reviewOutcome(latest);
+  if (outcome === "clean") {
+    return { state: "success", description: "Copilot gave a clean verdict on the latest commit" };
+  }
+  if (outcome) {
+    return {
+      state: "success",
+      description: `Copilot: ${outcome}; closer look is advisory`,
+      advisoryId: latest.id,
+    };
   }
   return {
     state: "failure",
-    description: `Copilot verdict on the latest commit is not positive (${latest.state})`,
+    description: `No clean Copilot verdict on the latest commit (${latest.state})`,
   };
 }
 
@@ -89,21 +106,48 @@ async function paginate(path) {
 async function latestOwnStatus(repo, sha, context) {
   for (let page = 1; ; page += 1) {
     const batch = await api(`/repos/${repo}/commits/${sha}/statuses?per_page=100&page=${page}`);
-    const match = batch.find((s) => s.context === context && s.creator?.login === "github-actions[bot]");
+    const match = batch.find((s) => s.context === context && s.creator?.login === ACTIONS_LOGIN);
     if (match || batch.length < 100) return match;
+  }
+}
+
+async function fileAdvisories(repo, advisories) {
+  if (!advisories.length) return;
+  // A closed follow-up is a decision, not a reason to open another issue.
+  const issues = await paginate(`/repos/${repo}/issues?state=all&creator=${encodeURIComponent(ACTIONS_LOGIN)}`);
+  for (const { number, sha, reviewId } of advisories) {
+    const marker = `<!-- copilot-verdict:review-${reviewId} -->`;
+    if (issues.some((i) => !i.pull_request && i.user?.login === ACTIONS_LOGIN && i.body?.includes(marker))) continue;
+
+    // Link to the review rather than copying arbitrary mentions or instructions.
+    const url = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${repo}/pull/${number}#pullrequestreview-${reviewId}`;
+    try {
+      await api(`/repos/${repo}/issues`, {
+        method: "POST",
+        body: JSON.stringify({
+          title: `Copilot follow-up: review the advisory on PR #${number}`,
+          body: `${marker}\n\n[Copilot's review of #${number}](${url}) flagged a point for human review on \`${sha}\` without reporting actionable issues. Track any follow-up here; this advisory does not block merging.`,
+        }),
+      });
+    } catch (error) {
+      console.warn(`Could not file follow-up for PR #${number}:`, error.message);
+    }
   }
 }
 
 // Evaluates every open PR once and updates the status on each head commit.
 // The workflow serializes runs, so each run reads current reviews and wins in order.
-async function main() {
-  const repo = process.env.GITHUB_REPOSITORY;
+export async function syncVerdicts(repo) {
   const context = "copilot-verdict";
   const pulls = await paginate(`/repos/${repo}/pulls?state=open`);
 
   const bySha = new Map();
+  const advisories = [];
   for (const pull of pulls) {
     const verdict = evaluateCopilotVerdict(await paginate(`/repos/${repo}/pulls/${pull.number}/reviews`), pull.head.sha);
+    if (verdict.advisoryId) {
+      advisories.push({ number: pull.number, sha: pull.head.sha, reviewId: verdict.advisoryId });
+    }
     const prefixed = { ...verdict, description: `#${pull.number}: ${verdict.description}` };
     bySha.set(pull.head.sha, [...(bySha.get(pull.head.sha) ?? []), prefixed]);
   }
@@ -123,10 +167,17 @@ async function main() {
     });
     console.log(`${sha}: ${verdict.state}: ${description}`);
   }
+
+  // Retry even if the status was already posted. Never guess on a failed issue lookup.
+  try {
+    await fileAdvisories(repo, advisories);
+  } catch (error) {
+    console.warn("Could not check existing Copilot follow-ups:", error.message);
+  }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  main().catch((error) => {
+  syncVerdicts(process.env.GITHUB_REPOSITORY).catch((error) => {
     console.error(error);
     process.exit(1);
   });
