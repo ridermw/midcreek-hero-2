@@ -78,6 +78,7 @@ function luminaires(scene, compact, illumination) {
     const squall=frontWeather(state.plant,state.reduced);
     const cut=gridDown(state.plant);
     const flash=state.reduced?0:storm?.flash??squall?.flash??0;
+    const age=squall?returnAge(state,time):Infinity;
     const base=state.plant?state.plant.trip?.22:cut?.38+.19*state.plant.load+.29*flash:.7+.3*state.plant.load-.045*power:
       listening?.49:storm ? .42+.62*storm.power-.137*storm.rain :
       circuit ? (.295+.705*circuit.energy)*sag : 1-.18*power-.17*fire;
@@ -130,7 +131,6 @@ function luminaires(scene, compact, illumination) {
       bridge.position.set(state.jobs[1][1]*.8+.4,1.84,.48);
       bridge.color.setHex(p.alert>=2?0xff5421:0xffb457);
       bridge.intensity=fan.done||p.trip?0:.16+heat*.32;
-      const age=returnAge(state,time);
       if(!p.trip&&age>=0&&age<2.4){
         bridge.position.set(-5.2+age*5.5,1.42,1.22);
         bridge.color.setHex(0x9dd5ff);
@@ -142,7 +142,7 @@ function luminaires(scene, compact, illumination) {
       bridge.color.setHex(0xff5421);
       bridge.intensity=fault.intensity*.254;
     }
-    if(boot && restored<2.7 && !(squall&&returnAge(state,time)<2.4)) {
+    if(boot && restored<2.7 && age>=2.4) {
       const center=clamp(x+Math.sin(restored*2)*restored*3.18,-5.4,6.5);
       bridge.position.set(center,1.07,.73);
       bridge.intensity=1.39*Math.max(0,1-restored/2.7);
@@ -189,6 +189,7 @@ function luminaires(scene, compact, illumination) {
       }
     }
     ticks.instanceColor.needsUpdate=true;
+    return flash>0||age>=0&&age<2.7&&!state.plant?.trip;
   };
 }
 
@@ -448,6 +449,7 @@ export async function createStage(canvas,map,marker,context) {
       lead.update(frame,task,at,0,state);
       leadTracks.update(frame,task,at,0);
     }
+    const {rotation:{x:pitch,y:yaw},fov}=lens.camera;
     const moving=lens.follow(state,job,time,cameraDt,crew.visor,lead.visor);
     const eye=Boolean(state.patrol)&&!lens.transitioning();
     const direct=inAisle(state);
@@ -470,9 +472,14 @@ export async function createStage(canvas,map,marker,context) {
     otherAisles.visible=interior||!twoShot&&!lens.transitioning()&&station==null && lens.camera.position.y>3.84 &&
       !(inspect!=null||phase==='repair'||phase==='work'||phase==='walk');
     const scan=scanner(state,job,time,dt);
-    lights(state,job,time,dt,restored,scan,circuit,lens.camera);
-    floor.update(state,job,time,state.replaying||moving||phase==='walk'||phase==='work'||state.storm?.remaining>0||
-      direct&&(state.speed>.01||state.hero.aim!=null||state.hero.keys.size>0));
+    const changingLight=lights(state,job,time,dt,restored,scan,circuit,lens.camera);
+    const {hero,partner}=state;
+    // Direct play stays in walk at rest. Dragging turns the lens without setting a key or aim.
+    const looking=direct&&(lens.camera.fov!==fov||lens.camera.rotation.x!==pitch||lens.camera.rotation.y!==yaw);
+    const fullRate=state.replaying||moving||phase==='work'||state.storm?.remaining>0||changingLight||
+      (direct?looking||state.speed>.01||hero.aim!=null||hero.keys.size>0||
+        partner?.speed>.01||partner?.phase==='work':phase==='walk');
+    floor.update(state,job,time,fullRate);
     cabinets.update(state,job,time,restored,circuit);
     feed(cabinets.returnPower);
     ceiling.update(state,job,time,dt);
