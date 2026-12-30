@@ -164,8 +164,8 @@ async function recoverAdvisories(repo, history, advisories) {
     for (const review of reviews) {
       const { id, commit_id: sha } = review;
       if (advisories.has(id) || !validAdvisory(number, sha, id) || !isCopilot(review.user)) continue;
-      const outcome = reviewOutcome(review);
-      if (outcome && outcome !== "clean") candidates.push({ number, sha, reviewId: id });
+      // A review may have been edited or dismissed since its advisory was accepted.
+      candidates.push({ number, sha, reviewId: id });
     }
   }
 

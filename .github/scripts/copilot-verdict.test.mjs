@@ -241,6 +241,29 @@ test("issue outages do not block clean statuses, and retries respect closed foll
   assert.doesNotMatch(issues[0].title + issues[0].body, /@someone/u);
 });
 
+for (const [change, update] of [
+  ["dismissal", { state: "DISMISSED" }],
+  ["a blocking edit", { body: advisoryBody.replace("No open issues", "1 open issue") }],
+]) {
+  test(`after ${change}, the gate fails but the accepted advisory is filed once`, async (t) => {
+    const github = mockFollowUps(t);
+    const { reviews, statuses, issues } = github;
+    reviews.unshift(review({ id: 122, body: advisoryBody }));
+    await syncVerdicts(repo);
+    assert.equal(statuses[0].state, "success");
+    assert.equal(issues.length, 0);
+
+    Object.assign(reviews.at(-1), update);
+    github.outage = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await syncVerdicts(repo);
+      assert.equal(statuses[0].state, "failure");
+      assert.equal(issues.length, 1);
+      assert.match(issues[0].body, /#pullrequestreview-123\b/u);
+    }
+  });
+}
+
 test("only accepted advisories survive replacement, a new head and merge during an outage", async (t) => {
   const github = mockFollowUps(t);
   const { pull, reviews, statuses, issues } = github;
