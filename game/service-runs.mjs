@@ -66,17 +66,29 @@ const bed = `
   }
 `;
 
+// Sweep the filter at its highest stop so the bounds also cover reverse travel.
+const filterTop=1.25;
+
 // A tube's station is signed arc length in metres. The projected depth of
 // buried stock is that of the glass, not that of the pipe: the view still
 // has real parallax, but shoes, the cart and the controls win the depth test.
 const project = `
   attribute vec4 stock;
+  uniform vec3 grip;
   varying vec4 tube;
   varying vec3 site, n;
   void main() {
     tube=stock;
+    vec3 point=position;
+    if(stock.w>2.5) {
+      // Only the final elbow moves. The air return has negative station.
+      float lift=grip.y-${filterTop};
+      point.y+=lift;
+      tube.x-=lift;
+      tube.w=1.;
+    }
     n=mat3(modelMatrix)*normal;
-    site=(modelMatrix*vec4(position,1.)).xyz;
+    site=(modelMatrix*vec4(point,1.)).xyz;
     gl_Position=projectionMatrix*viewMatrix*vec4(site,1.);
     // Preserve clip w for perspective-correct station and normal interpolation.
     gl_Position.z+=projectionMatrix[3].z*max(0.,.004-site.y)/(cameraPosition.y-.004);
@@ -175,10 +187,12 @@ const jacket = `
 function loom() {
   const positions=[], normals=[], stock=[], indices=[];
   const sides=10;
-  function run(id,radius,points,kind=1,direction=1) {
+  function run(id,radius,points,kind=1,direction=1,elbowKind=kind) {
     const ends=points.map(p=>new Vector3(...p));
     const path=[ends[0]];
+    let elbow=Infinity;
     for(let j=1;j<ends.length-1;j++) {
+      elbow=path.length;
       const [a,b,c]=[ends[j-1],ends[j],ends[j+1]];
       const bend=Math.min(.149,b.distanceTo(a)*.46,b.distanceTo(c)*.46);
       const start=b.clone().lerp(a,bend/b.distanceTo(a));
@@ -200,13 +214,14 @@ function loom() {
       if(Math.abs(axis.dot(up))>.99)up.set(1,0,0);
       side.crossVectors(up,axis).normalize();
       up.crossVectors(axis,side).normalize();
+      const section=j>=elbow?elbowKind:kind;
       for(let i=0;i<=sides;i++) {
         const angle=i*Math.PI*2/sides;
         n.copy(side).multiplyScalar(Math.cos(angle)).addScaledVector(up,Math.sin(angle));
         const k=positions.length/3;
         positions.push(p.x+radius*n.x,p.y+radius*n.y,p.z+radius*n.z);
         normals.push(n.x,n.y,n.z);
-        stock.push(distance*direction,angle,id,kind);
+        stock.push(distance*direction,angle,id,section);
         if(j&&i)indices.push(k-sides-2,k-sides-1,k-1,k-1,k-sides-1,k);
       }
     }
@@ -238,7 +253,7 @@ function distribution() {
   return main.geometry();
 }
 
-function takeoff(x,grip,circuit) {
+function takeoff(x,grip,circuit,filter) {
   const tap=loom();
   if(circuit===4) {
     for(const side of [-1,1]) {
@@ -259,9 +274,13 @@ function takeoff(x,grip,circuit) {
     const feed=Math.round(x/.6)*.6+dx;
     const stem=[[feed,-.134,z],[feed,-.061,z-.15],[feed,-.061,.695],
       [at,-.061,.409],[at,-.061,.15],[at,.155,.082],[end,.26,.065]];
-    if(id===circuit)stem.push([end,grip.y,.064],[grip.x,grip.y,Math.min(.135,grip.z-.115)]);
-    else stem.push([end,.276,-.043]);
-    tap.run(id,r,stem,1,dir);
+    if(id===circuit) {
+      const y=filter?filterTop:grip.y;
+      // Keep the sliding riser vertical so lift equals the change in length.
+      const depth=filter?stem.at(-1)[2]:.064;
+      stem.push([end,y,depth],[grip.x,y,Math.min(.135,grip.z-.115)]);
+    } else stem.push([end,.276,-.043]);
+    tap.run(id,r,stem,1,dir,filter&&id===circuit?3:1);
   }
   return tap.geometry();
 }
@@ -290,10 +309,11 @@ export function serviceRuns(root,uniforms) {
   root.add(tap);
   let route;
   return (job,grip)=>{
-    const key=job.bay+'/'+job.type+'/'+grip.y+'/'+grip.x;
+    const filter=job.solution==='Change filter';
+    const key=job.bay+'/'+job.type+'/'+(filter?job.solution:grip.y)+'/'+grip.x;
     if(route===key)return;
     route=key;
     tap.geometry.dispose();
-    tap.geometry=takeoff(uniforms.focus.value.x,grip,uniforms.focus.value.z);
+    tap.geometry=takeoff(uniforms.focus.value.x,grip,uniforms.focus.value.z,filter);
   };
 }

@@ -79,6 +79,42 @@ test('Trace follows the slowing pump, backup supply and the actual last service 
   assert.ok(trace().branch.w>0,'the switch is running even while the utility is down');
 });
 
+test('Trace can start mid-filter stroke and follow either direction without rebuilding the take-off',()=>{
+  const {root,scan}=instrument();
+  const state=createShift(true,false,()=>.75,false,[['thermal',0]]);
+  state.scan=true;
+  state.phase='work';
+  const draw=progress=>{
+    state.progress=progress;
+    const job=incident(state);
+    scan(state,job,1,.1);
+    return controlPoint(new Vector3(),state,job);
+  };
+  draw(.5);
+  const tap=root.children.find(mesh=>mesh.geometry.attributes.stock?.getW(0)===1);
+  const {geometry}=tap;
+  const {position,stock}=geometry.attributes;
+  const elbow=[];
+  for(let i=0;i<stock.count;i++)if(stock.getW(i)===3)elbow.push(i);
+  const top=draw(0).y;
+  assert.ok(elbow.length&&elbow.every(i=>stock.getZ(i)===2&&stock.getX(i)<0&&Math.abs(position.getY(i)-top)<.12),
+    'only the upper elbow of the air return follows the grip');
+  for(const progress of [.25,.6,.8,.5,0]) {
+    const grip=draw(progress);
+    assert.ok(tap.geometry===geometry);
+    assert.ok(tap.material.uniforms.grip.value.equals(grip));
+  }
+  assert.equal(position.version,0);
+  assert.equal(stock.version,0);
+  arrive(state);
+  draw(0);
+  assert.notEqual(tap.geometry,geometry,'the fan uses a different connection');
+  state.step=0;
+  draw(0);
+  assert.deepEqual(tap.geometry.attributes.position.array,position.array);
+  assert.deepEqual(tap.geometry.attributes.stock.array,stock.array);
+});
+
 test('the active take-off follows real tool changes, including link boot and the remote fire console',()=>{
   const {scan,uniforms,root}=instrument();
   const state=createShift();
