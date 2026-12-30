@@ -39,14 +39,15 @@ Do not use an asset if:
 - its license forbids modified versions (ND) or commercial use (NC)
 - its terms forbid shipping it in the game or storing the file in this public repository
 
-Work the owner has already used in earlier projects is approved, including the rigged technicians and their animation clips.
+The owner has approved work already used in earlier projects for this game and repository, including the rigged technicians and their animation clips. It needs no further license review, but must meet the standards below.
 
 Every asset, whether found, generated or built by hand, must:
 
 - have its source, license and any required credit recorded in the repository
 - match the Cel Shift art style
-- stay within the game's download-size and frame-time limits, and work in the offline build
-- beat what it replaces in a side-by-side comparison
+- pass the `game-lab` frame-time limits in active play at 1280×720: median 16.7 ms or less, 95th percentile 25 ms or less
+- work in the offline build, with the change in `dist/Cel-Shift.html` size from `main` reported in the PR for the owner to judge
+- win a side-by-side comparison against what it replaces, or against the game without it if it is new
 
 ## Development
 
