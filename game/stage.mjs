@@ -262,7 +262,8 @@ function beacon(marker,lens,canvas) {
       const level=goal?.kind==='take'?1.28:goal?.kind==='park'?.19:remote?1.31:2.22;
       const [u,v,d]=lens.project(x,level,goal?.targetZ??(remote?.5:.02));
       const w=canvas.clientWidth,h=canvas.clientHeight;
-      const behind=goal&&(d>1||d< -1||Math.abs(goal.bearing)>Math.PI*.55);
+      const overhead=state.hero?.command;
+      const behind=goal&&!overhead&&(d>1||d< -1||Math.abs(goal.bearing)>Math.PI*.55);
       const edge=goal?Math.min(w/2,91):48;
       let px=behind?(goal.bearing<0?edge:w-edge):clamp(u,edge,w-edge);
       const stamp=state.phase+':'+w+':'+h;
@@ -287,7 +288,7 @@ function beacon(marker,lens,canvas) {
       const arrow=goal&&!goal.close?'↑':'!';
       const flag=marker.firstElementChild;
       if(flag.textContent!==arrow)flag.textContent=arrow;
-      flag.style.transform=arrow==='↑'?'rotate('+goal.bearing.toFixed(2)+'rad)':'';
+      flag.style.transform=arrow==='↑'?'rotate('+(overhead?goal.yaw:goal.bearing).toFixed(2)+'rad)':'';
       marker.classList.toggle('near',Boolean(goal?.close));
       if(value!==label) {
         label=value;
@@ -466,7 +467,7 @@ export async function createStage(canvas,map,marker,context) {
       lead.update(frame,task,at,0,state);
       leadTracks.update(frame,task,at,0);
     }
-    const {rotation:{x:pitch,y:yaw},fov}=lens.camera;
+    const {rotation:{x:pitch,y:yaw},position:{x:eyeX,z:eyeZ},fov}=lens.camera;
     const moving=lens.follow(state,job,time,cameraDt,crew.visor,lead.visor);
     const eye=Boolean(state.patrol)&&!lens.transitioning();
     const direct=inAisle(state);
@@ -475,7 +476,8 @@ export async function createStage(canvas,map,marker,context) {
     const insert=state.replayAngle===westWindow||state.replayAngle===returnRun||state.replayAngle===spray;
     const interior=eye||direct||serviceView||usesVisor(state)||lens.watchLevel()||state.replayAngle===4||state.replayAngle===6||insert;
     const twoShot=state.replayAngle===5;
-    const ceilingVisible=interior||state.replayAngle===1&&station==null;
+    const aboveRoof=state.hero&&!state.replayAngle&&lens.camera.position.y>3.15;
+    const ceilingVisible=interior&&!aboveRoof||state.replayAngle===1&&station==null;
     if(ceilingVisible)lens.camera.layers.enable(2);
     else lens.camera.layers.disable(2);
     if(eye)lens.camera.layers.enable(3);
@@ -494,9 +496,10 @@ export async function createStage(canvas,map,marker,context) {
     const changingLight=lights(state,job,time,dt,restored,scan,circuit,lens.camera,crew.visor);
     const {hero,partner}=state;
     // Direct play stays in walk at rest. Dragging turns the lens without setting a key or aim.
-    const looking=direct&&(lens.camera.fov!==fov||lens.camera.rotation.x!==pitch||lens.camera.rotation.y!==yaw);
+    const looking=lens.camera.fov!==fov||lens.camera.rotation.x!==pitch||lens.camera.rotation.y!==yaw||
+      hero?.command&&(lens.camera.position.x!==eyeX||lens.camera.position.z!==eyeZ);
     const fullRate=state.replaying||moving||phase==='work'||state.storm?.remaining>0||changingLight||
-      (direct?looking||state.speed>.01||hero.aim!=null||hero.keys.size>0||
+      (direct||hero?.command?looking||state.speed>.01||hero.aim!=null||hero.keys.size>0||
         partner?.speed>.01||partner?.phase==='work':phase==='walk');
     floor.update(state,job,time,fullRate);
     cabinets.update(state,job,time,restored,circuit);
@@ -543,11 +546,12 @@ export async function createStage(canvas,map,marker,context) {
     return moving;
   }
 
-  function pickRack(x,y) {
-    const bay=lens.onRack(x,y);
+  function pickRack(x,y,tops=false) {
+    const bay=lens.onRack(x,y,tops);
     return bays.includes(bay)?bay:undefined;
   }
   function ripple(x,y) {
+    if(lens.camera.position.z<=0)return false;
     const point=lens.onFloorTile(x,y);
     return damage.visible&&hall.visible&&point&&calls.splashAt(...point,1.47,true);
   }
@@ -573,6 +577,7 @@ export async function createStage(canvas,map,marker,context) {
   return {
     draw, resize, pickRack, contact, ripple, orbit:lens.orbit, home:lens.home,tug:looms.tug,resetMarker:alarm.reset,
     pickCable:(x,y)=>looms.pick(lens.camera,2*x/canvas.clientWidth-1,1-2*y/canvas.clientHeight),
+    pickFloor:lens.onFloorTile,hitsHero:lens.onHero,hitsAlarm:alarm.hit,
     hitsRack:(x,y)=>alarm.hit(x,y)||pickRack(x,y)===current,
   };
 }

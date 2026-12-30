@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { arrive, createShift, incident, respond } from '../game/shift.mjs';
-import { steer, stopPatrol } from '../game/patrol.mjs';
-import { enableHero, heroStep, engage, stepAway, faceGoal, objective, requestUse, stopHero } from '../game/hero.mjs';
+import { clearHall, fireClearance, steer, stopPatrol } from '../game/patrol.mjs';
+import { enableHero, heroStep, engage, stepAway, faceGoal, objective, requestUse, stopHero, setCommand, walkTo } from '../game/hero.mjs';
 import { flightRecorder } from '../game/playback.mjs';
 
 function shift(challenge=false) {
@@ -17,6 +17,95 @@ function walk(state,keys,seconds,fps=60) {
   for(let i=0;i<Math.round(seconds*fps);i++)heroStep(state,job,1/fps);
   for(const key of keys)steer(state.hero,key,false);
 }
+
+test('command WASD pans independently of a walking order, which stops short of doing the job',()=>{
+  for(const fps of [30,120]){
+    const s=shift(true);
+    s.jobs[0]=['coolant',0];
+    const h=s.hero,job=incident(s);
+    const start=[s.player,s.lane,h.yaw];
+    setCommand(s,true);
+    const x=h.command.x,z=h.command.z;
+    walk(s,['KeyD','KeyW'],.5,fps);
+    assert.ok(h.command.x>x&&h.command.z<z);
+    assert.deepEqual([s.player,s.lane,h.yaw],start);
+    respond(s,'dispatch');
+    respond(s,'foot');
+    const goal=objective(s,job);
+    assert.ok(walkTo(s,job,goal.slotX,goal.slotZ,true));
+    assert.equal(s.player,start[0]);
+    walk(s,['KeyA'],.5,fps);
+    assert.ok(s.player>start[0]&&s.player<job.target);
+    const camera=[h.command.x,h.command.z];
+    walk(s,[],3,fps);
+    assert.deepEqual([h.command.x,h.command.z],camera);
+    assert.ok(objective(s,job).ready&&objective(s,job).distance<.04);
+    assert.ok(s.speed<.01&&!h.destination);
+    assert.equal(s.phase,'walk');
+    assert.equal(s.energy,30);
+    assert.ok(requestUse(s,job));
+    walk(s,[],1,fps);
+    assert.equal(s.phase,'repair');
+  }
+});
+
+test('walking orders take the open aisle around the cart, equipment and fire, never through them',()=>{
+  for(const [x,z,fire] of [[-3.1,2.96,false],[-2,-2.18,false],[-5.7,64/60,true]]){
+    const s=shift(),h=s.hero;
+    if(fire){s.index=3;s.player=72}
+    const job=incident(s),start=s.player;
+    assert.ok(!walkTo(s,job,h.cartX,h.cartZ));
+    assert.ok(!walkTo(s,job,-3.6,2.96));
+    assert.ok(!walkTo(s,job,0,-.5));
+    assert.ok(walkTo(s,job,x,z));
+    assert.equal(s.player,start);
+    for(let n=0;n<900;n++){
+      const before=s.distance;
+      heroStep(s,job,1/60);
+      const u=s.player/60,v=s.lane/60;
+      assert.ok(clearHall(u,v)&&fireClearance(u,v,s,job)>=0);
+      assert.ok(Math.hypot(h.cartX-u,h.cartZ-v)>=.72);
+      assert.ok(s.distance-before<=1.62+1e-6);
+    }
+    assert.ok(Math.hypot(s.player/60-x,s.lane/60-z)<.04,`missed ${x}, ${z}`);
+    assert.ok(!h.destination&&s.distance>Math.hypot(start-x*60,64-z*60));
+  }
+});
+
+test('a new destination replaces the old one and direct input or a pause cancels the order',()=>{
+  const s=shift(),h=s.hero,job=incident(s);
+  assert.ok(walkTo(s,job,4,1.1));
+  walk(s,[],.4);
+  assert.ok(walkTo(s,job,-.5,2.8));
+  walk(s,[],3);
+  assert.ok(Math.hypot(s.player/60+.5,s.lane/60-2.8)<.04);
+  for(const interrupt of [()=>walk(s,['KeyS'],.1),()=>{h.axis=[-1,0];walk(s,[],.1);h.axis=[0,0]},()=>stopHero(s)]){
+    assert.ok(walkTo(s,job,4,1.1));
+    walk(s,[],.2);
+    interrupt();
+    walk(s,[],1);
+    assert.ok(!h.destination&&s.speed<.01&&s.player<60);
+  }
+  h.pushing=true;
+  assert.ok(!walkTo(s,job,4,1.1));
+});
+
+test('replay keeps the camera position but cannot steer or redirect the live technician',()=>{
+  const s=shift(),recorder=flightRecorder();
+  setCommand(s,true);
+  const start=s.hero.command.x;
+  walkTo(s,incident(s),2,1.4);
+  recorder.remember(s,1);
+  walk(s,['KeyD'],.5);
+  recorder.remember(s,1.5);
+  assert.ok(recorder.open(false));
+  recorder.seek(0);
+  const shot=recorder.sample().state.hero;
+  assert.equal(shot.command.x,start);
+  assert.ok(!shot.command.keys&&!shot.destination);
+  shot.command.x=-9;
+  assert.ok(s.hero.command.x>start&&s.hero.destination);
+});
 
 test('WASD moves the selected technician past an alarm before and after dispatch, not a surveyor',()=>{
   for(const visor of [false,true]){

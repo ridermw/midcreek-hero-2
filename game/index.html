@@ -10,7 +10,7 @@
 </head>
 <body>
   <main aria-busy="true">
-    <canvas id="hall" aria-label="Midcreek data hall. Use WASD or the pad to move in 3D. Dispatch selects a job."></canvas>
+    <canvas id="hall" aria-label="Midcreek data hall. Click the floor, use WASD or the pad to move in 3D. Select the technician or press O for Command view."></canvas>
     <div id="beacon" aria-hidden="true" hidden><b>!</b><span></span></div>
     <div id="crosshair" aria-hidden="true" hidden></div>
     <div id="move" role="group" aria-label="Move along the aisle" hidden><i></i></div>
@@ -77,6 +77,10 @@
       </button>
       <button id="inspect" aria-label="Inspect racks" title="Inspect racks" aria-pressed="false">
         <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="3"/><path d="M16 20l4-4 11 11-4 4zM7 9h10v2H7zm0 5h10v2H7z"/></svg>
+      </button>
+      <button id="command" aria-label="Command view" aria-keyshortcuts="O" title="Command view (O)" aria-pressed="false" hidden>
+        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M3 11V4h7m12 0h7v7M3 21v7h7m12 0h7v-7M9 23v-2c0-5 14-5 14 0v2"/><circle cx="16" cy="11" r="4"/></svg>
+        <span>Command</span>
       </button>
       <button id="visor" aria-label="Helmet camera" title="Helmet camera (H)" aria-pressed="false">
         <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" aria-hidden="true"><path d="M4 16V13a12 12 0 0 1 24 0v3M11 3l2 8m8-8-2 8M1 16h30M5 16l1 10 6 2 4-4 4 4 6-2 1-10"/></svg>
@@ -183,7 +187,8 @@
         </summary>
         <dl>
           <div><dt>Dispatch</dt><dd>Tap the alarm and choose a kit. <kbd>1–4</kbd> select actions. <kbd>Esc</kbd> pauses or backs out.</dd></div>
-          <div id="heroGuide"><dt>Walk</dt><dd><kbd>WASD</kbd> or the pad moves your technician. Drag to look, use left/right to turn and <kbd>Q/E</kbd> to tilt. <kbd>R</kbd> faces the goal. Approach and press <kbd>Space</kbd> to work. Walk away between steps without paying again. <kbd>L</kbd> toggles your lamp.</dd></div>
+          <div id="heroGuide"><dt>Walk</dt><dd>Click the floor, use <kbd>WASD</kbd> or the pad. Drag to look, use left/right to turn and <kbd>Q/E</kbd> to tilt. <kbd>R</kbd> faces the goal. Approach and press <kbd>Space</kbd> to work. Walk away between steps without paying again. <kbd>L</kbd> toggles your lamp.</dd></div>
+          <div id="commandGuide"><dt>Command <kbd>O</kbd></dt><dd>On desktop, click your technician for an overhead view. Click a tile or rack to walk there. Pan with WASD or drag, scroll to zoom and press <kbd>R</kbd> to center. <kbd>Esc</kbd> stops the order and returns to direct control.</dd></div>
           <div id="echoGuide"><dt>Echo shift</dt><dd>In 3D only. Place A, move at least 1.6 m along the row and place B. Each ring shows how far the fault's sound travelled. Walk to their crossing, face the cabinet and Verify. A wrong guess costs the direct mark. <kbd>T</kbd> hides the waves. The meter works with sound off.</dd></div>
           <div id="cascadeGuide"><dt>Cascade</dt><dd>Pick a rack or use <kbd>Z</kbd> Water, <kbd>X</kbd> Heat or <kbd>C</kbd> Cell, then walk there. You can leave between tools. Each turn of the valve saves water; resealing cools the hall. The fan cools but draws charge. Restoring power recharges the cell and adds heat. <kbd>V</kbd> sheds load even during a repair, slowing the pump and reducing service. The estimate assumes no further action. Avoid 40°C and empty reserves. Missed locks cost 2% cell. Scores reward clean repairs, water left, lowest charge, service and speed. In Untimed, only travel and tool use advance the plant clock.</dd></div>
           <div id="relayGuide"><dt>Relay</dt><dd>Record B07, swap technicians to rewind the plant, then fix B09 and B03 alongside your recording. Your partner repeats the valve turns and seal at the same times. You control the load on this pass. Crew time counts both runs. Retry as the second technician to keep the recording and readings; Start over creates a new incident.</dd></div>

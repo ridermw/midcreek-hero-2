@@ -13,9 +13,10 @@ The four Practice calls cover cooling, airflow, power and remote suppression. Fi
 | Action | Controls |
 | --- | --- |
 | Dispatch or select an action | Tap the button, press its number (`1` to `4`), or use Tab and Enter. |
-| Pause or return | Menu or Escape. Escape backs out of inspection, Floor, replay or a dialog first. |
+| Pause or return | Menu or Escape. Escape backs out of Command, inspection, Floor, replay or a dialog first. |
 | Inspect or tour | Magnifier, then tap a rack or use Left and Right. **Tour** visits the entrance, cooling plant and perimeter. Neither costs energy. |
-| Walk (3D) | Use WASD or the pad, even before dispatch. Drag to look or use Left/Right to turn and Q/E to tilt. `L` toggles the lamp. Walk away between tools to leave the fixture without losing a completed step. |
+| Walk (3D) | Click the floor on desktop, use WASD or the pad, even before dispatch. Drag to look or use Left/Right to turn and Q/E to tilt. `L` toggles the lamp. Walk away between tools to leave the fixture without losing a completed step. |
+| Command (desktop, on foot) | Click your technician or press `O` for an overhead view. A mint ring marks the selected technician. Click a tile or rack to walk there; a gold ring marks the destination. WASD or dragging pans the camera independently. Scroll to zoom, press `R` to recenter, or `Esc` to stop and return to direct control. |
 | Field cart | Face the handle and press `Space` to take it. Steer into the mint parking area, brake with `Space`, then approach the fixture on foot. |
 | Change the view | `H` switches between shoulder and Visor on the move. `M` opens the map, instruments and zoom controls. For automatic routes, enable **Guided travel** before starting a new Practice or Challenge. |
 | Trace | `T` highlights systems. Inspect the active fault with Trace on for a diagnosis at the cost of that call's direct mark. |
@@ -25,6 +26,8 @@ The four Practice calls cover cooling, airflow, power and remote suppression. Fi
 | Untimed repair | Select **Setpoint** before each tool and choose a value using the clue. Untimed is automatic with reduced motion. |
 
 Travel and repairs animate by default, even if your device requests reduced motion. Turn on **Menu → Repair controls → Reduce motion** to skip those animations. The game remembers this choice when your browser allows local storage. For animations without a timing challenge, turn on **Untimed** alone.
+
+For a mouse-only approach, select **Dispatch → On foot**, click the technician, then click the alarm marker. Once the marker turns mint, click it again or select **Repair**. Walking up to a rack never starts work by itself.
 
 ## Marks and diagnostics
 
@@ -66,4 +69,4 @@ WebGL2 draws the 3D hall. The [illustrated Canvas version](https://ridermw.githu
 
 The lighting combines a baked diffuse probe volume and per-row floor visibility with real-time shadows, local light sources and planar reflections. Floating-point framebuffer support enables the additional screen-space and volume passes. Run `npm run bake:light` when changing the shared light layout or bake geometry, and commit both regenerated files (`game/hall-light.bin` and `game/floor-light.bin`). The committed data is sufficient for ordinary builds. Run `npm test` for the simulation and renderer checks.
 
-After building offline, run `NODE_PATH="$HOME/.cache/game-lab/node_modules" CHROME_CHANNEL=chrome node --test tests/repair.browser.mjs` for the held-touch and motion preference regressions. The tests use game-lab's Playwright installation. Omit `CHROME_CHANNEL` to use Playwright's Chromium.
+After building offline, run `NODE_PATH="$HOME/.cache/game-lab/node_modules" CHROME_CHANNEL=chrome node --test tests/repair.browser.mjs` for the desktop Command, held-touch and motion preference regressions. The tests use game-lab's Playwright installation. Omit `CHROME_CHANNEL` to use Playwright's Chromium.

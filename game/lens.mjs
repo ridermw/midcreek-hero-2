@@ -1,4 +1,4 @@
-import { MathUtils, PerspectiveCamera, Vector3 } from 'three';
+import { MathUtils, PerspectiveCamera, Ray, Vector3 } from 'three';
 import { clearHall, patrolView } from './patrol.mjs';
 import { controlPoint, createVisor, usesVisor } from './visor.mjs';
 import { operatorPosition } from './hero.mjs';
@@ -8,10 +8,11 @@ import { returnAge } from './squall.mjs';
 const mix = MathUtils.lerp;
 const limit = MathUtils.clamp;
 const sin = Math.sin;
+const commandDistance=9.25;
 
 export function inAisle(state) {
   return state.hero?.free&&!state.patrol&&state.station==null&&state.inspect==null&&
-    state.replayAngle!==2&&!(state.replayAngle>=4);
+    (!state.hero.command||state.replayAngle)&&state.replayAngle!==2&&!(state.replayAngle>=4);
 }
 
 // Long lens for dispatch. During the approach the camera descends into the
@@ -23,6 +24,7 @@ export function createLens(canvas) {
   const aim = new Vector3();
   const target = new Vector3();
   const ray = new Vector3();
+  const pick=new Ray(),boots=new Vector3(),crown=new Vector3();
   const stationTargets = [-5,0,5];
   let yaw, pitch, radius, width, height, focus, lastStation;
   let onFloor=false,cut;
@@ -266,6 +268,12 @@ export function createLens(canvas) {
     };
   }
 
+  function viewCenter(state,command,out) {
+    const span=command?commandDistance/state.zoom:
+      camera.position.distanceTo(out.set(state.player/60,1.05,state.lane/60));
+    return out.set(0,0,-span).applyQuaternion(camera.quaternion).add(camera.position);
+  }
+
   // Free look and the close service shot have different pivots. Carry
   // the last physical lens through that handoff, not through a mode cut.
   function follow(state,job,seconds,dt,head,leadEye) {
@@ -276,6 +284,7 @@ export function createLens(canvas) {
     }
     const pilot=state.hero&&!state.patrol&&state.station==null&&state.inspect==null;
     const visorView=usesVisor(state);
+    const command=Boolean(state.hero?.command);
     const tending=state.phase==='repair'||state.phase==='work';
     const recorded=state.lensPose;
     camera.layers.enable(7);
@@ -292,10 +301,11 @@ export function createLens(canvas) {
     if(!state.replaying) {
       const helmet=operator?.visor!==visorView;
       if(!pilot||state.reduced||state.hero!==operator?.hero||seconds<=operator.time)handoff=null;
-      else if(helmet||operator.tending!==tending && (state.hero.free||tending) && (!visorView||!tending)) {
+      else if(helmet||command!==operator.command||operator.tending!==tending && (state.hero.free||tending) && (!visorView||!tending)) {
         handoff={eye:camera.position.clone(),rotation:camera.quaternion.clone(),fov:camera.fov,start:seconds-dt,helmet};
+        if(!helmet&&command!==operator.command)handoff.pivot=viewCenter(state,operator.command,new Vector3());
       }
-      operator=pilot?{hero:state.hero,tending,visor:visorView,time:seconds}:null;
+      operator=pilot?{hero:state.hero,tending,visor:visorView,command,time:seconds}:null;
       // Ease the visor from its own prior position, not the in-between lens.
       if(handoff?.destination) {
         camera.position.copy(handoff.destination);
@@ -333,6 +343,8 @@ export function createLens(canvas) {
           camera.position.lerp(handoff.eye,1-blend);
           if(head&&camera.position.distanceTo(head)<.4)camera.layers.disable(5);
           else camera.layers.enable(5);
+        } else if(handoff.pivot) {
+          viewCenter(state,command,ray);
         } else if(!visorView) {
           camera.position.lerp(handoff.eye,1-blend);
           const gap=Math.hypot(camera.position.x-state.player/60,camera.position.z-state.lane/60);
@@ -340,6 +352,14 @@ export function createLens(canvas) {
           camera.position.y=Math.max(camera.position.y,2.04*high);
         }
         camera.quaternion.slerp(handoff.rotation,1-turn);
+        if(handoff.pivot) {
+          // Swing about the subject; a straight dolly drops the technician behind the HUD.
+          const span=mix(handoff.eye.distanceTo(handoff.pivot),camera.position.distanceTo(ray),blend);
+          ray.lerp(handoff.pivot,1-blend);
+          camera.position.set(0,0,span).applyQuaternion(camera.quaternion).add(ray);
+          camera.position.x=limit(camera.position.x,-6.67,8.79);
+          camera.lookAt(ray);
+        }
         camera.fov=mix(handoff.fov,camera.fov,blend);
         camera.updateProjectionMatrix();
         camera.updateMatrixWorld();
@@ -369,6 +389,23 @@ export function createLens(canvas) {
     }
     camera.layers.enable(5);
     visor.reset();
+    if(state.hero?.command&&!state.replayAngle) {
+      const view=state.hero.command;
+      const elevation=1.07,distance=commandDistance/state.zoom;
+      camera.fov=35;
+      // Leave a sliver of wall for orientation, not half a screen when zoomed out.
+      const inset=Math.min(8.1,.9*distance*Math.tan(camera.fov*Math.PI/360)*camera.aspect);
+      const x=limit(view.x,-7.62+inset,9.42-inset);
+      if(!state.replaying)view.x=x;
+      cut=null;
+      onFloor=false;
+      yaw=undefined;
+      camera.position.set(x,.63+distance*sin(elevation),view.z+distance*Math.cos(elevation));
+      camera.rotation.set(-elevation,0,0,'YXZ');
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      return false;
+    }
     const nextMode=Boolean(state.patrol&&!state.replayAngle);
     if(nextMode!==onFloor) {
       // The outer aisle is separated by solid cabinets. Do not fly the lens
@@ -606,17 +643,32 @@ export function createLens(canvas) {
     ray.set(x,y,z).project(camera);
     return [(ray.x+1)*width*.5,(1-ray.y)*height*.5,ray.z];
   }
-  function onRack(x,y) {
+  function cast(x,y) {
     ray.set(x/width*2-1,1-y/height*2,.5).unproject(camera).sub(camera.position);
-    if(ray.z>=0)return;
+  }
+  function onHero(x,y,state) {
+    cast(x,y);
+    pick.set(camera.position,ray.normalize());
+    const u=state.player/60,v=state.lane/60;
+    boots.set(u,.2,v);
+    crown.set(u,state.ponytail?1.56:1.66,v);
+    return pick.distanceSqToSegment(boots,crown)<.3*.3;
+  }
+  function onRack(x,y,tops=false) {
+    cast(x,y);
+    if(tops&&camera.position.y>2.22&&ray.y<0) {
+      const t=(2.22-camera.position.y)/ray.y;
+      const z=camera.position.z+t*ray.z;
+      if(z>=-1.16&&z<=0)return Math.floor((camera.position.x+t*ray.x)/.8);
+    }
+    if(camera.position.z<=0||ray.z>=0)return;
     const f=-camera.position.z/ray.z;
     const h=camera.position.y+f*ray.y;
     if (h<0||h>2.22)return;
     return Math.floor((camera.position.x+f*ray.x)/.8);
   }
   function onFloorTile(x,y) {
-    if(camera.position.z<=0)return;
-    ray.set(x/width*2-1,1-y/height*2,.5).unproject(camera).sub(camera.position);
+    cast(x,y);
     if(ray.y>=0)return;
     const d=(.007-camera.position.y)/ray.y;
     return [camera.position.x+d*ray.x,camera.position.z+d*ray.z];
@@ -629,7 +681,7 @@ export function createLens(canvas) {
     orbitX=orbitY=0;
     if(watchLevel)yaw=undefined;
   }
-  return { camera, resize, follow, project, onRack, onFloorTile, orbit, home, transitioning:()=>Boolean(cut), watchLevel:()=>watchLevel };
+  return { camera, resize, follow, project, onHero, onRack, onFloorTile, orbit, home, transitioning:()=>Boolean(cut), watchLevel:()=>watchLevel };
 }
 
 function smoothRelease(progress) {

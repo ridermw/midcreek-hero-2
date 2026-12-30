@@ -6,10 +6,10 @@ import { pathToFileURL } from 'node:url';
 
 const {chromium}=createRequire(import.meta.url)(process.env.GAME_LAB_PLAYWRIGHT_PATH||'playwright-core');
 
-async function phone(t,reducedMotion='no-preference') {
+async function game(t,options) {
   const browser=await chromium.launch({channel:process.env.CHROME_CHANNEL||undefined});
   t.after(()=>browser.close());
-  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion});
+  const page=await browser.newPage(options);
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   page.on('console',message=>{if(message.type()==='error')errors.push(message.text())});
@@ -21,10 +21,52 @@ async function phone(t,reducedMotion='no-preference') {
   return page;
 }
 
+const phone=(t,reducedMotion='no-preference')=>game(t,{viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion});
 const action=value=>`#actions button[value="${value}"]`;
+
+test('click the technician, pan independently, then walk to the alarm without auto-repairing',async t=>{
+  const page=await game(t,{viewport:{width:1280,height:720}});
+  const beacon=page.locator('#beacon');
+  const distance=()=>beacon.locator('span').textContent();
+  const clickAlarm=async()=>{
+    const b=await beacon.boundingBox();
+    await page.mouse.click(b.x+b.width/2,b.y+b.height/2);
+  };
+  const before=await distance();
+  await page.mouse.click(486,354);
+  assert.ok(await page.isVisible('#command[aria-pressed=true]'),'the technician was not selected');
+  const frames=n=>page.evaluate(n=>new Promise(resolve=>requestAnimationFrame(function tick(){
+    if(--n)requestAnimationFrame(tick);else resolve();
+  })),n);
+  await frames(40);
+  const start=await beacon.boundingBox();
+  await page.keyboard.down('d');
+  await frames(20);
+  await page.keyboard.up('d');
+  assert.ok((await beacon.boundingBox()).x<start.x-20);
+  assert.equal(await distance(),before);
+  await clickAlarm();
+  await frames(18);
+  assert.ok(await page.isVisible(action('dispatch')),'a move order accepted a job');
+  assert.notEqual(await distance(),before);
+  await page.click(action('dispatch'));
+  await page.click(action('foot'));
+  const enRoute=await distance();
+  await page.mouse.click(840,480);
+  await frames(25);
+  assert.notEqual(await distance(),enRoute);
+  await clickAlarm();
+  await page.waitForSelector(action('engage')+'[aria-disabled=false]',{timeout:4800});
+  await frames(45);
+  assert.ok(await page.isVisible(action('engage')));
+  await clickAlarm();
+  await page.waitForSelector(action('Close valve'),{timeout:2200});
+  assert.ok(!await page.isVisible('#command'));
+});
 
 test('Repair accepts a second thumb and ignores drift from the old walking contact while kneeling',async t=>{
   const page=await phone(t);
+  assert.ok(!await page.isVisible('#command'));
   for(const id of [action('dispatch'),action('foot'),action('face')])await page.tap(id);
   const cdp=await page.context().newCDPSession(page);
   const fingers=(type,...touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints});

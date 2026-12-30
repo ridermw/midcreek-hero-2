@@ -12,7 +12,7 @@ import { switchboard } from './switchboard.mjs';
 import { createStorm, advanceStorm, stormAction, wheelTurns } from './storm.mjs';
 import { watchPanel } from './watch.mjs';
 import { look, patrolStep, pointAt, resetPatrol, steer, stopPatrol } from './patrol.mjs';
-import { enableHero, heroStep, objective, requestUse, faceGoal, stepAway, stopHero } from './hero.mjs';
+import { enableHero, heroStep, objective, requestUse, faceGoal, stepAway, stopHero, setCommand, panCommand, walkTo } from './hero.mjs';
 import { dragStroke, driveFor, driveStep, stroke } from './drive.mjs';
 import { flightRecorder, attachReview } from './playback.mjs';
 import { replayCapture } from './capture.mjs';
@@ -127,6 +127,17 @@ function inControl() {
     state.phase!=='paired'&&state.phase!=='handoff';
 }
 
+function onFoot() {
+  const h=state.hero;
+  return inControl()&&h.free&&!h.pushing&&!h.align&&!h.turnToUse;
+}
+
+function centerCommand() {
+  const view=state.hero.command;
+  panCommand(view,state.player/60-view.x,state.lane/60-view.z);
+  invalidate();
+}
+
 function visit(index) {
   if(!state.plant||menu.open||replaying||animation||setting||!['walk','repair'].includes(state.phase)||
     state.plant.sites[index]?.done)return;
@@ -182,7 +193,7 @@ function pilotControls(job,force=false) {
   const goal=objective(state,job);
   const busy=h.align||h.turnToUse;
   const cut=gridDown(state.plant);
-  const key=[goal.kind,goal.close,goal.ready,busy,h.lamp,h.cartZ<1.83,h.cartZ>2.34,state.lane<0,cut].join('/');
+  const key=[goal.kind,goal.close,goal.ready,busy,!!h.command,h.lamp,h.cartZ<1.83,h.cartZ>2.34,state.lane<0,cut].join('/');
   if(!force&&key===pilotKey)return;
   pilotKey=key;
   const take=goal.kind==='take',park=goal.kind==='park';
@@ -196,10 +207,12 @@ function pilotControls(job,force=false) {
     state.plant?['Valve stops loss. Seal cools the hall.','Fan cools the hall but draws charge.',
       cut?'Transfer B09 to slow the drain. No recharge until the grid returns.':'Power recharges the cell but adds heat.'][state.index]:
     job.type==='fire'?'Stay in the outer aisle to the exit.':
-    'Walk to '+job.rack+'. '+(touch.matches?'Drag to look or tap Face.':'Drag to look or press R.');
+    h.command?'Click '+job.rack+' to approach. WASD pans.':
+    touch.matches?'Walk to '+job.rack+'. Drag to look or tap Face.':'Click '+job.rack+' or use WASD. Drag to look.';
   el('message').lastElementChild.textContent=hint;
   const [use,face,lamp]=el('actions').children;
   use.lastChild.textContent=action;
+  face.lastChild.textContent=h.command?'Center':'Face';
   use.setAttribute('aria-disabled',String(!goal.close||busy));
   face.disabled=lamp.disabled=Boolean(busy);
   lamp.setAttribute('aria-pressed',String(h.lamp));
@@ -525,8 +538,10 @@ function act(choice,bay) {
         controls();
         return;
       }
-    }else if(choice==='face')faceEcho(state);
-    else if(choice==='lamp')state.hero.lamp=!state.hero.lamp;
+    } else if(choice==='face') {
+      if(state.hero.command)centerCommand();
+      faceEcho(state);
+    } else if(choice==='lamp')state.hero.lamp=!state.hero.lamp;
     else if(choice==='waves')state.echo={...state.echo,field:!state.echo.field};
     else return;
     receivers(state,clock,true);
@@ -603,8 +618,10 @@ function act(choice,bay) {
         if(!requestUse(state,job))return;
         releasePad();
         feedback('menu');
-      } else if(choice==='face')faceGoal(state,job);
-      else {
+      } else if(choice==='face') {
+        if(state.hero.command)centerCommand();
+        else faceGoal(state,job);
+      } else {
         state.hero.lamp=!state.hero.lamp;
         feedback('menu');
       }
@@ -769,6 +786,12 @@ function controls() {
   if(state.hero)state.hero.free=listening||['ready','route','walk','clear','done','hold','paired','handoff'].includes(state.phase);
   const direct=inControl()&&(state.hero.free||state.phase==='repair');
   const piloting=Boolean(direct&&state.phase==='walk');
+  if(state.hero?.command&&(!direct||!state.hero.free||state.hero.pushing))state.hero.command=null;
+  const command=Boolean(state.hero?.command);
+  el('command').hidden=!onFoot()||touch.matches&&!command;
+  el('command').setAttribute('aria-pressed',String(command));
+  canvas.parentNode.classList.toggle('command',command);
+  canvas.classList.remove('selectable');
   const drive=animation?.drive;
   // Only the next rendered pose knows the projected grip, including after a resize.
   el('grip').hidden=true;
@@ -844,7 +867,7 @@ function controls() {
   el('inspect').disabled=Boolean(animation||setting||piloting);
   el('scan').disabled=Boolean(animation||setting||station);
   el('scan').setAttribute('aria-pressed',String(state.scan));
-  el('sector').textContent=station?'TOUR':state.scan?'TRACE':state.visor?'VISOR':direct?'WALK':'ROW B';
+  el('sector').textContent=station?'TOUR':state.scan?'TRACE':command?'COMMAND':state.visor?'VISOR':direct?'WALK':'ROW B';
   el('meter').hidden=state.phase!=='work'||untimed();
   const plan=state.challenge&&reservePlan(state);
   const short=plan&&plan.margin<0&&state.phase!=='lost';
@@ -889,7 +912,8 @@ function controls() {
     hold:state.history.length===3?['Bridge the cut','Balance service against cell reserve.',[['wait','Advance']]]:
       ['Waiting for B07','Shed load or advance to the recorded seal.',[['wait','Advance']]],
     ready:[current,state.scan?'Tap the warm rack for help (costs a mark).':
-      direct?touch.matches?'Use the pad to walk. Drag to look.':'WASD to walk. Drag to look. H for Visor.':
+      command?'Click to move. WASD pans. Esc to follow.':
+      direct?touch.matches?'Use the pad to walk. Drag to look.':'Click the floor or use WASD. Click '+(state.ponytail?'Jo':'Max')+' for Command.':
       job.type==='fire'?'Use the remote panel at the exit.':
       state.challenge?state.surveyed?'Sample logged. Wide lock band.':world.orbit?'Floor: sample for a wider lock band.':'Inspect to read the instruments.':'Tap the alarm to dispatch.',
       [['dispatch',direct?'Dispatch':job.type==='fire'?'Go to console':'Go to rack'],['crew',state.ponytail?'Crew: Jo':'Crew: Max']]],
@@ -973,8 +997,16 @@ function controls() {
   invalidate();
 }
 
+el('command').onclick=()=>{
+  if(!onFoot()||!setCommand(state,!state.hero.command))return;
+  releasePad();
+  world.home?.();
+  feedback('menu');
+  controls();
+};
 el('visor').onclick=()=>{
   if(el('visor').hidden)return;
+  if(state.hero?.command)setCommand(state,false);
   state.visor=!state.visor;
   world.home?.();
   feedback('menu');
@@ -1026,7 +1058,7 @@ function stopMoving() {
   stopHero(state);
   releasePad();
   dragging=null;
-  canvas.classList.remove('pullable');
+  canvas.classList.remove('pullable','selectable');
 }
 const pad=el('move');
 let padPointer=null;
@@ -1088,7 +1120,8 @@ function bindScene() {
       return;
     }
     const cable=cableAt(e);
-    dragging={id:e.pointerId,x:e.clientX,y:e.clientY,used:false,cable};
+    const order=e.pointerType==='mouse'&&!e.ctrlKey&&cable==null&&onFoot();
+    dragging={id:e.pointerId,x:e.clientX,y:e.clientY,used:false,cable,order};
     canvas.setPointerCapture(e.pointerId);
   };
   canvas.onpointermove=e=>{
@@ -1096,6 +1129,7 @@ function bindScene() {
       if(e.pointerType==='mouse'&&e.timeStamp-lastPick>64) {
         lastPick=e.timeStamp;
         canvas.classList.toggle('pullable',cableAt(e)!=null);
+        canvas.classList.toggle('selectable',!replaying&&onFoot()&&!state.visor&&world.hitsHero(e.offsetX,e.offsetY,state));
       }
       return;
     }
@@ -1122,6 +1156,9 @@ function bindScene() {
     else if(state.patrol) {
       state.patrol.sample=null;
       look(state.patrol,dx*2.37/canvas.clientWidth,dy*1.87/canvas.clientHeight);
+    } else if(state.hero?.command){
+      const a=world.pickFloor(e.offsetX-dx,e.offsetY-dy),b=world.pickFloor(e.offsetX,e.offsetY);
+      if(a&&b)panCommand(state.hero.command,a[0]-b[0],a[1]-b[1]);
     } else if(inControl()&&state.hero.free){
       state.hero.aim=null;
       look(state.hero,-dx*3.79/canvas.clientWidth,-dy*2.08/canvas.clientHeight);
@@ -1136,25 +1173,33 @@ function bindScene() {
   canvas.onpointerup=e=>{
     if(!dragging||dragging.id!==e.pointerId)return;
     if(dragging.tool){dragging=null;releaseTool();return}
-    const tap=dragging&&!dragging.used;
+    const tap=!dragging.used;
+    const order=dragging.order&&Math.hypot(e.clientX-dragging.x,e.clientY-dragging.y)<5&&onFoot();
     dragging=null;
-    if(!tap||state.station!=null||animation||setting)return;
-    if(inControl()&&state.phase==='walk'&&objective(state,incident(state)).close&&
-        world.hitsRack(e.offsetX,e.offsetY))return act('engage');
-    if(state.sweep)return act('select',world.pickRack(e.offsetX,e.offsetY));
-    if(world.ripple?.(e.offsetX,e.offsetY)) {
+    if(!tap||state.station!=null||animation||setting||replaying)return;
+    const x=e.offsetX,y=e.offsetY;
+    const alarm=world.hitsAlarm?.(x,y);
+    if(order&&!alarm&&!state.visor&&world.hitsHero(x,y,state)) {
+      if(state.hero.command)return centerCommand();
+      return el('command').click();
+    }
+    const bay=world.pickRack(x,y,Boolean(state.hero?.command));
+    if(state.sweep)return act('select',bay);
+    const active=alarm||bay===incident(state).bay;
+    if(active&&inControl()&&state.phase==='walk'&&objective(state,incident(state)).close)return act('engage');
+    if(world.ripple?.(x,y)) {
       feedback('splash');
       invalidate();
-      return;
+      if(!order)return;
     }
-    const bay=world.pickRack(e.offsetX,e.offsetY);
-    if(state.plant&&bay!=null&&state.phase==='walk') {
+    if(state.plant&&bay!=null&&state.phase==='walk'&&!alarm) {
       const index=state.jobs.findIndex(([,b])=>b===bay);
       if(index>=0&&!state.plant.sites[index].done) {
         visit(index);
-        if(state.index===index&&objective(state,incident(state)).close)act('engage');
+        if(state.index!==index)return;
+        if(objective(state,incident(state)).close)return act('engage');
       }
-      return;
+      if(!order)return;
     }
     if(state.patrol)return sample(bay);
     if(state.inspect!=null||state.scan&&!state.plant&&state.phase!=='walk') {
@@ -1164,7 +1209,14 @@ function bindScene() {
       if(trace(state,bay))feedback('sample');
       world.home?.();
       controls();
-    } else if(state.phase==='ready' && world.hitsRack(e.offsetX,e.offsetY)) act('dispatch');
+    } else if(state.phase==='ready'&&!state.hero?.command&&world.hitsRack(x,y)) {
+      act('dispatch');
+    } else if(order) {
+      const job=incident(state);
+      const goal=(alarm||bay===job.bay)&&['ready','route','walk'].includes(state.phase)&&objective(state,job);
+      const point=goal?[goal.slotX,goal.slotZ]:bay!=null?[bay*.8+.4,64/60]:world.pickFloor(x,y);
+      if(point&&walkTo(state,job,...point,Boolean(goal)))invalidate();
+    }
   };
   canvas.onwheel=e=>{
     if(replaying)return;
@@ -1176,6 +1228,7 @@ function bindScene() {
 function resetCamera() {
   world.home?.();
   if(state.patrol)resetPatrol(state,incident(state));
+  else if(state.hero?.command)centerCommand();
   else if(state.phase==='listen')faceEcho(state);
   else if(inControl()&&state.hero.free)faceGoal(state,incident(state));
   zoom(1);
@@ -1187,7 +1240,7 @@ function fallback() {
   canvas=replacement;
   el('beacon').hidden=true;
   el('advanced').hidden=true;
-  el('travelPref').hidden=el('heroGuide').hidden=el('cartGuide').hidden=true;
+  el('travelPref').hidden=el('heroGuide').hidden=el('commandGuide').hidden=el('cartGuide').hidden=true;
   el('echo').hidden=el('echoGuide').hidden=el('hud').hidden=el('hudGuide').hidden=true;
   el('cascade').hidden=el('cascadeGuide').hidden=el('relayGuide').hidden=el('squallGuide').hidden=true;
   if(state.plant) {
@@ -1374,6 +1427,11 @@ document.addEventListener('keydown',event=>{
   }
   if(!menu.open && event.code==='KeyF') {
     el('floor').click();
+    return;
+  }
+  if(!menu.open&&!el('command').hidden&&(event.code==='KeyO'||event.key==='Escape'&&state.hero?.command)) {
+    event.preventDefault();
+    el('command').click();
     return;
   }
   if(!menu.open&&event.code==='KeyH'&&!el('visor').hidden){

@@ -6,13 +6,79 @@ import { Vector3 } from 'three';
 import { createStorm, stormAction } from '../game/storm.mjs';
 import { controlPoint } from '../game/visor.mjs';
 import { arrive, createShift, incident } from '../game/shift.mjs';
-import { enableHero } from '../game/hero.mjs';
+import { enableHero, setCommand, panCommand } from '../game/hero.mjs';
 import { clearHall, resetPatrol } from '../game/patrol.mjs';
 import { createCascade } from '../game/cascade.mjs';
 
 const zooms = [.8, 1, 1.6];
 const rackX = bay => (bay + .5) * .8;
 const serviceWall = -5.35;
+
+test('the selected technician, floor and rack tops pick in world space from a detached camera',()=>{
+  const state=createShift(),job=incident(state);
+  enableHero(state,job);
+  const lens=createLens({clientWidth:1280,clientHeight:720});
+  const frame=t=>lens.follow(state,job,t,1/60);
+  frame(0);
+  const hits=(x,y,z)=>lens.onHero(...lens.project(x,y,z).slice(0,2),state);
+  assert.ok(hits(state.player/60,1.2,state.lane/60));
+  assert.ok(!hits(.4,.7,.2));
+  setCommand(state,true);
+  for(let i=1;i<=60;i++)frame(i/60);
+  const eye=lens.camera.position.clone();
+  assert.ok(eye.y>4);
+  assert.ok(hits(state.player/60,1.2,state.lane/60));
+  state.player+=120;
+  frame(2);
+  assert.ok(lens.camera.position.distanceTo(eye)<.001);
+  for(const zoom of zooms) {
+    state.zoom=zoom;
+    frame(3);
+    const [x,z]=lens.onFloorTile(...lens.project(-1,.007,2.13));
+    assert.ok(Math.hypot(x+1,z-2.13)<.001);
+    assert.equal(lens.onRack(...lens.project(.4,2.22,-.75).slice(0,2),true),0);
+  }
+  setCommand(state,false);
+  for(let i=1;i<=60;i++)frame(3+i/60);
+  assert.ok(lens.camera.position.y<3);
+});
+
+test('the Command lift and descent keep the selected torso above the dispatch panel',()=>{
+  for(const yaw of [0,1.17,Math.PI/2,-Math.PI/2]) {
+    const state=createShift(),job=incident(state);
+    const lens=createLens({clientWidth:1280,clientHeight:720});
+    enableHero(state,job);
+    state.hero.yaw=yaw;
+    lens.follow(state,job,0,1/60);
+    for(const select of [true,false]){
+      if(!select)state.player+=90;
+      setCommand(state,select);
+      for(let i=1;i<=40;i++){
+        lens.follow(state,job,(select?0:1)+i/60,1/60);
+        const [x,y]=lens.project(state.player/60,1.05,state.lane/60);
+        assert.ok(x>100&&x<1180&&y>80&&y<590,`torso at ${x},${y} on frame ${i}`);
+      }
+    }
+  }
+});
+
+test('wide Command views stop at the gallery instead of panning out into the wall',()=>{
+  const state=createShift(),job=incident(state);
+  const lens=createLens({clientWidth:1280,clientHeight:720});
+  enableHero(state,job);
+  setCommand(state,true);
+  for(const [direction,edge] of [[1,8.69],[-1,-6.39]]){
+    panCommand(state.hero.command,direction*30,0);
+    state.zoom=1.6;
+    lens.follow(state,job,1,1/60);
+    const close=lens.camera.position.x;
+    state.zoom=.8;
+    lens.follow(state,job,2,1/60);
+    const [x]=lens.project(edge,0,state.lane/60);
+    assert.ok(direction*(x-640)>380&&Math.abs(x-640)<640);
+    assert.ok(direction*(close-lens.camera.position.x)>1);
+  }
+});
 
 test('both player views hold the selected bearing, including while facing away from the alarm',()=>{
   const state=createShift(),job=incident(state);
