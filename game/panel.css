@@ -744,7 +744,7 @@ button.primary:hover:enabled { background-color: #ffdc80; }
   .onboard #dispatch { padding: 8px; }
   .onboard #actions svg { display: none; }
   .onboard #actions button { min-height: 44px; }
-  .onboard.tending #move { width: 61px; height: 61px; bottom: 45%; }
+  .onboard.tending #move { width: 61px; height: 61px; }
 }
 @media (max-width: 374px) {
   .onboard #tools, .onboard #tools:has(#floor:not([hidden])) { padding: 1px; gap: 0; }
