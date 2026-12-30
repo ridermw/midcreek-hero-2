@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createScene } from '../game/audio.mjs';
+import { reelMix } from '../game/reel.mjs';
+import { advanceRelay } from '../game/relay.mjs';
 import { createCascade, startRun, selectSite } from '../game/cascade.mjs';
 import { createShift, incident } from '../game/shift.mjs';
 import { driveFor, driveStep, valveStops } from '../game/drive.mjs';
@@ -41,8 +43,32 @@ function studio() {
       phase:'walk',step:0,progress:0,wet:0,...pose});
     return render(state,.01);
   }
-  return {state,scene,frame,render,hiss,body,tyres};
+  return {state,scene,frame,render,hiss,body,tyres,ctx,starts};
 }
+
+test('reel audio keeps live wrong-tool cues across both partner contacts but ignores imported errors',()=>{
+  for(const overlap of [false,true]) {
+    const {state,ctx,starts}=studio(), mix=reelMix(ctx);
+    state.phase='repair';
+    Object.assign(state.plant,{next:0,finishAt:.03});
+    const entry={type:'coolant',bay:0,errors:2,marks:{score:0}};
+    state.leadTape={strokes:[],poses:[{t:0,player:50,lane:64,phase:'repair',step:0,hero:{free:false}}],
+      events:[{at:.02,precise:true},{at:.03,precise:true,entry}]};
+    function sample() {
+      advanceRelay(state,.01);
+      ctx.currentTime+=.01;
+      starts.length=0;
+      mix({state,job:incident(state),time:ctx.currentTime},.01);
+      return starts.filter(s=>s.frequency.value===247).length;
+    }
+    assert.equal(sample(),0);
+    state.errors++;
+    assert.equal(sample(),1,'valve');
+    if(overlap)state.errors++;
+    assert.equal(sample(),overlap?1:0,'collar');
+    assert.equal(sample(),0,'no repeat');
+  }
+});
 
 test('the trolley coasts independently, scrubs once on a loaded turn and never rattles on rejoin',()=>{
   const {scene,render,tyres}=studio(),s=createShift();
