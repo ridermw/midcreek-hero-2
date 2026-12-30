@@ -69,22 +69,42 @@ test('lifting a thumb after a tool reaches the stop cannot click the next job',a
   assert.ok(await page.isVisible(action('dispatch')),'a fresh tap must still work');
 });
 
-test('system reduced motion skips travel by default but an explicit choice can animate untimed repairs',async t=>{
+test('guided travel and the valve key animate by default even on a phone requesting reduced motion',async t=>{
   const page=await phone(t,'reduce');
-  for(const id of ['#menu','#guided','#practice',action('dispatch'),action('foot')])await page.tap(id);
-  await page.waitForSelector(action('setpoint'));
-  await page.tap(action('Close valve'));
-  await page.waitForSelector(action('Open valve'));
   await page.tap('#menu');
-  assert.ok(await page.isVisible('#motion'),'missing in-game motion preference');
-  assert.equal(await page.isChecked('#motion'),true);
+  assert.equal(await page.isChecked('#motion'),false);
+  for(const id of ['#guided','#practice',action('dispatch'),action('foot')])await page.tap(id);
+  await page.waitForSelector(action('busy'),{timeout:1200});
+  await page.tap(action('Close valve'));
+  await page.waitForSelector('#grip.key',{timeout:1500});
+  assert.ok(await page.isVisible(action('lock')));
+});
+
+test('the game remembers Reduce motion across reloads and can animate untimed repairs again',async t=>{
+  const page=await phone(t);
+  await page.tap('#menu');
   await page.tap('#motion');
-  if(!await page.isChecked('#untimed'))await page.tap('#untimed');
+  await page.reload();
+  await page.waitForSelector('main[aria-busy=false]');
+  await page.tap('#menu');
+  assert.equal(await page.isChecked('#motion'),true);
+  assert.ok(await page.isDisabled('#manual'));
+  for(const id of ['#guided','#practice',action('dispatch'),action('foot')])await page.tap(id);
+  await page.waitForSelector(action('setpoint'),{timeout:1200});
+  await page.tap(action('Close valve'));
+  await page.waitForSelector(action('Open valve'),{timeout:1200});
+  await page.tap('#menu');
+  await page.tap('#motion');
+  await page.tap('#untimed');
   await page.tap('#resume');
+  await page.emulateMedia({reducedMotion:'reduce'});
   await page.tap(action('Fit seal'));
   await page.waitForSelector(action('busy'),{timeout:1200});
   assert.equal(await page.isVisible(action('lock')),false);
   await page.waitForSelector(action('next'));
+  await page.reload();
+  await page.waitForSelector('main[aria-busy=false]');
+  assert.equal(await page.isChecked('#motion'),false);
 });
 
 test('dragging the live valve takes over from the timer and finishes without a button hold',async t=>{

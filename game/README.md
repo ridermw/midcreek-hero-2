@@ -24,7 +24,7 @@ The four Practice calls cover cooling, airflow, power and remote suppression. Fi
 | Manual repair | Drag the projected grip in the indicated direction, or hold the action button or Space. Release in the mint band. Let go early to regrip. Enter on the tool button advances in steps. Auto finishes without a lock. |
 | Untimed repair | Select **Setpoint** before each tool and choose a value using the clue. Untimed is automatic with reduced motion. |
 
-If walking a guided route or fitting a part finishes instantly, check **Menu → Reduce motion**. It starts with your device preference. You can turn it off for this session and keep **Untimed** on to watch the work without a timing challenge.
+Travel and repairs animate by default, even if your device requests reduced motion. Turn on **Menu → Repair controls → Reduce motion** to skip those animations. The game remembers this choice when your browser allows local storage. For animations without a timing challenge, turn on **Untimed** alone.
 
 ## Marks and diagnostics
 

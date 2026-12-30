@@ -28,8 +28,8 @@ import { startRelay, recordLead, handOver, syncPartner, startPartner, advanceRel
 const el = id => document.getElementById(id);
 let canvas = el('hall');
 let world;
-const systemMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const reduced = el('motion');
+const motionKey = 'midcreek.reduceMotion';
 const touch = matchMedia('(pointer: coarse)');
 let state = createShift();
 const menu=el('settings');
@@ -53,10 +53,6 @@ let patrolKey;
 let pilotKey;
 let expanded=false;
 function untimed() { return reduced.checked || el('untimed').checked; }
-function followSystemMotion() {
-  reduced.checked=systemMotion.matches;
-  motionPreference();
-}
 function motionPreference() {
   el('untimed').disabled=reduced.checked;
   el('manual').disabled=untimed();
@@ -1474,7 +1470,12 @@ document.addEventListener('visibilitychange',()=>{
   invalidate();
 });
 el('untimed').onchange=motionPreference;
-reduced.onchange=motionPreference;
-systemMotion.addEventListener('change',followSystemMotion);
-followSystemMotion();
+try {
+  reduced.checked=localStorage.getItem(motionKey)==='1';
+} catch { reduced.checked=false; }
+reduced.onchange=()=>{
+  motionPreference();
+  try { localStorage.setItem(motionKey,reduced.checked?'1':'0'); } catch { /* Session only. */ }
+};
+motionPreference();
 start();
