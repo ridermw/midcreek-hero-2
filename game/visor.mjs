@@ -1,5 +1,6 @@
 import { MathUtils, Vector3 } from 'three';
 import { stride } from './motion.mjs';
+import { sealLift, sealFit } from './instruments.mjs';
 
 const {clamp,lerp,smoothstep}=MathUtils;
 const wrap=angle=>Math.atan2(Math.sin(angle),Math.cos(angle));
@@ -18,6 +19,7 @@ export function controlPoint(out,state,job) {
   if(state.grid||state.storm)return out.set(-5.94+((state.grid?.focus??state.focus??1)-1)*.218,1.15,.57);
   if(job.type==='fire')return out.set(job.target/60-.23,1.113,.522);
   if(job.action==='Close valve')return out.set(x,.63,.265);
+  if(state.hero&&job.solution==='Fit seal')return out.set(x,.46+sealLift(t),.181+.122*(1-sealFit(t)));
   if(job.action==='Boot switch')return out.set(x+.187,.961,.233);
   if(job.solution==='Change filter') {
     const slide=smoothstep(t,.17,.8);
@@ -57,7 +59,7 @@ export function createVisor(camera) {
     const walk=phase==='walk',operating=phase==='repair'||phase==='work';
     const remote=job.type==='fire';
     const consoleDesk=Boolean(state.grid||state.storm);
-    const release=remote&&state.step&&phase==='work'&&!state.handsOn?smoothstep(state.progress,.12,.42):0;
+    const release=!state.hero&&remote&&state.step&&phase==='work'&&!state.handsOn?smoothstep(state.progress,.12,.42):0;
     const fresh=previous!==state || seconds<time || Math.abs(seconds-time)>.24;
     const snap=reduced||state.frozen||fresh;
     previous=state;
@@ -106,7 +108,7 @@ export function createVisor(camera) {
     turnTo(yaw,pitch,dt,snap);
     const hand=reduced?0:.0019*Math.sin(seconds*2.1);
     camera.rotation.set(dip+hand,-bearing,.24*sway,'YXZ');
-    const wide=small?88:68;
+    const wide=small?88:state.hero?74:68;
     const lens=clamp((wide+(operating?6:0)-release*14)/state.zoom,small?64:45,102);
     camera.fov=snap?lens:lerp(camera.fov,lens,1-Math.exp(-dt*9));
     camera.updateProjectionMatrix();

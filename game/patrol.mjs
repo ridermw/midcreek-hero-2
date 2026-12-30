@@ -46,22 +46,25 @@ export function look(patrol,dx,dy) {
 
 // A swept observer capsule. All obstacles are in the same metres as the
 // production meshes, with a small standing radius included in the bounds.
-export function canStand(x,z,state,job) {
+export function canStand(x,z,state,job,body=false) {
   if (x< -6.39||x>8.69||z< -2.91||z>3.16)return false;
   if(z> -1.57&&z<.72&&x> -5.19&&x<8.4)return false;
   if(z< -2.57&&x> -5.16&&x< -3.14)return false;
   if(z>2.73&&x> -4.87&&x< -3.29)return false;
   if(Math.hypot(x+5.93,z-.52)<.535)return false;
-  if(Math.hypot(x-state.player/60,z-state.lane/60)<.45)return false;
+  if(!body&&Math.hypot(x-state.player/60,z-state.lane/60)<.45)return false;
   const trolley=(state.parked??state.player)/60;
   if(Math.hypot(x-trolley+.18,z-1.92)<.72)return false;
   if(job.type==='fire'&&!['clear','done'].includes(state.phase)&&
-    Math.hypot(x-(job.bay*.8+.4),z-.11)<2.11)return false;
+    Math.hypot(x-(job.bay*.8+.4),z-.11)<2.11) {
+    // A new alarm can surround a roaming technician. Permit only outward steps.
+    if(!body||Math.hypot(x-job.bay*.8-.4,z-.11)<=Math.hypot(state.hero.x-job.bay*.8-.4,state.hero.z-.11))return false;
+  }
   return true;
 }
 
-export function patrolStep(state,job,dt) {
-  const p=state.patrol;
+export function patrolStep(state,job,dt,p=state.patrol,rate=walkSpeed) {
+  const body=p===state.hero;
   const key=name=>Number(p.keys.has(name));
   const turn=key('ArrowRight')-key('ArrowLeft');
   const tilt=key('KeyE')-key('KeyQ');
@@ -72,7 +75,7 @@ export function patrolStep(state,job,dt) {
   p.tilt+=(tilt-p.tilt)*(state.reduced?1:settle);
   const forward=key('KeyW')+key('ArrowUp')-key('KeyS')-key('ArrowDown')-p.axis[1];
   const right=key('KeyD')-key('KeyA')+p.axis[0];
-  const pace=walkSpeed/Math.max(1,Math.hypot(forward,right));
+  const pace=rate/Math.max(1,Math.hypot(forward,right));
   const sf=Math.sin(p.yaw),cf=Math.cos(p.yaw);
   const aimX=(forward*sf+right*cf)*pace;
   const aimZ=(right*sf-forward*cf)*pace;
@@ -86,13 +89,13 @@ export function patrolStep(state,job,dt) {
     p.vz+=(aimZ-p.vz)*drag;
     const dx=p.vx*tick,dz=p.vz*tick;
     const x=p.x,z=p.z;
-    if(canStand(x+dx,z,state,job))p.x+=dx;
+    if(canStand(x+dx,z,state,job,body))p.x+=dx;
     else p.vx=0;
-    if(canStand(p.x,z+dz,state,job))p.z+=dz;
+    if(canStand(p.x,z+dz,state,job,body))p.z+=dz;
     else p.vz=0;
     p.distance+=Math.hypot(p.x-x,p.z-z);
   }
-  p.speed=clamp((p.distance-start)/Math.max(dt,.001)/walkSpeed,0,1);
+  p.speed=clamp((p.distance-start)/Math.max(dt,.001)/rate,0,1);
   p.cycle=p.distance/1.36*2*Math.PI;
   const offset=job.bay*.8+.4-p.x;
   state.soundDistance=Math.hypot(offset,p.z);

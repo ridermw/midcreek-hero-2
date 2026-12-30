@@ -8,7 +8,7 @@ const period=1/fps;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const fields=['player','lane','cycle','progress','speed','distance','pressure','shock','wet','heading','elapsed',
   'rotorTurns','pulse','traceGain','busLight','tagAngle'];
-const patrolFields=['x','z','vx','vz','pitch','yaw','speed','cycle','distance'];
+const patrolFields=['x','z','vx','vz','pitch','yaw','speed','cycle','distance','orbit','front'];
 const gridFields=['spin','power','frequency','voltage','temp','charge','surge','demand'];
 const stormFields=['time','remaining','flash','rain','charge','power','temp','flywheel','loss','service'];
 const gaitFields=['time','beat','d','acceleration'];
@@ -18,6 +18,7 @@ const cuts=['phase','index','step','route','collecting','station','inspect','sca
 // A switch, survey or repair can change between two ordinary motion samples.
 // Capture that instant even at high frame rates, and never blend across it.
 function sameScene(a,b) {
+  if(!!a.hero!==!!b.hero)return false;
   for(const key of cuts)if(a[key]!==b[key])return false;
   if(a.sweep&&(a.pulse>b.pulse||a.pulse<0&&b.pulse>=0))return false;
   const p=a.patrol,q=b.patrol,g=a.grid,h=b.grid;
@@ -68,6 +69,7 @@ function snapshot(source,target) {
     frame.grid.drill=g.drill?{...g.drill}:null;
   }
   frame.patrol=p?{...p}:null;
+  if(source.hero)frame.hero={...source.hero,keys:new Set(source.hero.keys),axis:source.hero.axis.slice()};
   if(p?.keys)frame.patrol.keys=new Set(p.keys);
   if(p?.axis)frame.patrol.axis=p.axis.slice();
   if(source.storm) {
@@ -180,6 +182,7 @@ export function flightRecorder() {
       if(a.gait?.path===b.gait?.path && sameScene(a,b)){
         interpolate(frame,b,fields,k);
         if(a.patrol)interpolate(frame.patrol,b.patrol,patrolFields,k);
+        if(a.hero)interpolate(frame.hero,b.hero,patrolFields,k);
         if(a.grid)interpolate(frame.grid,b.grid,gridFields,k);
         if(a.storm)interpolate(frame.storm,b.storm,stormFields,k);
         if(a.offset&&b.offset)interpolate(frame.offset,b.offset,[0,1],k);

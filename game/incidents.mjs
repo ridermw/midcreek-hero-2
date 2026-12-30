@@ -6,6 +6,7 @@ import { finishes, pressureAngle, stampUV } from './faceplates.mjs';
 import { createPlume, fireOutput } from './plume.mjs';
 import { createRipples } from './ripples.mjs';
 import { createJet } from './jet.mjs';
+import { valveClosure, sealFit, sealLift } from './instruments.mjs';
 
 const tau = Math.PI * 2;
 const { sin, cos, sqrt } = Math;
@@ -525,11 +526,12 @@ function coolant(parent, kit) {
       previous=drip=-1;
       touch.w=0;
     }
-    const close = ramp(.18, .74, a);
-    const fit = ramp(.22, .74, b);
+    const close = valveClosure(a);
+    const fit = sealFit(b);
     wheel.rotation.z = .49 - tau * 1.23 * close;
     gauge.rotation.z = pressureAngle(bar * (1-close));
     seal.position.z = .181 + (alternate ? .023 : .122) * (1 - fit);
+    seal.position.y = -.17 + (state.hero&&!alternate?sealLift(b):0);
     seal.rotation.y = (alternate ? -.59 : 1.2) * (1 - fit);
     seal.rotation.z = alternate ? -.18*(1-fit) : 0;
     const pressure = (1 - ramp(.26, .83, a)) * (1 + .17 * strain) * sqrt(bar/2.8);
@@ -978,15 +980,15 @@ export function createIncidents(scene, reflection, compact) {
       if (!fixed && (state.scan || state.precision || state.shock > 0)) {
         const remote = type === 'fire';
         const tint = state.precision ? locked : state.scan ? inspection : orange;
-        const intensity = state.precision || state.scan ? .28 : .31*state.shock;
+        const intensity = state.precision && state.hero ? .09 : state.precision || state.scan ? .28 : .31*state.shock;
         kit.sparks.emit(remote ? item.target/60-.23 : x, points[type], remote ? .54 : .259,
           remote ? .177 : .303, 0, 0, 0, 0, tint, intensity);
       }
     }
     for (const item of state.history ?? []) if (item.bay !== job.bay) show(item, false);
     show(job, true);
-    const p=state.patrol;
-    const step=p?Math.floor(p.distance/.68):-1;
+    const p=state.patrol??state.hero;
+    const step=p?Math.floor(p.distance/.68+(p===state.hero?.52:0)):-1;
     if(p&&step>0&&step!==lastStep&&p.speed>.1){
       const side=step%2?.11:-.11;
       splashAt(p.x+side*cos(p.yaw)+.15*p.vx,p.z+side*sin(p.yaw)+.15*p.vz,.92,true);

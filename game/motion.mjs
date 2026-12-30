@@ -151,11 +151,11 @@ function atDistance(path,d) {
 }
 
 export function pose(state, job) {
-  const walk = state.phase==='walk';
+  const walk = state.hero ? state.hero.speed>.001 : state.phase==='walk';
   const working = state.phase==='work';
   const t = state.progress ?? 0;
   const cycle = walk ? state.cycle : 0;
-  const push = walk && state.route==='cart' && !state.collecting;
+  const push = walk && !state.hero && state.route==='cart' && !state.collecting;
   const reach = working ? Math.min(1,t*5,(1-t)*5) : 0;
   const angle = Math.sin(t*Math.PI*6);
   const low = job.type==='coolant';

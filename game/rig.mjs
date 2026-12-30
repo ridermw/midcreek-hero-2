@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dock, pose, stride, travel } from './motion.mjs';
 import { seeded } from './fabrication.mjs';
+import { valveClosure, sealFit, sealLift } from './instruments.mjs';
 
 // All lengths are metres. Bones point down -Y; the technician looks along +Z.
 const { sin, cos, PI, atan2, sqrt, hypot, min, max } = Math;
@@ -1486,6 +1487,19 @@ function walkFoot(f,root,{prints,first},beat,speed) {
   if (trailing>.21) f.pitch=lerp(f.pitch,max(f.pitch,.61*ease(.21,.48,trailing)),ease(.21,.29,trailing));
 }
 
+function freeFoot(f,root,p) {
+  // The support foot travels backwards relative to the pelvis at ground speed.
+  const phase=(p.cycle/(2*PI)+.26+(f.s<0?.5:0))%1;
+  const swing=max(0,2*phase-1);
+  const stride=.34-1.36*phase+1.36*ease(0,1,swing);
+  const speed=hypot(p.vx,p.vz);
+  f.angle=root.rotation.y+f.s*.09;
+  f.plant.copy(world(root,v(f.s*.125,0,0)));
+  if(speed>.001)f.plant.addScaledVector(v(p.vx,0,p.vz),stride*p.speed/speed);
+  f.lift=.082*sin(PI*swing)*p.speed;
+  f.pitch=.23*sin(2*PI*swing)*p.speed;
+}
+
 function restFoot(f,root,stance) {
   const {target,angle,kneel,grid,elapsed,lead,pivot}=stance;
   const back = kneel && f.s<0;
@@ -1561,7 +1575,7 @@ function workHands(root,tools,p,state,target,pelvis,job) {
   // Offsets from the common service axes to the moving control faces.
   switch (p.tool) {
     case 'Close valve': {
-      const stroke = ease(.18,.74,t);
+      const stroke = valveClosure(t);
       tip.z=.264;
       q.multiply(rot(0,0,.68*sin(stroke*3*tau-.5)));
       grip.set(-.111,0,-.092);
@@ -1570,7 +1584,8 @@ function workHands(root,tools,p,state,target,pelvis,job) {
     }
     case 'Fit seal':
       tip.y -= .17;
-      tip.z = .181+(job.alternate?.023:.122)*(1-ease(.22,.74,t));
+      if(state.hero&&!job.alternate)tip.y+=sealLift(t);
+      tip.z = .181+(job.alternate?.023:.122)*(1-sealFit(t));
       q.multiply(rot(0,.41*p.angle));
       grip.set(-.144,0,-.1);
       palm = rot(PI/2,PI-.56).multiply(rot(-.92));
@@ -1737,7 +1752,8 @@ export function createRig(scene) {
     const jo = !!p.ponytail;
     const service = state.phase==='repair' || !!p.tool;
     const coolant = job.type==='coolant';
-    const heavy = state.route==='foot' && ['power','thermal'].includes(job.type);
+    const powered=Boolean(state.hero&&state.route==='cart'&&!state.collecting);
+    const heavy = (state.route==='foot'||powered) && ['power','thermal'].includes(job.type);
     const x = state.player/60, z = state.lane/60;
     const target = station(job);
     const reduced = state.reduced;
@@ -1758,10 +1774,11 @@ export function createRig(scene) {
     const walk = plan?.frame(gait.time,gait.d);
     const cartYaw = steer(trolley,p,state,walk,reset,contact);
     const heading = walk?.heading ?? state.heading ?? (state.away?-PI/2:PI/2);
-    const workZ = job.type==='fire' ? 1.01 : .58;
+    const workZ = state.hero ? z : job.type==='fire' ? 1.01 : .58;
     const idleYaw = job.target<state.player ? -.91 : 1.19;
     const stanceYaw = state.grid? -2.78 : atan2(target.x-x,target.z-workZ)+.12;
-    const facing = walk?.yaw ?? (p.push ? cartYaw : p.walk ? heading : service ? stanceYaw : idleYaw);
+    const facing = state.hero ? (service?stanceYaw:heading) :
+      walk?.yaw ?? (p.push ? cartYaw : p.walk ? heading : service ? stanceYaw : idleYaw);
     const reach = ease(0,1,p.reach);
     const arriving = p.tool ? ease(0,.18,state.progress) : 0;
     const delta = turn(facing-yaw);
@@ -1780,7 +1797,7 @@ export function createRig(scene) {
     lowering = max(coolant?arriving:0,move(lowering,+(service&&coolant),state.grid ? 1.72 : 1/(settle+.1)));
     const kneel = ease(.1,1,lowering);
     const oldYaw=yaw;
-    if (walk || reset) yaw+=delta;
+    if (walk || reset || state.hero&&!service) yaw+=delta;
     else if (state.grid || p.walk) yaw+=delta*(1-(1-arriving)*Math.exp(-dt*12));
     else yaw=stance.angle-stance.rotation*(1-max(arriving,ease(0,settle,stance.elapsed)));
     const steering=state.grid ? delta : dt && !reset ? (yaw-oldYaw)/(4*dt) : 0;
@@ -1790,7 +1807,8 @@ export function createRig(scene) {
     speed = gait ? velocity : smooth(speed,velocity,9);
     grip = gait && p.push ? (plan.take ? ease(-.16,.1,gait.time-plan.take) : ease(.04,.4,gait.time))
       : move(grip,+p.push,p.push?5:7);
-    load = gait && heavy ? ease(0,.36,gait.time) : move(load,+(heavy&&p.walk),3.8);
+    const carrying=heavy&&(p.walk||Boolean(state.hero)&&state.phase==='walk');
+    load = gait && heavy ? ease(0,.36,gait.time) : move(load,Number(carrying),3.8);
     const idle = !p.walk && !p.tool && state.phase!=='lost';
     const beat = time%8.7;
     const look = ease(2.4,3,beat)*(1-ease(4.08,4.69,beat));
@@ -1805,6 +1823,7 @@ export function createRig(scene) {
 
     for (const f of legs) {
       if (walk) walkFoot(f,root,plan,gait.beat,velocity);
+      else if(state.hero&&p.walk)freeFoot(f,root,state.hero);
       else restFoot(f,root,stance);
       footContact(f,root,contact);
     }
@@ -1865,7 +1884,7 @@ export function createRig(scene) {
     for (const tool of Object.values(tools)) tool.visible = false;
     const work = p.tool && workHands(root,tools,p,state,target,pelvis,job);
     const board = work && rot(0,PI-root.rotation.y);
-    kit.visible = heavy && (p.walk || service || state.phase==='clear');
+    kit.visible = Boolean(heavy && (state.hero || p.walk || service || state.phase==='clear'));
     // Place the watch arm first so the pointing finger can find its dial.
     for(let i=arms.length-1;i>=0;i--) {
       const limb=arms[i];
