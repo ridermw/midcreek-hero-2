@@ -19,6 +19,8 @@ jobs:
   test:
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
+    outputs:
+      site_sha256: ${{ steps.site.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,6 +32,19 @@ jobs:
       - run: node --test .github/scripts/copilot-verdict.test.mjs
       - run: npm run build:preview
       - run: npm run build
+      # Vite has replaced the preview. Capture the site before the offline
+      # builder adds its standalone HTML file to the same directory.
+      - name: Fingerprint the production entry page
+        id: site
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          test -s dist/index.html
+          echo "sha256=$(sha256sum dist/index.html | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Upload the production site
+        if: steps.site.outputs.sha256 != ''
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/
       - run: npm run build:offline
       - uses: actions/upload-artifact@v4
         with:
@@ -37,6 +52,49 @@ jobs:
           path: dist/Cel-Shift.html
           if-no-files-found: error
           retention-days: 7
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Skip superseded builds and reruns of old commits
+        id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          echo "sha=$head" >> "$GITHUB_OUTPUT"
+      - name: Deploy to GitHub Pages
+        if: steps.tip.outputs.sha == github.sha
+        id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Verify the live entry page matches this build
+        if: steps.deployment.outcome == 'success'
+        env:
+          SITE_URL: ${{ steps.deployment.outputs.page_url }}
+          EXPECTED: ${{ needs.test.outputs.site_sha256 }}
+        run: |
+          for attempt in {1..6}; do
+            url="${SITE_URL%/}/?build=$GITHUB_SHA&attempt=$attempt"
+            if curl -fsSL --max-time 15 "$url" -o "$RUNNER_TEMP/live.html" &&
+               [ "$(sha256sum "$RUNNER_TEMP/live.html" | cut -d ' ' -f 1)" = "$EXPECTED" ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 6 ]; then sleep 10; fi
+          done
+          echo "::error::GitHub Pages did not serve the production index for $GITHUB_SHA"
+          exit 1
 
   owner-preview:
     if: github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && inputs.enable_preview
