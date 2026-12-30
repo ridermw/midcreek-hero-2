@@ -8,7 +8,8 @@
   - `npm run bake:light` — regenerates baked lightmaps (`game/floor-light.bin`, `game/hall-light.bin`). Re-run whenever hall geometry, openings, or fixed luminaires change.
   - `npm run build` — production Vite build to `dist/`.
   - `npm run build:offline` — single-file offline build at `dist/Cel-Shift.html` (run last; `build` and `build:preview` overwrite `dist/`).
-- **Branches & PRs:** `main` is protected (`Protect main`: squash-merge only, required `copilot-verdict` check). Always work in an isolated branch/worktree. Never push or open/poll PRs inside a long build session — hand PR shepherding off to a separate lightweight session.
+- **Branches & PRs:** `main` is protected (`Protect main`: squash-merge only, required `copilot-verdict` check). Always work in an isolated branch/worktree. Never push or open/poll PRs inside a long build session — hand PR shepherding off to a separate lightweight session (or use `gh event listen` / `game-lab wait-pr` instead of `sleep` polling loops).
+- **Deterministic harness (`game-lab`):** When `game-lab` is available on `PATH`, use `game-lab run`, `game-lab diff`, `game-lab audio`, `game-lab score`, `game-lab keep`, `game-lab prune`, and `game-lab pack` (keeping working artifacts under `.game-lab/`, which is gitignored) instead of writing ad-hoc Playwright capture, pixel-diff, timing, or pruning scripts.
 
 ## Core `game/` Module Map (avoid re-reading unrelated files)
 
