@@ -5,7 +5,7 @@ name: Copilot verdict
 on:
   workflow_run:
     workflows: [Copilot review events]
-    types: [completed]
+    types: [requested, completed]
   push:
     branches: [main]
     paths:

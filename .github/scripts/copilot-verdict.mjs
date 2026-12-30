@@ -7,10 +7,25 @@ const OVERVIEW_MARKER = "<!-- ccr-overview-v2 -->";
 const CLEAN_HEADING = /^###\s+(?:🟢\s+Approval recommended|(?:🟢\s+)?No (?:open|new) issues)$/u;
 const ADVISORY_HEADING = /^###\s+🔵\s+(?:Needs|Requires) a closer look$/u;
 const CLEAN_BADGE = /^\*\*(No (?:open|new) issues)\*\*(?:\s+🎉)?$/u;
-const FINDINGS = /(?:<summary>\s*(?:<strong>\s*)?|^\s*\*\*)[1-9]\d*\s+(?:open|new)\s+issues?\b/imu;
+const FINDINGS = /^ {0,3}(?:(?:<details\b[^>]*>\s*)?<summary>\s*(?:<strong>\s*)?|\*\*)[1-9]\d*\s+(?:open|new)\s+issues?\b/imu;
 
 function isCopilot(user) {
   return user?.login === COPILOT_LOGIN && user?.type === "Bot";
+}
+
+function hasFindings(lines) {
+  let fence;
+  const outside = lines.filter((line) => {
+    const delimiter = /^ {0,3}(\x60{3,}|~{3,})(.*)$/u.exec(line);
+    if (!delimiter) return !fence;
+    const [, marker, info] = delimiter;
+    if (marker[0] === "`" && info.includes("`")) return !fence;
+    if (!fence) fence = marker;
+    else if (!info && marker.startsWith(fence)) fence = undefined;
+    // Keep delimiters so a multiline summary cannot span an example.
+    return true;
+  });
+  return FINDINGS.test(outside.join("\n"));
 }
 
 function reviewOutcome(review) {
@@ -21,7 +36,7 @@ function reviewOutcome(review) {
     .split(/\r?\n/u)
     .map((line) => line.trimEnd())
     .filter(Boolean);
-  if (marker !== OVERVIEW_MARKER || FINDINGS.test(body)) return;
+  if (marker !== OVERVIEW_MARKER || hasFindings(lines)) return;
   if (CLEAN_HEADING.test(heading) || CLEAN_BADGE.test(heading)) return "clean";
   if (!ADVISORY_HEADING.test(heading)) return;
   // Only the top-level overview counts, never examples, quotes or issue details.
@@ -102,12 +117,68 @@ async function paginate(path) {
   }
 }
 
+const CONTEXT = "copilot-verdict";
+const RECEIPT = "#copilot-advisories=";
+
+function ownStatus(status) {
+  return status.context === CONTEXT && status.creator?.login === ACTIONS_LOGIN;
+}
+
 // Statuses are listed newest first. Stop at the first match from this workflow.
-async function latestOwnStatus(repo, sha, context) {
+async function latestOwnStatus(repo, sha) {
   for (let page = 1; ; page += 1) {
     const batch = await api(`/repos/${repo}/commits/${sha}/statuses?per_page=100&page=${page}`);
-    const match = batch.find((s) => s.context === context && s.creator?.login === ACTIONS_LOGIN);
+    const match = batch.find(ownStatus);
     if (match || batch.length < 100) return match;
+  }
+}
+
+function validAdvisory(number, sha, reviewId) {
+  return Number.isSafeInteger(number) && number > 0 && Number.isSafeInteger(reviewId) && reviewId > 0
+    && typeof sha === "string" && /^[0-9a-f]{40}$/iu.test(sha);
+}
+
+async function advisoryHistory(path) {
+  try {
+    return await paginate(path);
+  } catch (error) {
+    console.warn("Could not read Copilot advisory history:", error.message);
+    return [];
+  }
+}
+
+async function recoverAdvisories(repo, history, advisories) {
+  // Only revisit recently active closed PRs, never scan the repository's entire history.
+  const cutoff = Date.now() - 7 * 86_400_000;
+  for (let page = 1; ; page++) {
+    const closed = await api(`/repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`);
+    for (const { number, updated_at } of closed) {
+      if (Date.parse(updated_at) < cutoff) break;
+      history.set(number, await advisoryHistory(`/repos/${repo}/pulls/${number}/reviews`));
+    }
+    if (closed.length < 100 || Date.parse(closed.at(-1).updated_at) < cutoff) break;
+  }
+
+  const candidates = [];
+  for (const [number, reviews] of history) {
+    for (const review of reviews) {
+      const { id, commit_id: sha } = review;
+      if (advisories.has(id) || !validAdvisory(number, sha, id) || !isCopilot(review.user)) continue;
+      const outcome = reviewOutcome(review);
+      if (outcome && outcome !== "clean") candidates.push({ number, sha, reviewId: id });
+    }
+  }
+
+  // An old overview alone is not evidence that it ever passed this policy.
+  const receipts = new Map();
+  for (const candidate of candidates) {
+    const { sha, reviewId } = candidate;
+    if (!receipts.has(sha)) {
+      const statuses = await advisoryHistory(`/repos/${repo}/commits/${sha}/statuses`);
+      const ids = statuses.filter(ownStatus).flatMap((s) => s.target_url?.split(RECEIPT)[1]?.split(",") ?? []);
+      receipts.set(sha, new Set(ids));
+    }
+    if (receipts.get(sha).has(String(reviewId))) advisories.set(reviewId, candidate);
   }
 }
 
@@ -138,15 +209,17 @@ async function fileAdvisories(repo, advisories) {
 // Evaluates every open PR once and updates the status on each head commit.
 // The workflow serializes runs, so each run reads current reviews and wins in order.
 export async function syncVerdicts(repo) {
-  const context = "copilot-verdict";
   const pulls = await paginate(`/repos/${repo}/pulls?state=open`);
 
   const bySha = new Map();
-  const advisories = [];
+  const advisories = new Map();
+  const history = new Map();
   for (const pull of pulls) {
-    const verdict = evaluateCopilotVerdict(await paginate(`/repos/${repo}/pulls/${pull.number}/reviews`), pull.head.sha);
-    if (verdict.advisoryId) {
-      advisories.push({ number: pull.number, sha: pull.head.sha, reviewId: verdict.advisoryId });
+    const reviews = await paginate(`/repos/${repo}/pulls/${pull.number}/reviews`);
+    history.set(pull.number, reviews);
+    const verdict = evaluateCopilotVerdict(reviews, pull.head.sha);
+    if (validAdvisory(pull.number, pull.head.sha, verdict.advisoryId)) {
+      advisories.set(verdict.advisoryId, { number: pull.number, sha: pull.head.sha, reviewId: verdict.advisoryId });
     }
     const prefixed = { ...verdict, description: `#${pull.number}: ${verdict.description}` };
     bySha.set(pull.head.sha, [...(bySha.get(pull.head.sha) ?? []), prefixed]);
@@ -155,22 +228,33 @@ export async function syncVerdicts(repo) {
   for (const [sha, verdicts] of bySha) {
     const verdict = combineVerdicts(verdicts);
     // Compare only with this workflow's own latest status. Statuses from other creators do not count.
-    const current = await latestOwnStatus(repo, sha, context);
+    const current = await latestOwnStatus(repo, sha);
     const description = verdict.description.slice(0, 140);
-    if (!needsUpdate(current, { state: verdict.state, description })) {
+    // Record every accepted advisory on this head without changing the shared verdict or its description.
+    const ids = verdicts.map((v) => v.advisoryId).filter((id) => advisories.has(id)).join(",");
+    const receipt = ids && RECEIPT + ids;
+    const missingReceipt = receipt && !current?.target_url?.endsWith(receipt);
+    if (!missingReceipt && !needsUpdate(current, { state: verdict.state, description })) {
       console.log(`${sha}: unchanged (${verdict.state})`);
       continue;
     }
+    const runUrl = process.env.RUN_URL ?? `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${repo}/actions`;
+    const target_url = receipt ? runUrl + receipt : process.env.RUN_URL;
     await api(`/repos/${repo}/statuses/${sha}`, {
       method: "POST",
-      body: JSON.stringify({ state: verdict.state, context, description, target_url: process.env.RUN_URL }),
+      body: JSON.stringify({ state: verdict.state, context: CONTEXT, description, target_url }),
     });
     console.log(`${sha}: ${verdict.state}: ${description}`);
   }
 
+  try {
+    await recoverAdvisories(repo, history, advisories);
+  } catch (error) {
+    console.warn("Could not reconcile prior Copilot advisories:", error.message);
+  }
   // Retry even if the status was already posted. Never guess on a failed issue lookup.
   try {
-    await fileAdvisories(repo, advisories);
+    await fileAdvisories(repo, [...advisories.values()]);
   } catch (error) {
     console.warn("Could not check existing Copilot follow-ups:", error.message);
   }

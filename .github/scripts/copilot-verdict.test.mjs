@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { evaluateCopilotVerdict } from "./copilot-verdict.mjs";
+import { evaluateCopilotVerdict, syncVerdicts } from "./copilot-verdict.mjs";
 
 const HEAD = "a".repeat(40);
 const OLD = "b".repeat(40);
@@ -74,6 +74,22 @@ test("quoted, missing or contradicted issue summaries do not clear an advisory",
   ]) {
     const body = advisoryBody.replace(badge, replacement);
     assert.equal(evaluateCopilotVerdict([review({ body })], HEAD).state, "failure", replacement);
+  }
+});
+
+test("quoted issue counts do not override approval or hide real findings", () => {
+  const summary = "<summary><strong>1 open issue</strong></summary>";
+  for (const example of [
+    `> ${summary}`,
+    `    ${summary}`,
+    `\`\`\`${summary}\`\`\``,
+    `\`\`\`html\n${summary}\n\`\`\``,
+    `~~~html\n${summary}\n~~~`,
+  ]) {
+    const body = `${positiveBody}\n\n${example}`;
+    assert.equal(evaluateCopilotVerdict([review({ body })], HEAD).state, "success", example);
+    const withFinding = `${body}\n\n${summary}`;
+    assert.equal(evaluateCopilotVerdict([review({ body: withFinding })], HEAD).state, "failure", example);
   }
 });
 
@@ -176,42 +192,91 @@ test("quoted approval heading after a negative overview fails", () => {
   assert.equal(evaluateCopilotVerdict([review({ body })], HEAD).state, "failure");
 });
 
-test("issue outages do not block clean statuses, and retries respect closed follow-ups", async (t) => {
-  const { syncVerdicts } = await import("./copilot-verdict.mjs");
-  const repo = "example/game";
+const repo = "example/game";
+
+function mockFollowUps(t) {
+  const pull = { number: 4, state: "open", head: { sha: HEAD }, updated_at: new Date().toISOString() };
+  const reviews = [review({ id: 123, body: advisoryBody.replace("renderer", "@someone") })];
   const statuses = [];
   const issues = [];
-  let outage = true;
+  const github = { pull, reviews, statuses, issues, outage: true };
   t.mock.method(globalThis, "fetch", async (url, { method = "GET", body }) => {
-    const path = new URL(url).pathname;
-    if (path.endsWith("/pulls")) return Response.json([{ number: 4, head: { sha: HEAD } }]);
-    if (path.endsWith("/reviews")) {
-      return Response.json([review({ id: 123, body: advisoryBody.replace("renderer", "@someone") })]);
+    const { pathname: path, searchParams } = new URL(url);
+    if (path.endsWith("/pulls")) return Response.json(searchParams.get("state") === pull.state ? [pull] : []);
+    const offset = (Number(searchParams.get("page") ?? 1) - 1) * 100;
+    if (path.endsWith("/reviews")) return Response.json(reviews.slice(offset, offset + 100));
+    if (path.endsWith("/statuses")) {
+      const matching = statuses.filter((s) => path.endsWith(`/${s.sha}/statuses`));
+      return Response.json(matching.slice(offset, offset + 100));
     }
-    if (path.endsWith("/statuses")) return Response.json(statuses);
-    if (path.endsWith(`/statuses/${HEAD}`)) {
-      statuses.unshift({ ...JSON.parse(body), creator: { login: "github-actions[bot]" } });
+    if (path.endsWith(`/statuses/${pull.head.sha}`)) {
+      statuses.unshift({ ...JSON.parse(body), sha: pull.head.sha, creator: { login: "github-actions[bot]" } });
       return Response.json(statuses[0]);
     }
     if (path.endsWith("/issues") && method === "GET") {
-      return Response.json(new URL(url).searchParams.get("state") === "all" ? issues : []);
+      return Response.json(searchParams.get("state") === "all" ? issues : []);
     }
     if (path.endsWith("/issues") && method === "POST") {
-      if (outage) return new Response(null, { status: 503 });
+      if (github.outage) return new Response(null, { status: 503 });
       issues.push({ ...JSON.parse(body), state: "closed", user: { login: "github-actions[bot]" } });
       return Response.json(issues.at(-1));
     }
     throw new Error(`Unexpected ${method} ${path}`);
   });
+  return github;
+}
 
+test("issue outages do not block clean statuses, and retries respect closed follow-ups", async (t) => {
+  const github = mockFollowUps(t);
+  const { statuses, issues } = github;
   await syncVerdicts(repo);
   assert.equal(statuses[0].state, "success");
   assert.equal(issues.length, 0);
-  outage = false;
+  github.outage = false;
   await syncVerdicts(repo);
   await syncVerdicts(repo);
   assert.equal(statuses.length, 1);
   assert.equal(issues.length, 1);
   assert.match(issues[0].body, /example\/game\/pull\/4#pullrequestreview-123\b/u);
   assert.doesNotMatch(issues[0].title + issues[0].body, /@someone/u);
+});
+
+test("only accepted advisories survive replacement, a new head and merge during an outage", async (t) => {
+  const github = mockFollowUps(t);
+  const { pull, reviews, statuses, issues } = github;
+  reviews.unshift(review({ id: 122, body: advisoryBody })); // Never accepted by this workflow.
+  await syncVerdicts(repo);
+  reviews.push(review({ id: 124, body: advisoryBody }));
+  await syncVerdicts(repo);
+  reviews.push(review({ id: 125, state: "CHANGES_REQUESTED" }));
+  await syncVerdicts(repo);
+  assert.equal(statuses[0].state, "failure");
+  pull.head.sha = OLD;
+  reviews.push(review({ id: 126, commit_id: OLD }));
+  await syncVerdicts(repo);
+  assert.equal(statuses[0].state, "success");
+  assert.equal(issues.length, 0);
+
+  pull.state = "closed";
+  github.outage = false;
+  const count = statuses.length;
+  await syncVerdicts(repo);
+  await syncVerdicts(repo);
+  assert.equal(statuses.length, count);
+  assert.deepEqual(issues.map((i) => i.body.match(/#pullrequestreview-(\d+)/u)[1]).sort(), ["123", "124"]);
+  for (const issue of issues) assert.ok(issue.body.includes(HEAD));
+});
+
+test("a merged PR's advisory is not lost beyond the first page of reviews or statuses", async (t) => {
+  const github = mockFollowUps(t);
+  const { pull, reviews, statuses, issues } = github;
+  reviews.unshift(...Array.from({ length: 100 }, (_, id) => review({ id, commit_id: OLD })));
+  await syncVerdicts(repo);
+  assert.equal(statuses[0].state, "success");
+  pull.state = "closed";
+  statuses.unshift(...Array.from({ length: 100 }, () => ({ sha: HEAD, context: "other" })));
+  github.outage = false;
+  await syncVerdicts(repo);
+  assert.equal(issues.length, 1);
+  assert.match(issues[0].body, /#pullrequestreview-123\b/u);
 });

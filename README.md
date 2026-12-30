@@ -74,11 +74,14 @@ with an explicit clean summary. Open findings, requests for changes, dismissed
 reviews and unrecognized verdicts still block. Human comments do not override
 the check. The workflow links each clean advisory in a separate follow-up
 issue. Closing the issue is respected. Issue filing failures do not block a PR.
+The workflow retries on later runs, including for recently closed PRs.
 
-**Copilot review events** signals PR and review changes without write access.
-**Copilot verdict** runs from `main` and reads the current reviews for every
-open PR. A five-minute schedule provides a fallback if GitHub delays or misses
-an event. To refresh manually, select **Actions → Copilot verdict → Run workflow**
+**Copilot review events** watches for the head review for up to ten minutes
+after a PR opens or changes. It has read-only access and never checks out code.
+**Copilot verdict** runs from `main` when that watch starts and finishes, and
+reads the current reviews for every open PR. A five-minute schedule catches
+late, edited or dismissed reviews; GitHub can delay scheduled runs.
+To refresh manually, select **Actions → Copilot verdict → Run workflow**
 on `main`. Run the policy tests with `node --test .github/scripts/copilot-verdict.test.mjs`.
 
 ## GitHub Pages
