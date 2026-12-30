@@ -206,12 +206,14 @@ function approach(state,job,input,tick) {
   const bend=order.bends.at(-1),target=bend??order;
   const dx=target.x-state.player/units,dz=target.z-state.lane/units;
   const distance=hypot(dx,dz);
-  if(bend&&distance<.045) {
+  if(bend&&distance<.001) {
+    // Start the next clearance-tested leg without drifting past the bend.
+    h.vx=h.vz=0;
     order.bends.pop();
     order.best=Infinity;
     return;
   }
-  if(distance<.025) {
+  if(!bend&&distance<.025) {
     h.destination=null;
     if(order.face)faceGoal(state,job);
     return;
@@ -223,7 +225,7 @@ function approach(state,job,input,tick) {
     h.destination=null;
     return;
   }
-  const scale=1/Math.max(bend?.16:.32,distance);
+  const scale=1/Math.max(.32,distance);
   input.x=dx*scale;
   input.z=dz*scale;
   if(h.command) {

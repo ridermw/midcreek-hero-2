@@ -72,6 +72,22 @@ test('walking orders take the open aisle around the cart, equipment and fire, ne
   }
 });
 
+for(const command of [false,true]){
+  test(`${command?'Command':'Direct'} walking orders clear the west bend and reach the back aisle`,()=>{
+    const s=shift(),job=incident(s);
+    if(command)setCommand(s,true);
+    assert.ok(walkTo(s,job,-5.5,-2.4));
+    for(let n=0;n<120*8;n++){
+      const x=s.player/60,z=s.lane/60;
+      heroStep(s,job,1/120);
+      assert.ok(clearHall(s.player/60,s.lane/60));
+      assert.ok(Math.hypot(s.player/60-x,s.lane/60-z)<=1.62/120+1e-9);
+    }
+    assert.ok(Math.hypot(s.player/60+5.5,s.lane/60+2.4)<.04,`stopped at ${s.player/60}, ${s.lane/60}`);
+    assert.ok(!s.hero.destination&&s.speed<.01);
+  });
+}
+
 test('a new destination replaces the old one and direct input or a pause cancels the order',()=>{
   const s=shift(),h=s.hero,job=incident(s);
   assert.ok(walkTo(s,job,4,1.1));
