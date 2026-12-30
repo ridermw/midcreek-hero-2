@@ -12,6 +12,7 @@ const steel = finish(0x60717a, 6, 10), brass = finish(0xcd984f, 6, 12);
 const paper = finish(0xd2d3c4, 10, 0), ochre = finish(0xdba534, 9, 0);
 const aged = finish(0xb4ae93, 12, 0), alloy = finish(0x99aeb3, 5, 11);
 const red = finish(0xad5137, 8, 2), ink = finish(0x22272a, 10, 0);
+const enamel = finish(0xe1e9df, 7, 2), satin = finish(0xa6bbc1, 8, 4);
 
 // Five rows of three dots per glyph. Keep the smallest silk screen on
 // whole texels, even on machines without the same system fonts.
@@ -120,9 +121,9 @@ function press(kind, width, pitch, stock, height) {
 
   function intake(x, cold) {
     plate(x, 9, 166, 66, seal, -1.3, 4);
-    plate(x + 2, 11, 162, 62, cold ? zinc : gunmetal, .5, 3);
-    grille(x + 7, 16, 131, 52, cold ? steel : graphite);
-    plate(x + 68, 15, 4, 54, cold ? zinc : steel, .8, 2);
+    plate(x + 2, 11, 162, 62, cold ? enamel : steel, .5, 3);
+    grille(x + 7, 16, 131, 52, cold ? zinc : graphite);
+    plate(x + 68, 15, 4, 54, cold ? enamel : satin, .8, 2);
     latch(x + 143, 13, random() < .32 ? cyan : polymer);
   }
 
@@ -133,8 +134,8 @@ function press(kind, width, pitch, stock, height) {
       plate(x + 2, y + 2, 161, 17, graphite, .4, 2);
       for (let i = 0; i < 12; i++) plate(x + 6 + i*7, y + 5, 4, 11, dark, -1.5, 2);
       plate(x + 91, y + 4, 47, 14, seal, -.3, 2);
-      plate(x + 93, y + 5, 42, 11, steel, 1.7, 2);
-      print(x + 99, y + 8, 'NVME 0' + j);
+      plate(x + 93, y + 5, 42, 11, satin, 1.7, 2);
+      print(x + 99, y + 8, 'NVME 0' + j, ink);
       plate(x + 140, y + 4, 19, 13, random() < .48 ? cyan : blue, 1.4, 2);
       for (let i = 0; i < 4; i++) plate(x + 144 + i * 3, y + 6, 1, 8, seal, .8);
     }
@@ -148,12 +149,13 @@ function press(kind, width, pitch, stock, height) {
   }
 
   function patch(id) {
+    const duplex = id % 3 === 0;
     for (let g = 0; g < 6; g++) {
       const x = 84 + g*75;
       for (const y of [7, 50]) {
         plate(x, y, 73, 24, seal, -1, 2);
-        plate(x + 1, y + 1, 71, 21, steel, .4, 1);
-        if (id % 3 === 0) {
+        plate(x + 1, y + 1, 71, 21, duplex ? ochre : satin, .4, 1);
+        if (duplex) {
           for (let k = 0; k < 2; k++) {
             const u = x + 3 + 35*k;
             plate(u, y + 3, 32, 17, zinc, 1.3, 2);
@@ -176,14 +178,17 @@ function press(kind, width, pitch, stock, height) {
           }
         }
       }
-      if (g !== 2 && g !== 5) print(x + 5, 38, 'PORT ' + digits(4*g + 1) + '-' + digits(4*g + 4));
+      if (g !== 2 && g !== 5) {
+        plate(x + 1, 32, 71, 16, duplex ? ochre : paper, undefined, 1);
+        print(x + 6, 37, 'PORT ' + digits(4*g + 1) + '-' + digits(4*g + 4), ink);
+      }
     }
   }
 
   function cooler(id) {
     const clear = y => couplers.every(c => Math.abs(c - (id - 1)*88.9 - y) > 38);
     for (const x of [105, 398]) {
-      plate(x, 9, 124, 66, steel, .3, 4);
+      plate(x, 9, 124, 66, satin, .3, 4);
       const start = x + (x === 105 ? 5 : 23);
       if (id % 3 === 0) grille(start, 14, 96, 56, graphite);
       else for (let n = 0; n < 16; n++) {
@@ -192,10 +197,10 @@ function press(kind, width, pitch, stock, height) {
         plate(u + 1, 16, 1, 51, graphite, -.5);
       }
     }
-    plate(234, 7, 159, 70, zinc, .6, 4);
-    plate(236, 9, 155, 66, steel, .9, 3);
+    plate(234, 7, 159, 70, enamel, .6, 4);
+    plate(236, 9, 155, 66, satin, .9, 3);
     for (const x of [240, 326]) {
-      plate(x, 12, 61, 59, graphite, .1, 4);
+      plate(x, 12, 61, 59, blue, .1, 4);
       if (clear(23)) {
         plate(x + 4, 17, 53, 4, x === 240 ? cyan : red, .6);
         print(x + 9, 24, x === 240 ? 'CHW IN' : 'CHW OUT');
@@ -205,6 +210,7 @@ function press(kind, width, pitch, stock, height) {
     if (clear(58)) tag(331, 50, 'C-' + digits(id) + '-62', id % 4 === 1 ? 'DRAIN' : '');
     bolt(313.5, 17);
     bolt(313.5, 67);
+    plate(49, 73, 529, 7, enamel, .7);
   }
 
   stock.fill(dark);
@@ -229,7 +235,7 @@ function press(kind, width, pitch, stock, height) {
       plate(34+random()*501, 4, 7+random()*51, 2, n ? alloy : graphite, .8);
     }
     plate(30, 77, 567, 3, polymer, -.5);
-    plate(47, 8, 533, 68, polymer, -.5, 3);
+    plate(47, 8, 533, 68, network ? blue : polymer, -.5, 3);
     for (const x of [29, 579]) {
       latch(x, 14, cold ? cyan : graphite);
       bolt(x + 9, 8);

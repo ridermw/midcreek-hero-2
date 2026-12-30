@@ -22,7 +22,9 @@ The four Practice calls cover cooling, airflow, power and remote suppression. Fi
 | Floor (3D) | `F` enters and leaves the aisle. Move with WASD or the pad. Drag to look, use Left/Right to turn and Q/E to tilt. `L` switches the lamp. Sample the alarm to widen its Challenge lock band without spending a mark. |
 | Timed repair | Pick the tool, then press Lock or Space when the marker reaches the mint band. The step completes even if you miss. |
 | Manual repair | Drag the projected grip in the indicated direction, or hold the action button or Space. Release in the mint band. Let go early to regrip. Enter on the tool button advances in steps. Auto finishes without a lock. |
-| Untimed repair | Select **Setpoint** before each tool and choose a value using the clue. Untimed is automatic with system reduced motion. |
+| Untimed repair | Select **Setpoint** before each tool and choose a value using the clue. Untimed is automatic with reduced motion. |
+
+If walking a guided route or fitting a part finishes instantly, check **Menu → Reduce motion**. It starts with your device preference. You can turn it off for this session and keep **Untimed** on to watch the work without a timing challenge.
 
 ## Marks and diagnostics
 
@@ -63,3 +65,5 @@ WebGL2 draws the 3D hall. The [illustrated Canvas version](https://ridermw.githu
 `shift.mjs`, `grid.mjs`, `drill.mjs`, `storm.mjs` and `thermal.mjs` own the gameplay rules. `main.mjs` handles input and coordinates the renderers. `stage.mjs` assembles original procedural geometry and materials; `world.mjs` draws the illustrated fallback. `audio.mjs` synthesizes the game mix. No reference photography or external sound libraries are loaded at runtime.
 
 The lighting combines a baked diffuse probe volume and per-row floor visibility with real-time shadows, local light sources and planar reflections. Floating-point framebuffer support enables the additional screen-space and volume passes. Run `npm run bake:light` when changing the shared light layout or bake geometry, and commit both regenerated files (`game/hall-light.bin` and `game/floor-light.bin`). The committed data is sufficient for ordinary builds. Run `npm test` for the simulation and renderer checks.
+
+After building offline, run `NODE_PATH="$HOME/.cache/game-lab/node_modules" CHROME_CHANNEL=chrome node --test tests/repair.browser.mjs` for the held-touch and motion preference regressions. The tests use game-lab's Playwright installation. Omit `CHROME_CHANNEL` to use Playwright's Chromium.

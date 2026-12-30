@@ -99,6 +99,29 @@ function service() {
   return {state,draw,scene,job};
 }
 
+test('the sight float loses flow at the valve, holds on the return stroke and stays down through resealing',()=>{
+  const {state,draw,scene}=service();
+  state.hero.free=false;
+  state.phase='work';
+  let time=0;
+  function level(progress) {
+    state.progress=progress;
+    draw(state,time+=1/60);
+    const float=scene.getObjectByName('Flow float');
+    assert.ok(float?.visible,'flow cannot be read at the valve');
+    return float.position.y;
+  }
+  const open=level(.16), first=level(.24);
+  assert.ok(open>first);
+  assert.equal(level(.31),first);
+  assert.ok(level(.56)<first);
+  const shut=level(.72);
+  assert.ok(open-shut>.09);
+  state.step=1;
+  assert.equal(level(.5),shut);
+  assert.equal(level(.99),shut);
+});
+
 test('the live jet strikes a shin, falls as spray, and leaves a mark that travels with that leg',()=>{
   const {state,draw,scene}=service();
   const direct=draw(state,0);

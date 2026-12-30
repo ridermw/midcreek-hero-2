@@ -1,6 +1,6 @@
 import { CylinderGeometry, DoubleSide, Mesh, ShaderMaterial, Vector2 } from 'three';
 import { nominalFlow } from './instruments.mjs';
-import { fittingHeight } from './lighting-layout.mjs';
+import { fittingHeight, tubeRange } from './lighting-layout.mjs';
 
 // Q = A v. Convert the metered flow to m³/s before solving the section
 // of the falling stream. The capsule sweep and surface use the same core.
@@ -117,7 +117,7 @@ const liquid=`
       vec2 bend=(mat3(viewMatrix)*(ray+eye)).xy;
       vec2 to=clamp(uv+bend*.042,.001,.999);
       if(texture2D(solid,to).r<gl_FragCoord.z)to=uv;
-      through=texture2D(sceneColor,to).rgb*vec3(.8,.94,.99);
+      through=texture2D(sceneColor,to).rgb*vec3(.52,.93,.94);
     }
     vec3 r=reflect(-eye,normal);
     float f=.02+.98*pow(1.-cosine,5.);
@@ -125,11 +125,12 @@ const liquid=`
     vec2 cell=clamp(vec2(floor((hit.x+9.6)/3.28),round(hit.y/2.32)),vec2(0.,-2.),vec2(5.,2.));
     vec2 offset=abs(hit-vec2(cell.x*3.28-8.07,cell.y*2.32));
     float lum=smoothstep(.13,.39,r.y)*(1.-smoothstep(.065,.24,offset.y))*(1.-smoothstep(1.47,1.6,offset.x));
-    vec3 lamp=texture2D(tubes,(cell+vec2(.5,2.5))/vec2(6.,5.)).rgb*12.;
+    vec3 lamp=texture2D(tubes,(cell+vec2(.5,2.5))/vec2(6.,5.)).rgb*${tubeRange.toFixed(1)};
     vec3 reflected=vec3(.11,.16,.21)+.72*lamp*lum;
     float air=smoothstep(.075,.31,eddy.b+.2*eddy.g+.25*age);
     vec3 c=mix(through,reflected,.12+.84*f);
-    c+=vec3(.69,.85,.92)*(.037+.12*f+air*(.12+age)*fraction);
+    c+=vec3(.009,.225,.196)*cosine*fraction;
+    c+=vec3(.69,.91,.96)*(.052+.12*f+air*(.21+age)*fraction);
     gl_FragColor=vec4(c,composite?.93:.59);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>

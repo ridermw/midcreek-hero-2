@@ -404,7 +404,7 @@ class Parts {
 // Share only rigid geometry across the two crews. The meshes and their
 // gaze and wetness uniforms stay separate, as do all deforming buffers.
 const faceForms = [p=>face(p,false),p=>face(p,true)];
-const stock = new Map([belt,boot,eyePanel,helmet,driver,...faceForms].map(build=>[build,null]));
+const stock = new Map([belt,boot,eyePanel,helmet,valveKey,spanner,driver,...faceForms].map(build=>[build,null]));
 
 function part(parent,name,build,cast=true,material=surface) {
   let geometry=stock.get(build);
@@ -447,7 +447,7 @@ let vestGeometry;
 const vestLean=.46, vestTurn=.25, vestRoll=.1;
 function vest() {
   const p=new Parts();
-  const lime=0x96aa17, edge=0xb95620, silver=[0x849698,5];
+  const lime=0xa4bf1d, edge=0xd8611c, silver=[0x9caeb3,5];
   const profile = [
     [.043,.155,.107,0,.001,.46],[.068,.18,.128,0,.002],
     [.076,.175,.122,.001,.002,.64],[.085,.179,.128,.001,-.003,1.06],
@@ -499,7 +499,7 @@ function vest() {
 
   // A shallow vented yoke laps over the back. The shoulder bands cross it.
   const yoke=(y,u,lift)=>cut(at(y),PI+u*1.1,lift);
-  p.panel(0x81941d,[[.404,.0008,.36],[.409,.0038,1.14],[.42,.002,1],
+  p.panel(0x91a91d,[[.404,.0008,.36],[.409,.0038,1.14],[.42,.002,1],
     [.462,.0017,1],[.493,.0015,1],[.512,.001,.87],[.522,.001,.78]].map(([y,lift,t])=>
     samples(17,i=>{
       const point=yoke(y,i/8-1,lift);
@@ -516,7 +516,8 @@ function vest() {
       last=point;
       return row.map(([x,y,z,t],i)=>{
         const across=margins[i];
-        return [x,y,z,t*(Math.abs(across)===1?.21:1),along,across];
+        const bevel=Math.abs(across)===1?.2:Math.abs(across)>.9?.68:1;
+        return [x,y,z,t*bevel,along,across];
       });
     }));
   }
@@ -534,14 +535,18 @@ function vest() {
       const across=(r,a,lift)=>cut(r,front>0?a:PI-a,lift);
       const tapeRows=profile.slice(9,19).map(r=>margins.map(t=>{
         const top=ease(.433,.515,r[0]);
-        const shoulder=s*Math.asin(min(1,(.106+s*t*.017)/r[1])**(1/.88));
-        const a=lerp((.693+.019*sin(29*r[0]+s))*s+t*.159,shoulder,top);
+        const shoulder=s*Math.asin(min(1,(.105+s*t*.021)/r[1])**(1/.88));
+        const a=lerp((.693+.019*sin(29*r[0]+s))*s+t*.185,shoulder,top);
         return across(r,a,(Math.abs(t)===1?.0035:.0054)+.001*top);
       }));
-      const binding=gusset.map((w,j)=>[-1,0,1].map(t=>
-        across(profile[11+j],s*(PI*.5-w)+t*.036,t?.003:.005)));
+      const binding=gusset.map((w,j)=>[-1,-.56,.56,1].map(t=>{
+        const rim=Math.abs(t)===1;
+        const point=across(profile[11+j],s*(PI*.5-w)+t*.055,rim?.0025:.0057);
+        point[3]*=rim?.41:1.2;
+        return point;
+      }));
       if(front<0) {
-        strap.push(margins.map(t=>[.109*s+t*.019,.525-t*s*.004,0,1]));
+        strap.push(margins.map(t=>[.108*s+t*.022,.525-t*s*.004,0,1]));
         tapeRows.reverse();
         binding.reverse();
       }
@@ -1215,35 +1220,51 @@ function safetyGlass() {
 }
 
 function helmet(p) {
-  const blue = enamel(0x1767b8), rim = enamel(0x0d3d71), rib = enamel(0x237ad0);
+  const blue = enamel(0x176ed0), rim = enamel(0x0b3767), rib = enamel(0x2987e0);
   const shell=[[.034,.117,.128,-.006],[.041,.117,.128,-.006],[.048,.115,.127,-.006],
     [.061,.113,.125,-.007],[.078,.111,.122,-.008],[.094,.107,.118,-.01],
     [.11,.099,.11,-.011],[.123,.089,.1,-.012],[.133,.077,.089,-.014],
     [.141,.062,.074,-.015],[.147,.045,.055,-.015],[.15,.031,.04,-.016],
     [.151,.013,.018,-.016]];
   const segments=40;
-  const {uv}=p.shell(blue,shell,segments).attributes;
-  for(let i=0;i<uv.count;i++)uv.setY(i,1); // Fine-grained enamel on the crown.
-  p.shell(rim,[[.024,.123,.146,.009],[.025,.125,.148,.01],
-    [.028,.126,.149,.012],[.031,.126,.15,.012]],segments);
-  p.shell(blue,[[.03,.126,.15,.012],[.035,.126,.15,.012],[.036,.125,.149,.012],
-    [.04,.12,.13,-.001],[.044,.116,.128,-.006]],segments);
+  const {uv,color,position}=p.shell(blue,shell,segments).attributes;
+  for(let i=0;i<uv.count;i++){
+    const shade=.62+.46*ease(.04,.127,position.getY(i));
+    color.setXYZ(i,color.getX(i)*shade,color.getY(i)*shade,color.getZ(i)*shade);
+    uv.setY(i,1);
+  }
+  // A downturned peak, with the same rolled edge on the underside.
+  function peak(x,y,z) {
+    const lip=ease(.064,.162,z);
+    return [x,y-.008*lip,z+.017*lip];
+  }
+  const brim=(c,rows)=>p.panel(c,rows.map(([y,w,d,z])=>samples(segments,i=>
+    peak(w*sin(i*tau/segments),y,z+d*cos(i*tau/segments)))),true,true);
+  brim(rim,[[.024,.123,.146,.009],[.025,.125,.148,.01],
+    [.028,.126,.149,.012],[.031,.126,.15,.012]]);
+  brim(blue,[[.03,.126,.15,.012],[.035,.126,.15,.012],[.036,.125,.149,.012],
+    [.04,.12,.13,-.001],[.044,.116,.128,-.006]]);
   const random=seeded(215);
   for(let i=0;i<35;i++){
     const a=Math.floor(random()*segments)*tau/segments, b=a+tau/segments;
     const start=random()*.52, end=start+.09+random()*.36, y=.0315+random()*.003;
     p.strip(i%3?0x5691b8:0x2e5b9f,[0,.001].flatMap(dy=>[start,end].map(t=>
-      [.1263*lerp(sin(a),sin(b),t),y+dy,.012+.1503*lerp(cos(a),cos(b),t)])));
+      peak(.1263*lerp(sin(a),sin(b),t),y+dy,.012+.1503*lerp(cos(a),cos(b),t)))));
   }
   for (const s of sides) {
     // Low moulded ribs hug the changing section instead of crossing it.
     const run=shell.slice(3,11);
     const arc=run.map(row=>[row,1]).concat([[shell[11],0]],run.reverse().map(row=>[row,-1]));
     p.panel(rib,arc.map(([[y,w,d,z],sign],j)=>[-1,-.8,-.58,.58,.8,1].map(u=>{
-      const high=ease(.075,.15,y), x=s*(.035-.011*high)+.007*u;
-      const flare=.0068*(1-ease(.57,1,Math.abs(u)));
+      const high=ease(.075,.15,y), x=s*(.035-.011*high)+.009*u;
+      const flare=.0082*(1-ease(.57,1,Math.abs(u)));
       const h=flare*ease(0,2,min(j,arc.length-1-j))-.00165;
       return [x,y+h*high,z+sign*(d*sqrt(max(0,1-(x/w)**2))+h*(1-high)),.7+.32*(1-u*u)];
+    })));
+    // Paired silver tabs wrap behind the ear defenders.
+    p.panel(tape,shell.slice(2,4).map(([y,w,d,z],j)=>samples(6,i=>{
+      const a=PI+s*(.81+.064*j)+(i-2.5)*.078;
+      return [(w+.001)*sin(a),y,z+(d+.001)*cos(a)];
     })));
     for (let j=0;j<3;j++) {
       const z=.002+j*.013, x=.11-.0018*j-.00077*j*j;
@@ -2066,28 +2087,53 @@ function cart(scene) {
   return {frame,wheels,liveYaw:0};
 }
 
+function valveKey(p) {
+  const axle=rot(PI/2);
+  p.shell(alloy,[[-.078,.022,.022],[-.048,.022,.022],[-.04,.034,.034],
+    [-.005,.034,.034],[.006,.037,.037],[.009,.033,.033]],12,1,0,0,0,axle);
+  p.bar(rubber,.035,[0,0,-.032],[0,0,-.011],16);
+  p.bar(amber,.036,[0,0,-.024],[0,0,-.016],16);
+  p.shell(amber,[[-.118,.035,.035],[-.111,.042,.042],[-.078,.042,.042],
+    [-.068,.032,.032],[-.066,.024,.024]],12,1,0,0,0,axle);
+  p.bar(rubber,.029,[0,0,-.121],[0,0,-.116],16);
+  p.bar(alloy,.019,[0,0,-.125],[0,0,-.12],6);
+  p.box(tape,0,.028,-.121,.011,.018,.004);
+  for(const s of sides) {
+    const axis=rot(0,0,-s*PI/2);
+    p.shell(amber,[[.03,.027,.021],[.059,.022,.019],[.076,.02,.019]],
+      8,.62,0,0,-.092,axis);
+    p.shell(rubber,[[.062,.02,.02],[.067,.022,.022],[.077,.022,.022],
+      [.082,.017,.017],[.148,.017,.017],[.154,.021,.021]],12,1,0,0,-.092,axis);
+    p.bar(tape,.0225,[s*.068,0,-.092],[s*.075,0,-.092],12);
+    p.shell(amber,[[.15,.021,.021],[.155,.024,.024],[.171,.024,.024],
+      [.176,.019,.019]],12,1,0,0,-.092,axis);
+    p.bar(rubber,.013,[s*.175,0,-.092],[s*.178,0,-.092],8);
+  }
+}
+
+function spanner(p) {
+  // An open jaw can slip onto the 116 mm collar from the aisle. A closed
+  // ring would have to pass through the pipe on the way in and out.
+  const jaw=[[.059,-.011],[.072,-.011],[.078,-.007],[.078,.007],
+    [.072,.011],[.059,.011],[.059,-.011]];
+  p.add(alloy,new T.LatheGeometry(jaw.map(([r,y])=>new T.Vector2(r,y)),20,PI/2,PI));
+  for(const s of sides)p.box(rail,s*.068,0,-.004,.019,.024,.015);
+  const axis=rot(0,-atan2(.1,.144),PI/2);
+  p.shell(rail,[[.066,.012,.021],[.083,.015,.026],[.101,.01,.019],
+    [.144,.01,.016]],10,.61,0,0,0,axis);
+  p.shell(amber,[[.103,.016,.021],[.114,.021,.023],[.125,.018,.019],
+    [.14,.016,.017],[.22,.016,.017],[.23,.021,.021],[.27,.021,.021],
+    [.276,.016,.016]],12,.8,0,0,0,axis);
+  p.shell(rubber,[[.218,.018,.019],[.227,.022,.022],[.242,.022,.022]],
+    12,.8,0,0,0,axis);
+  p.shell(tape,[[.244,.0215,.0215],[.254,.0215,.0215]],12,.8,0,0,0,axis);
+}
+
 function equipment(parent) {
   // Each tool's origin is its business end, not the centre of the glove.
   return {
-    'Close valve':part(parent,'Valve key',p=>{
-      p.bar(steel(0x606968),.034,[0,0,.009],[0,0,-.037],24);
-      p.bar(alloy,.035,[0,0,.008],[0,0,.001],24);
-      p.bar(amber,.0345,[0,0,-.022],[0,0,-.016],24);
-      p.bar(alloy,.022,[0,0,0],[0,0,-.092],18);
-      p.bar(rail,.014,[-.151,0,-.092],[.151,0,-.092],18);
-      for (const s of sides) {
-        p.shell(coral,[[.07,.015,.015],[.072,.018,.018],[.077,.0185,.0185],
-          [.08,.017,.017],[.148,.017,.017],[.151,.019,.019],[.156,.019,.019],
-          [.159,.016,.016]],18,1,0,0,-.092,rot(0,0,-s*PI/2));
-        p.bar(rubber,.012,[s*.158,0,-.092],[s*.16,0,-.092],16);
-      }
-    }),
-    'Fit seal':part(parent,'Collar spanner',p=>{
-      p.loop(alloy,0,0,0,.045,.009,rot(PI/2));
-      p.bar(alloy,.012,[-.031,0,-.029],[-.155,0,-.107]);
-      p.bar(amber,.017,[-.091,0,-.066],[-.206,0,-.139]);
-      p.bar(rubber,.018,[-.19,0,-.13],[-.212,0,-.143]);
-    }),
+    'Close valve':part(parent,'Valve key',valveKey),
+    'Fit seal':part(parent,'Collar spanner',spanner),
     'Clear vent':part(parent,'Filter brush',p=>{
       p.box(mint,0,0,-.035,.154,.081,.029,.009);
       for(let i=0;i<10;i++) p.box(0x9bd7c9,-.066+i*.0147,0,-.012,.012,.073,.029);
@@ -2520,6 +2566,7 @@ const press = rot(.59,0,PI);
 const handle = v(0,-.076,.034);
 const paddle = v(0,-.076,.044);
 const selector = v(-.004,-.084,.075);
+const pickup=.22;
 function grasp(center,q,anchor=handle,curl=.94,point=false) {
   return {wrist:center.clone().sub(anchor.clone().applyQuaternion(q)),anchor,q,curl,point};
 }
@@ -2551,15 +2598,18 @@ function workHands(root,tools,p,state,target,pelvis,job) {
       paired = true;
       break;
     }
-    case 'Fit seal':
+    case 'Fit seal': {
+      const loose=1-ease(.22,.74,t);
       tip.y -= .17;
-      tip.z = .181+(job.alternate?.023:.122)*(1-ease(.22,.74,t));
-      q.multiply(rot(0,.41*p.angle));
+      tip.z = .181+(job.alternate?.023:.122)*loose;
+      // Shorten the throw as the jaws get close to the backing plate.
+      q.multiply(rot(0,(.265+.145*loose)*p.angle));
       grip.set(-.144,0,-.1);
       palm = rot(PI/2,PI-.56).multiply(rot(-.92));
       brace.set(.082,.072,-.011);
       rim = true;
       break;
+    }
     case 'Clear vent':
       if(slide) {
         const travel=ease(.17,.8,t);
@@ -2628,12 +2678,24 @@ function workHands(root,tools,p,state,target,pelvis,job) {
   }
   const center = local(root,tip).addScaledVector(grip.clone().applyQuaternion(q),scale);
   if (tool) {
-    const draw = ease(.12,.79,p.reach);
-    const stowed = pelvis.position.clone().add(v(-.262,.003,.094));
-    center.lerp(stowed,1-draw);
-    center.y += .087*sin(draw*PI);
-    q.slerp(rot(-.48,.09,-.46),1-draw);
-    tool.visible = p.reach>.115;
+    if(paired||rim) {
+      // Close the glove at the pouch before lifting. Square up short of
+      // the fitting so the last (and first returning) motion is axial.
+      const draw=ease(pickup,.88,p.reach), lift=4*draw*(1-draw);
+      center.lerp(onBone(pelvis,v(-.279,.026,.11)),1-draw);
+      center.x-=.067*lift;
+      center.y+=(paired?.108:.077)*lift;
+      center.addScaledVector(v(0,0,-.064).applyQuaternion(board),scale*draw*(1-ease(.77,1,p.reach)));
+      q.slerp(rot(-.08,-.15,-1.45),1-draw);
+      tool.visible=p.reach>=pickup;
+    } else {
+      const draw = ease(.12,.79,p.reach);
+      const stowed = pelvis.position.clone().add(v(-.262,.003,.094));
+      center.lerp(stowed,1-draw);
+      center.y += .087*sin(draw*PI);
+      q.slerp(rot(-.48,.09,-.46),1-draw);
+      tool.visible = p.reach>.115;
+    }
     tool.quaternion.copy(q);
     tool.scale.setScalar(scale);
     tool.position.copy(center).addScaledVector(grip.applyQuaternion(q),-scale);
@@ -2663,6 +2725,8 @@ function resistance(tool,t,angle) {
 // Poles are in panel space. Let the watch elbow drop clear of the working
 // wrist, then roll the opposite elbow out as the hand turns the selector.
 function workPole(s,tool,t,force,alternate) {
+  if(tool==='Close valve')return s<0 ? v(-1.04,-.68-.24*force,-.4) : v(.68,-1.12+.19*force,-.73);
+  if(tool==='Fit seal')return s<0 ? v(-1.02+.26*force,-.81,-.52) : v(.72,-1.03,-.68);
   if(tool==='Use backup'||tool==='Boot switch') {
     if(s>0)return v(.47,-1.26-.22*force,-.72);
     const transfer=ease(.31,.62,t);
@@ -2835,6 +2899,10 @@ export function createRig(scene,recorded=false) {
     const idleYaw = job.target<state.player ? -.91 : 1.19;
     const stanceYaw = state.grid? -2.78 : atan2(target.x-x,target.z-workZ)+.12;
     const facing = walk?.yaw ?? (p.push ? cartYaw : p.walk ? heading : service ? stanceYaw : idleYaw);
+    const tool=state.grid?null:p.tool;
+    const pulling=tool==='Fit seal'||tool==='Close valve';
+    // A manual drive can wait at either limit; don't start stowing at .8.
+    if(pulling)p.reach=min(1,state.progress/.16,(1-state.progress)/.13);
     const reach = ease(0,1,p.reach);
     const arriving = p.tool ? ease(0,.18,state.progress) : 0;
     const delta = turn(facing-yaw);
@@ -2870,8 +2938,14 @@ export function createRig(scene,recorded=false) {
     const idle = !p.walk && !p.tool && state.phase!=='lost';
     const beat = time%8.7;
     const look = ease(2.4,3,beat)*(1-ease(4.08,4.69,beat));
-    check = free ? (state.scan?1:look)*ease(.16,1,free.rest)
-      : move(check,idle ? (state.scan?1:look) : 0,5);
+    const choosing=!recorded && !reduced && !p.walk && state.phase==='route';
+    if(free) {
+      // Rest may already be fully settled on dispatch. Record the reach
+      // alongside the footing so seeking never restarts the gesture.
+      if(!recorded && !state.replaying && (choosing || state.routeCheck))
+        state.routeCheck=move(state.routeCheck??0,+choosing,4);
+      check=(state.scan?1:max(look,recorded?0:state.routeCheck??0))*ease(.16,1,free.rest);
+    } else check=move(check,idle ? (state.scan||choosing?1:look) : 0,5);
     const breathing = sin(3.05*time)+.22*sin(6.1*time-.32);
     const cycle = free ? (free.beat-.52)*PI : p.cycle;
     const swing = free?.swing ?? sin(cycle)*velocity*(plan?.first??1);
@@ -2926,10 +3000,8 @@ export function createRig(scene,recorded=false) {
       : velocity*(.015+.018*(1-cos(2*cycle))+.017*(1-forward*forward));
     const transfer = free?.transfer ?? cos(cycle)*velocity*(plan?.first??1);
     const support = state.grid ? 0 : .27*(walk?weight:1)*(legs[0].lift-legs[1].lift);
-    const tool=state.grid?null:p.tool;
     const force=resistance(tool,state.progress,p.angle);
     const effortShift=reach*(reduced?0:sin(state.progress*tau*1.5));
-    const pulling=tool==='Fit seal'||tool==='Close valve';
     const braceWeight=!tool||reduced?0:reach*ease(.04,.27,state.progress)*(1-ease(.65,.93,state.progress));
     const leanIn=pulling?-.048:tool==='Clear vent'&&job.alternate?-.056:.041;
     const shiftLoad=braceWeight*(pulling?.037:.032*force);
@@ -2969,7 +3041,8 @@ export function createRig(scene,recorded=false) {
     const slide=tool==='Clear vent' && job.solution==='Change filter';
     const draw=slide?reach*ease(.17,.8,state.progress):0;
     const far=tool==='Clear vent' && !slide ? reach*(.5-.5*cos(state.progress*tau*2)) : 0;
-    const shoulderDrive=reach*(feed?.067+.048*force:consoleWork?.049+.05*force:0);
+    const torque=pulling&&!reduced?reach*force:0;
+    const shoulderDrive=reach*(feed?.067+.048*force:consoleWork?.049+.05*force:pulling?.03:0);
     const view = free ? (1-weight)*clamp(turn(PI-state.hero.yaw-yaw),-1,1) : 0;
     const drive = free ? (.055+.058*grip)*velocity*forward+.081*acceleration
       : (.055*velocity+.081*acceleration)*forward;
@@ -2987,7 +3060,7 @@ export function createRig(scene,recorded=false) {
     torso.position.copy(pelvis.position);
     torso.scale.set(jo?1:1.093,1+.006*breathing,1+.012*breathing);
     torso.rotation.set(lean,(.126*swing+.19*view)*(1-grip)-.13*reach+.14*check+.26*draw+.17*far+.29*tuck,
-      .014*sin(time*1.46)+.055*load+.021*swing+effort-.052*side-.075*(free?.bank??0)
+      .014*sin(time*1.46)+.055*load+.021*swing+effort+.053*torque-.052*side-.075*(free?.bank??0)
       +.055*draw-.097*far+.076*tuck,'YXZ');
     cloth[0]=lean/vestLean;
     cloth[1]=(torso.rotation.y-pelvis.rotation.y)/vestTurn;
@@ -3026,12 +3099,15 @@ export function createRig(scene,recorded=false) {
       limb.elbow.scale.y = jo ? .9 : 1;
       limb.forearms[0].visible = !jo;
       limb.forearms[1].visible = jo;
-      const set=s<0 ? .033*far+.012*draw : feed||consoleWork||tool==='Fit seal' ? .024*reach : 0;
+      const set=tool==='Fit seal' ? (s<0?.026:.056)*reach : s<0 ? .033*far+.012*draw+.012*torque
+        : feed||consoleWork||tool==='Close valve' ? .024*reach : 0;
       const shoulder = onBone(torso,v(s*.187,.447-set*.37,.006+set));
       const wave = -s*(.196*swing+(free ? .056*steering : 0));
+      // Kneeling, the tool hand waits over the pouch and the other rests forward.
+      const restZ=.098+wave+(s<0?.022:.184)*kneel+.046*brace;
       const hand = {
         wrist:pelvis.position.clone().add(v(s*((jo?.267:.282)+.043*brace),
-          -.049+.074*Math.abs(swing)+.109*kneel+.075*brace,.098+wave+.184*kneel+.046*brace)),
+          -.049+.074*Math.abs(swing)+.109*kneel+.075*brace,restZ)),
         q:rot(-.08-.6*wave,-s*1.36,s*.092),curl:.26+.06*sin(time*1.32+s),point:0,anchor:v(),wrap:0,
       };
       if (free) hand.wrist.sub(shoulder).clampLength(0,arm+forearm-.012).add(shoulder);
@@ -3065,7 +3141,7 @@ export function createRig(scene,recorded=false) {
       }
       if (work) {
         const carried=i===0&&tools[p.tool]&&!slide;
-        const weight=ease(0,carried?.38:i===0?.79:.71,p.reach);
+        const weight=ease(0,carried?(pulling?pickup:.38):i===0?.79:.71,p.reach);
         blendHand(hand,work[i],weight);
         hand.selector=work[i].anchor===selector;
         hand.paddle=work[i].anchor===paddle;

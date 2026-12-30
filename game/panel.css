@@ -567,7 +567,7 @@ button.primary:hover:enabled { background-color: #ffdc80; }
 }
 #hall.pullable { cursor: grab; }
 #hall.pullable:active { cursor: grabbing; }
-#travelPref { margin-bottom: var(--gap); }
+#travelPref, #settings .pref:has(#motion) { margin-bottom: var(--gap); }
 .piloting #actions button { min-height: 52px; min-width: 80px; }
 .piloting #actions button[aria-disabled=true] { opacity: .65; }
 .piloting #actions button[value=engage]:not([aria-disabled=true]) { background: var(--mint); color: var(--ink); }

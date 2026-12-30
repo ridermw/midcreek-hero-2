@@ -186,6 +186,7 @@ test('only forward valve and collar contacts sound, never event changes, holds, 
   work(.17);
   assert.ok(work(.19).length);
   assert.equal(work(.19).length,0);
+  assert.ok(work(.33).some(s=>!s.buffer&&s.frequency.target==null),'a frame spanning both strokes still loads the stem');
   assert.equal(work(.9).length,0);
   assert.equal(work(.21,1).length,0);
   const collar=work(.23,1);
@@ -229,6 +230,38 @@ test('a held valve rings at each visible tooth, never at shaft wind-up or while 
     assert.equal(rings.length,valveStops.filter(m=>before<m&&s.progress>=m).length);
   }
   assert.ok(s.progress>valveStops.at(-1));
+});
+
+test('recorded teeth settle lower under load and the pawl catches only on return travel',()=>{
+  const {frame}=studio();
+  const work=progress=>frame({phase:'work',progress});
+  let pitch=Infinity;
+  for(const stop of valveStops) {
+    work(stop-.01);
+    const ring=work(stop+.01).find(s=>!s.buffer&&s.frequency.target==null);
+    assert.ok(ring&&ring.frequency.value<pitch);
+    pitch=ring.frequency.value;
+    assert.equal(work(stop+.01).length,0);
+    assert.equal(work(stop+.07).length,0);
+    const pawl=work(stop+.09);
+    assert.ok(pawl.length&&pawl.every(s=>s.buffer&&panOf(s)<0),'lighter return at the valve');
+    assert.equal(work(stop+.09).length,0);
+  }
+});
+
+test('snugging the seal compresses the joint and rubs the lip before the collar clicks home',()=>{
+  const {frame}=studio();
+  const work=progress=>frame({phase:'work',step:1,event:1,progress});
+  work(.49);
+  const snug=work(.51);
+  const bands=snug.map(s=>s.out.frequency).filter(Boolean);
+  assert.ok(bands.some(n=>n.target<n.value)&&bands.some(n=>n.target>n.value));
+  assert.ok(snug.every(s=>s.buffer&&panOf(s)<0));
+  assert.equal(work(.51).length,0);
+  work(.73);
+  const seated=work(.75);
+  assert.ok(seated.some(s=>!s.buffer&&s.frequency.target==null&&panOf(s)<0));
+  assert.equal(work(.75).length,0);
 });
 
 test('the floor follows the last launched water; the isolated union drips only after it lands',()=>{

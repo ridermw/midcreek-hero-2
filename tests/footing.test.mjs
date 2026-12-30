@@ -130,6 +130,28 @@ test('a loaded turn and a stopped push hold the actual bar, which stays put afte
   }
 });
 
+test('choosing a route brings the scanner to the pointing glove only at rest',()=>{
+  const {state,root,tick,hands,rig,job}=technician(true);
+  const scanner=root.getObjectByName('Wrist scanner');
+  const gap=()=>hands[0].localToWorld(new Vector3(-.03,-.157,.007))
+    .distanceTo(scanner.localToWorld(new Vector3(-.029,0,.012)));
+  const wrist=()=>scanner.getWorldPosition(new Vector3());
+  for(let i=0;i<65;i++)tick();
+  const down=wrist();
+  state.phase='route';
+  tick();
+  assert.ok(wrist().distanceTo(down)<.1,'scanner jumped on dispatch');
+  for(let i=0;i<6;i++)tick();
+  const time=tick(),saved={...state,hero:{...state.hero},replaying:true},mid=wrist();
+  for(let i=0;i<15;i++)tick();
+  assert.ok(gap()<.001,'missed the scanner button');
+  assert.equal(state.scan,false);
+  for(let i=0;i<20;i++)tick(0,1.62);
+  assert.ok(gap()>.25,'still reading while walking');
+  rig.update(saved,job,time,0);
+  assert.ok(wrist().distanceTo(mid)<1e-7,'seek changed the scanner lift');
+});
+
 test('scrubbing back to a captured step restores the limbs, caster roll and contact shadows',()=>{
   const {state,hero,job,rig,tick,boots,hands,cart,shadows}=technician(true);
   const parts=[...boots,...hands,...cart.getObjectsByProperty('name','Tyre')];
@@ -212,6 +234,67 @@ test('the kneeling leg clears the falling jet without losing either valve grip',
       const palm=hand.localToWorld(new Vector3(0,-.076,.034));
       assert.ok(palm.distanceTo(key.localToWorld(new Vector3(k ? .111 : -.111,0,-.092)))<1e-7);
     });
+  }
+});
+
+test('coolant tools leave and return to the belt in hand, without lifting off a held stop',()=>{
+  for(const jo of [true,false]) {
+    const {hero,state,root,hands,rig}=technician(jo);
+    hero.free=false;
+    const belt=root.getObjectByName('Utility belt');
+    const palm=i=>hands[i].localToWorld(new Vector3(0,-.076,.034));
+    for(const [step,alternate] of [[0,false],[1,false],[1,true]]) {
+      state.step=step;
+      state.alternate[state.index]=alternate;
+      const job=incident(state);
+      const tool=root.getObjectByName(step?'Collar spanner':'Valve key');
+      const grip=step?new Vector3(-.144,0,-.1):new Vector3(-.111,0,-.092);
+      Object.assign(state,{player:job.target,phase:'repair'});
+      rig.update(state,job,0,dt);
+      const ready=palm(0);
+      state.phase='work';
+      for(const t of [.045,.08,.12,.16,.36,.5,.74,.87,.91,.96]) {
+        state.progress=t;
+        rig.update(state,job,t,dt);
+        assert.ok(tool.visible);
+        const handle=tool.localToWorld(grip.clone());
+        assert.ok(palm(0).distanceTo(handle)<1e-7,`${job.solution} floating at ${t}`);
+        if(t<.05||t>.95) {
+          assert.ok(handle.distanceTo(ready)<.12,'hand jumped away from the pouch');
+          assert.ok(belt.worldToLocal(handle).z<.18,'missed the pouch');
+        }
+        if(t<.16||t>.87)continue;
+        const z=.181+(alternate?.023:.122)*(1-MathUtils.smoothstep(t,.22,.74));
+        const axis=new Vector3(job.bay*.8+.4,step?.46:.63,step?z:.264);
+        assert.ok(tool.getWorldPosition(new Vector3()).distanceTo(axis)<1e-7,'unseated tool');
+        const brace=step?new Vector3(axis.x-.082,.702,.241):tool.localToWorld(new Vector3(.111,0,-.092));
+        assert.ok(palm(1).distanceTo(brace)<1e-7,'lost the brace');
+      }
+    }
+  }
+});
+
+test('neither elbow locks while the open spanner turns clear of the backing plate',()=>{
+  for(const jo of [true,false]) {
+    const {hero,state,root,hands,rig}=technician(jo);
+    hero.free=false;
+    state.step=1;
+    const job=incident(state);
+    Object.assign(state,{player:job.target,phase:'work'});
+    const shoulders=root.getObjectsByProperty('name','Sleeve');
+    const elbows=root.getObjectsByProperty('name','Forearm');
+    const spanner=root.getObjectByName('Collar spanner');
+    for(const t of [.16,.25,.4,.58,.75,.87]) {
+      state.progress=t;
+      rig.update(state,job,t,dt);
+      root.updateMatrixWorld(true);
+      for(const [i,elbow] of elbows.entries()) {
+        const upper=elbow.position.clone().sub(shoulders[i].position);
+        const lower=hands[i].position.clone().sub(elbow.position);
+        assert.ok(upper.angleTo(lower)>.3,`locked elbow ${i} at ${t}`);
+      }
+      assert.ok(padDepth(spanner,p=>p.z)>.153,`jaw in backing plate at ${t}`);
+    }
   }
 });
 

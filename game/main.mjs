@@ -28,7 +28,8 @@ import { startRelay, recordLead, handOver, syncPartner, startPartner, advanceRel
 const el = id => document.getElementById(id);
 let canvas = el('hall');
 let world;
-const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+const systemMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const reduced = el('motion');
 const touch = matchMedia('(pointer: coarse)');
 let state = createShift();
 const menu=el('settings');
@@ -51,9 +52,13 @@ let setting=false;
 let patrolKey;
 let pilotKey;
 let expanded=false;
-function untimed() { return reduced.matches || el('untimed').checked; }
+function untimed() { return reduced.checked || el('untimed').checked; }
+function followSystemMotion() {
+  reduced.checked=systemMotion.matches;
+  motionPreference();
+}
 function motionPreference() {
-  el('untimed').disabled=reduced.matches;
+  el('untimed').disabled=reduced.checked;
   el('manual').disabled=untimed();
   if(!untimed()){
     setting=false;
@@ -61,7 +66,7 @@ function motionPreference() {
     if(state.plant)for(const site of state.plant.sites)site.prepared=false;
   }
   if(untimed()&&animation?.drive)animation.drive.finish=true;
-  state.reduced=reduced.matches;
+  state.reduced=reduced.checked;
   if(state.plant) {
     state.plant.untimed=untimed();
     state.plant.assisted||=untimed();
@@ -340,7 +345,7 @@ function frame(time) {
     if(recorder.playing||easing)scheduled=requestAnimationFrame(frame);
     return;
   }
-  state.reduced=reduced.matches;
+  state.reduced=reduced.checked;
   clock+=dt;
   if (state.sweep) {
     const completed=runPulse(state,dt);
@@ -678,7 +683,7 @@ function act(choice,bay) {
     }
     if(state.echo)return startMode('echo');
     state = createShift(state.ponytail,state.challenge,Math.random,state.hunt);
-    state.reduced=reduced.matches;
+    state.reduced=reduced.checked;
     assignHero();
     zoom(1);
   } else if (choice==='crew') {
@@ -926,6 +931,9 @@ function controls() {
     }
     button.setAttribute('aria-disabled',String(button.disabled || choice==='busy'));
     if(choice==='drive'){
+      // The end stop can replace this button under a held finger. Consume
+      // its compatibility click before the browser retargets it to the next job.
+      button.addEventListener('touchstart',e=>e.preventDefault(),{passive:false});
       button.onpointerdown=e=>{
         if(e.button!==0)return;
         button.setPointerCapture(e.pointerId);
@@ -1142,7 +1150,7 @@ function fallback() {
   if(state.plant) {
     recorder.clear();
     state=createShift(state.ponytail);
-    state.reduced=reduced.matches;
+    state.reduced=reduced.checked;
     animation=null;
     setting=false;
   }
@@ -1184,7 +1192,7 @@ async function start() {
     console.warn('Using the illustrated hall.',error);
     fallback();
   }
-  state.reduced=reduced.matches;
+  state.reduced=reduced.checked;
   assignHero();
   // Finish all first-frame work behind the curtain, including driver programs
   // not covered by compileAsync (shadow, reflection and resolve passes).
@@ -1260,7 +1268,7 @@ function leaveReview() {
   el('menu').focus({preventScroll:true});
 }
 el('reviewLast').onclick=()=>{
-  if(!recorder.open(reduced.matches))return;
+  if(!recorder.open(reduced.checked))return;
   replaying=true;
   menu.close();
   canvas.parentElement.classList.add('replaying');
@@ -1283,7 +1291,7 @@ function startMode(mode,squall=false) {
   state=mode==='echo'?startEcho(state.ponytail):mode==='cascade'?createCascade(state.ponytail):
     createShift(state.ponytail,mode==='challenge',Math.random,mode==='hunt');
   if(state.plant)state.plant.squall=!!squall;
-  state.reduced=reduced.matches;
+  state.reduced=reduced.checked;
   if(mode==='grid'||mode==='drill'||mode==='storm') {
     if(mode==='storm')state.storm=createStorm();
     else state.grid=mode==='drill'?createDrill(Math.random,'random'):createGrid(Math.random);
@@ -1419,6 +1427,7 @@ document.addEventListener('visibilitychange',()=>{
   invalidate();
 });
 el('untimed').onchange=motionPreference;
-reduced.addEventListener('change',motionPreference);
-motionPreference();
+reduced.onchange=motionPreference;
+systemMotion.addEventListener('change',followSystemMotion);
+followSystemMotion();
 start();

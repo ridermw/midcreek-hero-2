@@ -360,14 +360,16 @@ const spill = `
     float crest = smoothstep(.013,.074,length(surface));
     float sheen = crest*(.31+.69*smoothstep(-.026,.043,dot(surface,vec2(-.45,.89))));
     float glint = meniscus * smoothstep(-.4,.88,rimNormal.y/max(.0001,length(rimNormal)));
-    float opacity = mix(.39+.16*rim+.15*crest,1.,fresnel);
-    vec3 liquid = mix(vec3(.006,.063,.084),reflection,fresnel/opacity);
+    float depth = smoothstep(.0,.26,edge)*(.72+.28*n.r);
+    float opacity = mix(.37+.17*depth+.16*rim+.15*crest,1.,fresnel);
+    vec3 coolant = mix(vec3(.016,.125,.151),vec3(.009,.353,.315),depth);
+    vec3 liquid = mix(coolant,reflection,fresnel/opacity);
     liquid *= .54+.46*smoothstep(0.,aa+.01,edge);
-    liquid += vec3(.68,.91,1.)*(glint*.53+sheen*.39);
+    liquid += vec3(.68,.97,1.)*(glint*.74+sheen*.55+rim*.08);
     gl_FragColor = vec4(liquid,mask*(1.-clamp(wear,0.,1.)*.5)*min(.94,opacity));
 `;
 
-const cyan = [.061,.33,.42], foam = [.54,.89,1.03];
+const cyan = [.061,.58,.61], foam = [.54,.89,1.03];
 const gravity = 9.81;
 const flight = (h, vy) => (vy + sqrt(vy * vy + 2 * gravity * h)) / gravity;
 
@@ -483,14 +485,28 @@ function spray(drops, x, t, impact, seeds, landing, jet) {
 function coolant(parent, kit) {
   const valve = mount(parent, new THREE.Group(), 0, .63);
   const body = new Assembly();
-  body.box(enamel, 0, 0, .071, .565, .504, .146, .019);
-  body.box(0x283a42, 0, 0, .145, .531, .476, .016, .008);
+  body.box(white, 0, 0, .071, .565, .504, .146, .019);
+  body.box(0x354e5a, 0, 0, .145, .531, .476, .016, .008);
   body.bolts(.242, .211, .155);
   body.label('CHW', -.093, .196, .154, .207, .047);
   body.label('vent', .121, .205, .154, .169, .035);
   body.cylinder(nickel, -.206, .09, .155, .044, .017, 16);
   body.hose(blue, .034, [[-.206,.09,.096],[-.206,.09,.16],[-.206,.065,.19],[-.167,0,.185],[0,0,.185]]);
   body.hose(blue, .036, [[0,0,.181],[0,-.182,.181],[0,-.30,.166],[0,-.32,-.015]]);
+  // The float reads the leak at the union, not the sample held on the wrist.
+  const sight=-.192;
+  body.box(nickel,sight,-.111,.158,.092,.187,.019,.006);
+  body.box(black,sight,-.111,.17,.078,.175,.01,.004);
+  body.cylinder(0x187882,sight,-.111,.179,.021,.149,16,true);
+  body.box(0x85eee2,sight-.009,-.111,.199,.004,.149,.002);
+  for(const y of [-.19,-.032])body.cylinder(copper,sight,y,.179,.03,.016,8,true);
+  for(let n=0;n<=4;n++)for(const side of [-1,1])
+    body.box(white,sight+.031*side,-.177+n*.033,.177,.012,.004,.003);
+  const shuttle=new Assembly();
+  shuttle.cylinder(yellow,0,0,0,.025,.016,16,true);
+  shuttle.cylinder(black,0,0,0,.026,.004,16,true);
+  const float=shuttle.build(valve,kit.finish,sight,-.177,.179);
+  float.name='Flow float';
   body.cylinder(rubber, 0, 0, .159, .086, .02, 16);
   body.cylinder(copper, 0, 0, .184, .081, .042, 8);
   body.cylinder(copper, 0, 0, .207, .062, .012, 16);
@@ -528,10 +544,10 @@ function coolant(parent, kit) {
   ],44);
   body.disc('dial', .182, .101, .197, .066, 44);
   const needle = new Assembly();
-  const tip = new RoundedBoxGeometry(.057,.006,.0015,1,.0006);
+  const tip = new RoundedBoxGeometry(.06,.009,.0015,1,.0006);
   const p = tip.attributes.position;
   for (let i=0; i<p.count; i++) if (p.getX(i)>0) p.setY(i,p.getY(i)*.23);
-  needle.add(tip, red, .0285, 0, 0);
+  needle.add(tip, red, .03, 0, 0);
   needle.box(black, -.009, 0, 0, .014, .007, .002);
   needle.turned(black, 0, 0, 0, [[.007,-.003],[.007,.001],[.0065,.0025],[.005,.003],[.003,.003]],24);
   needle.cylinder(steel, 0, 0, .003, .0037, .002, 20);
@@ -566,6 +582,8 @@ function coolant(parent, kit) {
     collar.cylinder(steel, .063 * sign, 0, .021, .013, .029, 6);
   }
   collar.box(steel, 0, 0, 0, .155, .046, .021, .005);
+  collar.box(yellow,.029,0,.057,.012,.049,.006,.002);
+  collar.box(black,.029,0,.061,.012,.007,.002);
   const seal = collar.build(valve, kit.finish, 0, -.17, .181);
   const park = parkable(valve, kit.finish);
   // The transparent cover must not be flattened into the parked opaque batch.
@@ -616,6 +634,7 @@ function coolant(parent, kit) {
     seal.rotation.y = (alternate ? -.59 : 1.2) * (1 - fit);
     seal.rotation.z = alternate ? -.18*(1-fit) : 0;
     const pressure = (1-close) * (state.plant?1:1 + .17 * strain) * sqrt(head/2.8);
+    float.position.y=-.177+.132*Math.min(1,pressure/1.35);
     const impact=jet.update(t,pressure,state,bay);
     if(!state.reduced&&((!archive&&(pressure>.02||impact.speed>.02))||state.wash?.bay===bay))
       kit.wash.collect(state,t,dt,bay,x,jet,impact);
