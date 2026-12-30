@@ -24,7 +24,7 @@ export function recordLead(state,clock=state.plant?.time) {
   else if(last&&t-last.t<1/30-.001&&phase===last.phase&&step===last.step&&
     attempted===last.attempted&&scan===last.scan)return;
   const {yaw,bodyYaw,pitch,vx,vz,kick,free}=hero;
-  poses.push({t,clock,player,lane,speed,cycle,heading,phase,step,progress,precision,attempted,
+  poses.push({t,clock,player,lane,speed,cycle,heading,phase,step,progress,precision,attempted,ratchet:state.ratchet,
     jobErrors,shock,footing,servicePose,hairPose,footMarks,wet,scan,hero:{free,yaw,bodyYaw,pitch,vx,vz,kick,pushing:false}});
 }
 

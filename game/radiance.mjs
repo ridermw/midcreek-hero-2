@@ -1,6 +1,6 @@
 import { Data3DTexture, HalfFloatType, LinearFilter, ShaderChunk, Vector3 } from 'three';
 import bytes from './hall-light.bin?url&inline';
-import { fittingHeight, floorField, westSun } from './lighting-layout.mjs';
+import { fittingHeight, floorField, tubeRange, westSun } from './lighting-layout.mjs';
 import { frontWeather, gridDown } from './squall.mjs';
 
 // Integrate the incident L2 coefficients against the cosine hemisphere of
@@ -56,7 +56,7 @@ const probeShader = `
   }
 
   vec3 fixture(vec2 address) {
-    return texture2D(tubes,address).rgb*12.;
+    return texture2D(tubes,address).rgb*${tubeRange.toFixed(1)};
   }
 
   #ifndef USE_ENVMAP

@@ -3,6 +3,7 @@ import {
 } from 'three';
 import { createLoom, freeRing, liveBays, row, spans, sweep } from './loom.mjs';
 import { dock } from './motion.mjs';
+import { valveStops } from './drive.mjs';
 
 const { smoothstep } = MathUtils;
 const blue = 0x227caf, aqua = 0x59bfd0, teal = 0x259b87;
@@ -322,6 +323,7 @@ export function createUmbilicals(parent) {
   }
 
   let residue = 0, previous = 0, shock = 0, jobs, active, type, sampled, shift;
+  let valveBay, travel=0;
   function update(state, job, time, dt) {
     enabled = !state.replaying && !state.reduced && !state.frozen && !state.sweep && state.station == null;
     if (state.replaying) return review(state, job);
@@ -353,6 +355,8 @@ export function createUmbilicals(parent) {
     }
     if (state.reduced || time < previous || shift && shift !== state) {
       residue = 0;
+      valveBay = undefined;
+      travel = 0;
       sampled = state.reduced ? state.patrol?.sample ?? state.inspect : null;
       shock = state.reduced ? state.shock ?? 0 : 0;
       state.loomPose = undefined;
@@ -375,6 +379,19 @@ export function createUmbilicals(parent) {
     if (!steps) return;
     residue -= steps*tick;
     const work = state.phase === 'work' && !state.grid ? state.progress ?? 0 : 0;
+    // A tooth stops a column of water. Let the jacket ring down even if
+    // the hand stays on the key; a replay only displays the stored spine.
+    const operator=type==='coolant'?state:state.partner;
+    const bay=operator===state?active:state.jobs?.[0]?.[1];
+    const valve=operator?.phase==='work'&&!operator.step ? operator.progress : 0;
+    if(bay===valveBay&&valve>travel) {
+      for(const stop of valveStops)if(travel<stop&&stop<=valve) {
+        const pulse=stop===valveStops.at(-1)?.6:.36;
+        racks.get(bay)?.live.pendant.kick(-pulse,.12,pulse*.65);
+      }
+    }
+    valveBay=bay;
+    travel=valve;
     const spin = state.phase === 'done' || state.phase === 'clear' ? 1 :
       state.step ? smoothstep(work, .23, .84) : .16*(1-smoothstep(work, .17, .8));
     let cartX = 0, draft = 0;
@@ -390,7 +407,7 @@ export function createUmbilicals(parent) {
     for (const [bay, { mesh, live, vented }] of racks) {
       const { pendant } = live;
       const local = bay === active && !state.grid && !state.storm;
-      const tool = local && work ? Math.sin(Math.PI*work) : 0;
+      const tool = local && work && !(type==='coolant'&&!state.step) ? Math.sin(Math.PI*work) : 0;
       const intake=state.plant?.sites[1];
       const fan = state.storm ? (state.storm.plan?.id==='cool'?.88:.13) :
         state.plant?.trip ? 0 : intake && bay===state.jobs[1][1] ?

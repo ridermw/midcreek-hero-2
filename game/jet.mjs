@@ -1,6 +1,6 @@
-import { CylinderGeometry, DoubleSide, Mesh, ShaderMaterial, Vector2 } from 'three';
+import { CylinderGeometry, DoubleSide, InstancedMesh, ShaderMaterial, Vector2 } from 'three';
 import { nominalFlow } from './instruments.mjs';
-import { fittingHeight } from './lighting-layout.mjs';
+import { fittingHeight, tubeRange } from './lighting-layout.mjs';
 
 // Q = A v. Convert the metered flow to m³/s before solving the section
 // of the falling stream. The capsule sweep and surface use the same core.
@@ -71,7 +71,7 @@ export function createFlow() {
 const shape=`
   uniform float head[${count}],clock;
   varying vec3 site,n;
-  varying float age,fraction;
+  varying float age,fraction,spray;
   vec3 path(int i) {
     float t=float(i)/${hz}.;
     float travel=t*head[i];
@@ -89,6 +89,10 @@ const shape=`
     float wave=sin(98.*phase+2.*normalDir.x)+.54*cos(161.*phase+normalDir.y+sin(45.*phase));
     float neck=smoothstep(.05,.34,age);
     float radius=sqrt(${volume}*fraction/max(.08,speed))*(1.+(.059+.26*neck)*wave);
+    // The outer sleeve is entrained air. The inner stream still carries
+    // the metered volume and shares the collision solver's cross-section.
+    spray=float(gl_InstanceID);
+    radius*=1.+spray*(.32+1.54*neck+.19*wave);
     site=(modelMatrix*vec4(path(i)+radius*normalDir,1.)).xyz;
     n=normalDir+tangent*(.11+.27*neck)*wave;
     gl_Position=projectionMatrix*viewMatrix*vec4(site,1.);
@@ -101,9 +105,10 @@ const liquid=`
   uniform vec2 pixel;
   uniform bool composite;
   varying vec3 site,n;
-  varying float age,fraction;
+  varying float age,fraction,spray;
   void main() {
     if(site.y<.009||fraction<.028||age>stopAge)discard;
+    if(composite&&gl_FragCoord.z>texture2D(solid,gl_FragCoord.xy*pixel).r)discard;
     vec3 eddy=texture2D(field,vec2(.78*(clock-age),.11*n.x+.08*n.y)).rgb-.5;
     vec3 normal=normalize(n+eddy*(.24+age));
     vec3 eye=normalize(cameraPosition-site);
@@ -112,12 +117,11 @@ const liquid=`
     vec2 uv=gl_FragCoord.xy*pixel;
     vec3 through=vec3(.09,.24,.27);
     if(composite) {
-      if(gl_FragCoord.z>texture2D(solid,uv).r)discard;
       vec3 ray=refract(-eye,normal,1./1.333);
       vec2 bend=(mat3(viewMatrix)*(ray+eye)).xy;
       vec2 to=clamp(uv+bend*.042,.001,.999);
       if(texture2D(solid,to).r<gl_FragCoord.z)to=uv;
-      through=texture2D(sceneColor,to).rgb*vec3(.8,.94,.99);
+      through=texture2D(sceneColor,to).rgb*vec3(.52,.93,.94);
     }
     vec3 r=reflect(-eye,normal);
     float f=.02+.98*pow(1.-cosine,5.);
@@ -125,12 +129,19 @@ const liquid=`
     vec2 cell=clamp(vec2(floor((hit.x+9.6)/3.28),round(hit.y/2.32)),vec2(0.,-2.),vec2(5.,2.));
     vec2 offset=abs(hit-vec2(cell.x*3.28-8.07,cell.y*2.32));
     float lum=smoothstep(.13,.39,r.y)*(1.-smoothstep(.065,.24,offset.y))*(1.-smoothstep(1.47,1.6,offset.x));
-    vec3 lamp=texture2D(tubes,(cell+vec2(.5,2.5))/vec2(6.,5.)).rgb*12.;
+    vec3 lamp=texture2D(tubes,(cell+vec2(.5,2.5))/vec2(6.,5.)).rgb*${tubeRange.toFixed(1)};
     vec3 reflected=vec3(.11,.16,.21)+.72*lamp*lum;
     float air=smoothstep(.075,.31,eddy.b+.2*eddy.g+.25*age);
     vec3 c=mix(through,reflected,.12+.84*f);
-    c+=vec3(.69,.85,.92)*(.037+.12*f+air*(.12+age)*fraction);
-    gl_FragColor=vec4(c,composite?.93:.59);
+    c+=vec3(.009,.225,.196)*cosine*fraction;
+    c+=vec3(.69,.91,.96)*(.052+.12*f+air*(.21+age)*fraction);
+    float cover=composite?.93:.59;
+    if(spray>.5) {
+      float foam=smoothstep(.015,.345,eddy.b+.63*eddy.g+.28*age);
+      c=mix(vec3(.014,.42,.49),vec3(.72,1.04,1.12),foam)+reflected*.21;
+      cover=(.06+.58*foam+.38*f)*smoothstep(.025,.62,fraction);
+    }
+    gl_FragColor=vec4(c,cover);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -147,7 +158,7 @@ export function createJet(parent,clock,separate,field,tubes) {
     uniforms,vertexShader:shape,fragmentShader:liquid,side:DoubleSide,
     depthWrite:false,transparent:true,forceSinglePass:true,
   });
-  const jet=new Mesh(new CylinderGeometry(1,1,1,12,count-1,true),material);
+  const jet=new InstancedMesh(new CylinderGeometry(1,1,1,12,count-1,true),material,2);
   jet.frustumCulled=false;
   jet.renderOrder=4;
   if(separate)jet.layers.set(6);

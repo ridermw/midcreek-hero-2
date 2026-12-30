@@ -91,19 +91,20 @@ function draw(c) {
     c.translate(96,96);
     const paper = c.createRadialGradient(-4,8,9,0,0,94);
     paper.addColorStop(0,'#adafa3');
-    paper.addColorStop(.14,'#d8d6c8');
-    paper.addColorStop(.72,'#d1d1c5');
+    paper.addColorStop(.14,'#f7f7ee');
+    paper.addColorStop(.72,'#eeefe7');
     paper.addColorStop(.9,'#b3b7ac');
     paper.addColorStop(1,'#545856');
     c.fillStyle = paper;
     c.fillRect(-96,-96,192,192);
     arc(ink,1.8,82,-pressureAngle(0),-pressureAngle(6));
-    arc(red,7,82,-pressureAngle(4.8),-pressureAngle(6));
+    arc('#008479',10,80,-pressureAngle(0),-pressureAngle(.55));
+    arc(red,10,80,-pressureAngle(4.8),-pressureAngle(6));
     for (let i=0; i<=30; ++i) {
       const angle = pressureAngle(i/5), major = i%5 === 0, color = i>=24 ? red : ink;
       c.save();
       c.rotate(-angle);
-      line(color,major ? 3.5 : 1.9,[major ? 65 : 74,0],[82,0]);
+      line(color,major ? 5 : 2,[major ? 65 : 74,0],[82,0]);
       c.restore();
       if (major) type(String(i/5),52*Math.cos(angle),-52*Math.sin(angle),22,17,color);
     }

@@ -62,6 +62,28 @@ test('a tap swings the loop visibly, then sleeps at the original pose without re
   assert.deepEqual(position.array, rest);
 });
 
+test('valve teeth kick the hose once, even when the operator parks a manual grip or scrubs past a stop',()=>{
+  const a=fixture(),b=fixture();
+  for(const {state,draw} of [a,b]) {
+    Object.assign(state,{phase:'work',progress:.23,handsOn:true});
+    draw(.02,.02);
+    state.progress=.25;
+    draw(.04,.02);
+    assert.ok(state.loomPose?.[0]);
+  }
+  const displaced=a.state.loomPose;
+  for(let i=1;i<=32;i++)a.draw(.04+i/10,.1);
+  assert.equal(a.state.loomPose,undefined,'stationary grip kept driving the hose');
+  a.wires.update({...a.state,replaying:true,loomPose:displaced,progress:.58},incident(a.state),.12,.08);
+  for(let i=1;i<=32;i++)b.draw(.04+i/10,.1);
+  for(const {state,draw} of [a,b]) {
+    state.progress=.41;
+    draw(3.28,.04);
+    assert.ok(state.loomPose?.[0]);
+  }
+  assert.deepEqual(a.state.loomPose,b.state.loomPose);
+});
+
 test('seeking and changing fixtures reproduces the recorded bend without steering the live solver', () => {
   const { rack, wires, state, draw } = fixture(), control = fixture();
   const recorder = flightRecorder();

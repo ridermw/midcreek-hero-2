@@ -4,7 +4,7 @@ import {
   MeshStandardMaterial, PlaneGeometry, Quaternion, RepeatWrapping, Shape, Vector3,
 } from 'three';
 import { fabricate } from './fabrication.mjs';
-import { fittingHeight, rows, runs, tubeColor } from './lighting-layout.mjs';
+import { fittingHeight, rows, runs, tubeColor, tubeRange } from './lighting-layout.mjs';
 import { cutAt, gridDown, returnAge } from './squall.mjs';
 
 const west = -7.6, east = 9.8, span = east - west, mid = (east + west) / 2;
@@ -294,6 +294,7 @@ function strips(group, f) {
   const battery = new Color(2.1, .86, .22), alarm = new Color(2.7, .23, .052);
   const caution=new Color(8.7,2.59,.39), emergency=new Color(10.8,.79,.16);
   const lamps = diffusers();
+  lamps.name='Aisle diffusers';
   const matrix = new Matrix4(), tubes = [];
   for (let row = -2; row <= 2; row++) {
     const z = rows[row+2];
@@ -333,12 +334,13 @@ function strips(group, f) {
   const colors=new Uint8Array(6*5*4);
   const radiance=new DataTexture(colors,6,5);
   radiance.minFilter=radiance.magFilter=LinearFilter;
+  const encode=sum=>Math.min(255,Math.round(sum*255/(2*tubeRange)));
   function refresh() {
     for(let i=0;i<tubes.length;i+=2){
       const a=tubes[i].color,b=tubes[i+1].color;
-      colors[2*i]=Math.round((a.r+b.r)*255/24);
-      colors[2*i+1]=Math.round((a.g+b.g)*255/24);
-      colors[2*i+2]=Math.round((a.b+b.b)*255/24);
+      colors[2*i]=encode(a.r+b.r);
+      colors[2*i+1]=encode(a.g+b.g);
+      colors[2*i+2]=encode(a.b+b.b);
       colors[2*i+3]=255;
     }
     radiance.needsUpdate=true;

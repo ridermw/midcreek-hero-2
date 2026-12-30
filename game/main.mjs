@@ -28,7 +28,8 @@ import { startRelay, recordLead, handOver, syncPartner, startPartner, advanceRel
 const el = id => document.getElementById(id);
 let canvas = el('hall');
 let world;
-const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+const systemMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const reduced = el('motion');
 const touch = matchMedia('(pointer: coarse)');
 let state = createShift();
 const menu=el('settings');
@@ -51,9 +52,13 @@ let setting=false;
 let patrolKey;
 let pilotKey;
 let expanded=false;
-function untimed() { return reduced.matches || el('untimed').checked; }
+function untimed() { return reduced.checked || el('untimed').checked; }
+function followSystemMotion() {
+  reduced.checked=systemMotion.matches;
+  motionPreference();
+}
 function motionPreference() {
-  el('untimed').disabled=reduced.matches;
+  el('untimed').disabled=reduced.checked;
   el('manual').disabled=untimed();
   if(!untimed()){
     setting=false;
@@ -61,7 +66,8 @@ function motionPreference() {
     if(state.plant)for(const site of state.plant.sites)site.prepared=false;
   }
   if(untimed()&&animation?.drive)animation.drive.finish=true;
-  state.reduced=reduced.matches;
+  if(untimed())state.handJob=null;
+  state.reduced=reduced.checked;
   if(state.plant) {
     state.plant.untimed=untimed();
     state.plant.assisted||=untimed();
@@ -265,18 +271,28 @@ function progressMeter() {
   if(!state.attempted)button.classList.toggle('window',inBand);
 }
 
+function canTakeGrip() {
+  return animation?.offer&&!state.attempted&&state.progress<.8&&!untimed();
+}
+
 function positionGrip(job) {
   const {drive,band}=animation;
   const hand=el('grip');
-  const center=world.contact?.(state,job);
-  hand.hidden=drive.finish||!center;
+  const center=(drive?!drive.finish:canTakeGrip())&&world.contact?.(state,job);
+  hand.hidden=!center;
   if(hand.hidden)return;
-  hand.style.left=center[0]+'px';
-  hand.style.top=center[1]+'px';
-  hand.style.setProperty('--turn',drive.travel*360+'deg');
-  hand.style.setProperty('--give',1-.067*drive.load);
-  hand.classList.toggle('window',drive.travel>=band.start&&drive.travel<=band.end);
-  hand.classList.toggle('active',Boolean(dragging?.tool||drive.held));
+  const travel=drive?.travel??state.progress;
+  const turning=dragging?.tool&&drive?.kind==='turn';
+  hand.style.left=(turning?dragging.cx:center.x)+'px';
+  hand.style.top=(turning?dragging.cy:center.y)+'px';
+  hand.style.setProperty('--diameter',center.diameter?center.diameter+'px':'11vmin');
+  hand.style.setProperty('--turn',travel*360+'deg');
+  hand.style.setProperty('--give',1-.067*(drive?.load??0));
+  if(center.lever!=null)hand.style.setProperty('--lever',center.lever+'rad');
+  hand.classList.toggle('key',center.lever!=null);
+  hand.classList.toggle('offered',!drive);
+  hand.classList.toggle('window',travel>=band.start&&travel<=band.end);
+  hand.classList.toggle('active',Boolean(dragging?.tool||drive?.held));
 }
 
 function releaseTool(auto=false) {
@@ -285,6 +301,7 @@ function releaseTool(auto=false) {
   drive.held=false;
   if(!auto&&drive.travel<animation.band.start)return;
   drive.finish=true;
+  if(auto)state.handJob=null;
   state.handsOn=false;
   const button=el('actions').firstElementChild;
   if(!auto) {
@@ -340,7 +357,7 @@ function frame(time) {
     if(recorder.playing||easing)scheduled=requestAnimationFrame(frame);
     return;
   }
-  state.reduced=reduced.matches;
+  state.reduced=reduced.checked;
   clock+=dt;
   if (state.sweep) {
     const completed=runPulse(state,dt);
@@ -369,6 +386,7 @@ function frame(time) {
     const detent=animation.drive?.detent;
     const {drive,duration}=animation;
     if(drive)driveStep(drive,dt);
+    state.ratchet=drive?.ratchet;
     if(drive&&drive.travel>=.87)releaseTool();
     // Hold the plunger in its pre-release travel. Letting go starts the
     // discharge clock; it cannot pan the camera away from a live grip.
@@ -386,6 +404,7 @@ function frame(time) {
     else if(!untimed())progressMeter();
     if (t===1) {
       state.handsOn=false;
+      state.ratchet=undefined;
       if(state.plant) {
         const previousCount=state.history.length;
         finishOperation(state);
@@ -444,7 +463,7 @@ function frame(time) {
     const visualStep=lastPaint===-Infinity?dt:Math.min(.1,Math.max(0,time-lastPaint)/1000);
     moving=world.draw(state,clock*1000,visualStep);
     if(state.plant?.role==='lead')recordLead(state,clock);
-    if(animation?.drive&&!untimed())positionGrip(job);
+    if((animation?.drive||animation?.offer)&&!untimed())positionGrip(job);
     recorder.remember(state,clock);
     gaugesFor(job);
     lastPaint=time;
@@ -586,6 +605,7 @@ function act(choice,bay) {
       const job=incident(state);
       if(choice==='engage') {
         if(!requestUse(state,job))return;
+        releasePad();
         feedback('menu');
       } else if(choice==='face')faceGoal(state,job);
       else {
@@ -678,7 +698,7 @@ function act(choice,bay) {
     }
     if(state.echo)return startMode('echo');
     state = createShift(state.ponytail,state.challenge,Math.random,state.hunt);
-    state.reduced=reduced.matches;
+    state.reduced=reduced.checked;
     assignHero();
     zoom(1);
   } else if (choice==='crew') {
@@ -700,14 +720,18 @@ function act(choice,bay) {
       const zone=el('meter').firstElementChild;
       zone.style.left=band.start*100+'%';
       zone.style.width=(band.end-band.start)*100+'%';
-      if(el('manual').checked&&!untimed()){
-        animation.drive=driveFor(incident(state));
-        animation.discharge=choice==='Suppress';
-        state.handsOn=true;
+      const manual=el('manual').checked||state.handJob===state.index;
+      if(!untimed()&&(manual||world.contact&&choice!=='Suppress')){
+        const tool=driveFor(incident(state));
+        if(manual) {
+          animation.drive=tool;
+          animation.discharge=choice==='Suppress';
+          state.handsOn=true;
+        } else animation.offer=tool.kind;
         const grip=el('grip');
         grip.style.setProperty('--start',band.start*360+'deg');
         grip.style.setProperty('--end',band.end*360+'deg');
-        grip.dataset.action=grips[animation.drive.kind][0];
+        grip.dataset.action=grips[tool.kind][0];
       }
     }
     if (state.phase==='walk'||state.phase==='work') state.scan=false;
@@ -735,11 +759,12 @@ function controls() {
   el('retryShift').hidden=!(state.challenge&&state.phase!=='lost'&&!state.patrol&&
     !animation&&!setting&&state.inspect==null&&state.station==null&&reservePlan(state).margin<0);
   const patrol=Boolean(state.patrol);
-  const onboard=Boolean(state.hero)&&!patrol&&state.station==null&&state.inspect==null&&!searching;
+  const tending=state.phase==='repair'||state.phase==='work';
+  const onboard=Boolean(state.hero||world.contact&&tending)&&!patrol&&state.station==null&&state.inspect==null&&!searching;
   const showMeters=onboard&&expanded;
   canvas.parentNode.classList.toggle('onboard',onboard);
   canvas.parentNode.classList.toggle('instruments',showMeters);
-  canvas.parentNode.classList.toggle('tending',onboard&&(state.phase==='repair'||state.phase==='work'));
+  canvas.parentNode.classList.toggle('tending',onboard&&tending);
   el('hud').hidden=!onboard||['brief','paired','handoff'].includes(state.phase);
   el('hud').setAttribute('aria-expanded',String(showMeters));
   el('hud').title=showMeters?'Stow instruments (M)':'Full instruments (M)';
@@ -749,7 +774,8 @@ function controls() {
   const direct=inControl()&&(state.hero.free||state.phase==='repair');
   const piloting=Boolean(direct&&state.phase==='walk');
   const drive=animation?.drive;
-  el('grip').hidden=!drive||drive.finish||untimed()||!world.contact;
+  // Only the next rendered pose knows the projected grip, including after a resize.
+  el('grip').hidden=true;
   canvas.parentNode.classList.toggle('island',grid);
   canvas.parentNode.classList.toggle('watch',Boolean(state.storm));
   canvas.parentNode.classList.toggle('hunting',searching);
@@ -880,7 +906,7 @@ function controls() {
     repair:[current,state.hint||diagnosis,workTools],
     work:untimed()?[job.solution,state.precision?'Setpoint matched.':'Automatic calibration.',[['busy','Working…']]]
       :drive?[job.solution,(world.contact?grips[drive.kind][1]+' or hold':'Hold')+' '+drive.label+'. Release on mint.',[['drive',drive.label],['auto','Auto']]]
-      :[job.solution,'Lock in the mint band for precision.',[['lock','Lock']]],
+      :[job.solution,canTakeGrip()?grips[animation.offer][1]+' or Lock on mint.':'Lock in the mint band for precision.',[['lock','Lock']]],
     clear:[`${job.rack} restored`,`${state.locked}/2 ${state.usedSetpoint?'calibrations':'locks'} · ${state.history.at(-1)?.marks.score??0}/2 marks`,[['next','Next job']]],
     lost:cascade?[`${state.plant.trip} · ${state.plant.time.toFixed(1)} s`,
       state.plant.trip==='Heat trip'?'Shed load until cooling is back.':state.plant.trip==='Loop dry'?
@@ -926,6 +952,9 @@ function controls() {
     }
     button.setAttribute('aria-disabled',String(button.disabled || choice==='busy'));
     if(choice==='drive'){
+      // The end stop can replace this button under a held finger. Consume
+      // its compatibility click before the browser retargets it to the next job.
+      button.addEventListener('touchstart',e=>e.preventDefault(),{passive:false});
       button.onpointerdown=e=>{
         if(e.button!==0)return;
         button.setPointerCapture(e.pointerId);
@@ -999,13 +1028,14 @@ function stopMoving() {
   if(animation?.drive)animation.drive.held=false;
   stopPatrol(state.patrol);
   stopHero(state);
-  el('move').firstElementChild.style.transform='';
+  releasePad();
   dragging=null;
   canvas.classList.remove('pullable');
 }
 const pad=el('move');
+let padPointer=null;
 function thumb(e) {
-  if(replaying||!pad.hasPointerCapture(e.pointerId)||(!state.patrol&&!inControl()))return;
+  if(replaying||e.pointerId!==padPointer||!pad.hasPointerCapture(e.pointerId)||(!state.patrol&&!inControl()))return;
   const box=pad.getBoundingClientRect();
   const x=e.clientX-(box.x+box.width/2),y=e.clientY-(box.y+box.height/2);
   const scale=Math.max(box.width*.34,Math.hypot(x,y));
@@ -1016,23 +1046,47 @@ function thumb(e) {
   pad.firstElementChild.style.transform=`translate(${x/scale*24}px,${y/scale*24}px)`;
   invalidate();
 }
-pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);thumb(e)};
-pad.onpointermove=thumb;
-pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=()=>{
+function releasePad(e) {
+  if(e&&e.pointerId!==padPointer)return;
+  if(padPointer!=null&&pad.hasPointerCapture(padPointer))pad.releasePointerCapture(padPointer);
+  padPointer=null;
   if(state.patrol)state.patrol.axis=[0,0];
   if(state.hero)state.hero.axis=[0,0];
   pad.firstElementChild.style.transform='';
+}
+pad.onpointerdown=e=>{
+  if(padPointer!=null)return;
+  padPointer=e.pointerId;
+  pad.setPointerCapture(padPointer);
+  thumb(e);
+};
+pad.onpointermove=thumb;
+pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=releasePad;
+// Only the primary touch gets a compatibility click. A second thumb can
+// work the deck while the first steers, but must lift on its original key.
+el('actions').onpointerup=e=>{
+  if(e.pointerType!=='touch'||e.isPrimary||!e.target.hasPointerCapture(e.pointerId))return;
+  const button=e.target.closest('button');
+  if(button&&button.value!=='drive'&&button.contains(document.elementFromPoint(e.clientX,e.clientY)))button.click();
 };
 function bindScene() {
   canvas.onpointerdown=e=>{
     if(replaying)return;
     if(dragging||e.button!==0)return;
-    if(animation?.drive&&!animation.drive.finish) {
-      const contact=world.contact?.(state,incident(state));
+    if(animation?.drive&&!animation.drive.finish||canTakeGrip()) {
+      const job=incident(state);
+      const contact=world.contact?.(state,job);
       if(!contact)return;
-      const [cx,cy]=contact;
+      const {x:cx,y:cy}=contact;
       const radius=el('grip').offsetWidth*.5;
-      if(Math.hypot(e.clientX-cx,e.clientY-cy)>radius+27)return;
+      if(Math.hypot(e.clientX-cx,e.clientY-cy)>radius+(animation.drive?27:12))return;
+      if(!animation.drive) {
+        animation.drive=driveFor(job,state.progress);
+        animation.offer=null;
+        state.handsOn=true;
+        state.handJob=state.index;
+        controls();
+      }
       dragging={id:e.pointerId,x:e.clientX,y:e.clientY,tool:true,cx,cy,radius};
       canvas.setPointerCapture(e.pointerId);
       return;
@@ -1078,7 +1132,8 @@ function bindScene() {
     } else world.orbit(dx,dy);
     invalidate();
   };
-  canvas.onpointercancel=canvas.onlostpointercapture=()=>{
+  canvas.onpointercancel=canvas.onlostpointercapture=e=>{
+    if(dragging?.id!==e.pointerId)return;
     if(dragging?.tool&&animation?.drive)animation.drive.held=false;
     dragging=null;
   };
@@ -1142,7 +1197,7 @@ function fallback() {
   if(state.plant) {
     recorder.clear();
     state=createShift(state.ponytail);
-    state.reduced=reduced.matches;
+    state.reduced=reduced.checked;
     animation=null;
     setting=false;
   }
@@ -1184,7 +1239,7 @@ async function start() {
     console.warn('Using the illustrated hall.',error);
     fallback();
   }
-  state.reduced=reduced.matches;
+  state.reduced=reduced.checked;
   assignHero();
   // Finish all first-frame work behind the curtain, including driver programs
   // not covered by compileAsync (shadow, reflection and resolve passes).
@@ -1260,7 +1315,7 @@ function leaveReview() {
   el('menu').focus({preventScroll:true});
 }
 el('reviewLast').onclick=()=>{
-  if(!recorder.open(reduced.matches))return;
+  if(!recorder.open(reduced.checked))return;
   replaying=true;
   menu.close();
   canvas.parentElement.classList.add('replaying');
@@ -1283,7 +1338,7 @@ function startMode(mode,squall=false) {
   state=mode==='echo'?startEcho(state.ponytail):mode==='cascade'?createCascade(state.ponytail):
     createShift(state.ponytail,mode==='challenge',Math.random,mode==='hunt');
   if(state.plant)state.plant.squall=!!squall;
-  state.reduced=reduced.matches;
+  state.reduced=reduced.checked;
   if(mode==='grid'||mode==='drill'||mode==='storm') {
     if(mode==='storm')state.storm=createStorm();
     else state.grid=mode==='drill'?createDrill(Math.random,'random'):createGrid(Math.random);
@@ -1419,6 +1474,7 @@ document.addEventListener('visibilitychange',()=>{
   invalidate();
 });
 el('untimed').onchange=motionPreference;
-reduced.addEventListener('change',motionPreference);
-motionPreference();
+reduced.onchange=motionPreference;
+systemMotion.addEventListener('change',followSystemMotion);
+followSystemMotion();
 start();

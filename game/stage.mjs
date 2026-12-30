@@ -9,6 +9,7 @@ import { overview } from './world.mjs';
 import { incident, createShift, routes } from './shift.mjs';
 import { createLens, inAisle } from './lens.mjs';
 import { objective, operatorPosition } from './hero.mjs';
+import { valveStroke } from './drive.mjs';
 import { aisleMap } from './aisle-map.mjs';
 import { safetyMarks } from './safety-marks.mjs';
 import { echoField } from './echo-field.mjs';
@@ -41,8 +42,8 @@ const { clamp, smoothstep } = MathUtils;
 
 function luminaires(scene, compact, illumination) {
   const ambient=new HemisphereLight(0xd6e3ee,0x9c9390,.75);
-  const key=new DirectionalLight(0xfff5e7,2.34);
-  const returnLight=new DirectionalLight(0xc5d5f1,1.41);
+  const key=new DirectionalLight(0xffefd7,2.34);
+  const returnLight=new DirectionalLight(0xb4dbff,1.41);
   const fault=new PointLight(0xff5f1e,0,4.5,2);
   const bridge=new PointLight(0xa1eaff,0,4.2,2);
   const lamp=new SpotLight(0xe6f4ff,0,9,.363,.79,2);
@@ -65,9 +66,9 @@ function luminaires(scene, compact, illumination) {
     ticks.setColorAt(n,color);
   }
   scene.add(ticks);
-  const colors={coolant:0x65e2ff,power:0xffad42,thermal:0xff5623,fire:0xff7a22};
+  const colors={coolant:0x2efbe1,power:0x72a0ff,thermal:0xff4b19,fire:0xff7a22};
   const height={coolant:.51,power:1.16,thermal:1.47,fire:.99};
-  return (state,job,time,dt,restored,scan,circuit,camera)=>{
+  return (state,job,time,dt,restored,scan,circuit,camera,helmet)=>{
     const {phase,step,shock,storm}=state;
     const listening=phase==='listen';
     const boot=phase==='clear'||phase==='done'||phase==='hunt'||listening;
@@ -85,36 +86,52 @@ function luminaires(scene, compact, illumination) {
     const intensity=base*(1-.57*scan)*(state.patrol ? .75 : 1);
     const easing=state.reduced||state.replaying||cut?1:1-Math.exp(-dt*8);
     const x=job.bay*.8+.4;
-    if(state.patrol?.lamp||state.hero?.free&&state.hero.lamp&&state.station==null&&state.inspect==null&&!state.patrol) {
-      const length=listening?3.7:state.soundDistance??2;
-      lamp.position.copy(camera.position);
-      if(!state.patrol) {
+    const tending=phase==='repair'||phase==='work';
+    if(state.patrol?.lamp||state.hero?.lamp&&state.station==null&&state.inspect==null&&!state.patrol) {
+      let length=listening?3.7:state.soundDistance??2;
+      if(state.patrol) {
+        lamp.position.copy(camera.position);
+        camera.getWorldDirection(direction);
+      } else if(tending) {
+        lamp.position.copy(helmet);
+        controlPoint(direction,state,job).sub(helmet);
+        length=direction.length();
+        direction.normalize();
+      } else {
         const {yaw,pitch}=state.hero;
         lamp.position.set(state.player/60,state.ponytail?1.6:1.71,state.lane/60);
         direction.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
-      } else camera.getWorldDirection(direction);
+      }
       lamp.position.y+=.07;
       lamp.target.position.copy(lamp.position).add(direction);
-      lamp.intensity=clamp(1.15*length+.3,1.8,5.35);
+      lamp.intensity=tending&&!state.patrol?clamp(length*length*1.45,.26,2.1):clamp(1.15*length+.3,1.8,5.35);
     } else lamp.intensity=0;
     illumination.value.x=intensity;
-    ambient.intensity+=(.127*intensity-ambient.intensity)*easing;
-    key.intensity+=(.475*intensity-key.intensity)*easing;
+    ambient.intensity+=(.21*intensity-ambient.intensity)*easing;
+    key.intensity+=(.93*intensity-key.intensity)*easing;
     scene.environmentIntensity+=(.48*intensity-scene.environmentIntensity)*easing;
-    returnLight.intensity+=(.36*base*(1-.46*scan)-returnLight.intensity)*easing;
+    returnLight.intensity+=(.64*base*(1-.46*scan)-returnLight.intensity)*easing;
     fault.position.set(x,height[job.type],fire?.68:.53);
     fault.distance=fire?6.8:4.5;
     fault.color.setHex(colors[job.type]);
     if(state.precision&&!fire)fault.color.setHex(0x7effc7);
     const progress=phase==='work'?state.progress:0;
+    const flow=job.type==='coolant'&&!step?1-valveStroke(progress,state.ratchet).closed:0;
     const strength=fire ? 14.1*fireOutput(step?1:progress,step?progress:0,state.pressure,state.reduced?1.25:time).flux :
-      (job.type==='coolant'?.38:job.type==='power'?.47:.82)*(.9+.12*Math.sin(time*4))*
+      (job.type==='coolant'?.14+.49*flow:job.type==='power'?.67:1.14)*(.9+.12*Math.sin(time*4))*
       (step?.53:1)*(1+state.pressure*.66);
     fault.intensity=fire&&boot?0:(on*strength+shock*.45)*(usesVisor(state)&&!fire?.109:1);
     bridge.position.set(x,1.41,.8);
     bridge.distance=4.2;
     bridge.color.setHex(0xa1eaff);
     bridge.intensity=scan*.91;
+    if(!fire&&!boot&&!scan&&!state.plant&&!circuit) {
+      const gap=Math.hypot((state.player-job.target)/60,state.lane/60-64/60);
+      const near=tending?1:1-smoothstep(gap,.18,1.44);
+      bridge.position.set(x-.43,height[job.type]+.68,1.02);
+      bridge.color.setHex(0xfff0cf);
+      bridge.intensity=near*intensity*1.41;
+    }
     if(listening&&state.echo.pins.length){
       const pin=state.echo.pins.at(-1);
       bridge.position.set(pin.x,.19,pin.z);
@@ -453,8 +470,10 @@ export async function createStage(canvas,map,marker,context) {
     const moving=lens.follow(state,job,time,cameraDt,crew.visor,lead.visor);
     const eye=Boolean(state.patrol)&&!lens.transitioning();
     const direct=inAisle(state);
+    const serviceView=state.hero&&station==null&&inspect==null&&!state.replayAngle&&
+      job.type!=='fire'&&(phase==='repair'||phase==='work'||!!state.patrol);
     const insert=state.replayAngle===westWindow||state.replayAngle===returnRun||state.replayAngle===spray;
-    const interior=eye||direct||usesVisor(state)||lens.watchLevel()||state.replayAngle===4||state.replayAngle===6||insert;
+    const interior=eye||direct||serviceView||usesVisor(state)||lens.watchLevel()||state.replayAngle===4||state.replayAngle===6||insert;
     const twoShot=state.replayAngle===5;
     const ceilingVisible=interior||state.replayAngle===1&&station==null;
     if(ceilingVisible)lens.camera.layers.enable(2);
@@ -465,14 +484,14 @@ export async function createStage(canvas,map,marker,context) {
     if(!state.replaying&&!reduced&&((direct?state.speed>.01:phase==='walk')||phase==='work'||state.storm?.remaining>0||state.patrol?.speed>.1))adapt(dt);
     mainRow.visible=station==null;
     hall.visible=mainRow.visible&&!search;
-    exhaust.visible=Boolean(state.patrol||direct||state.replayAngle===4||state.replayAngle===6||insert);
+    exhaust.visible=Boolean(state.patrol||direct||serviceView||state.replayAngle===4||state.replayAngle===6||insert);
     damage.visible=!circuit;
     foreground.visible=interior||!twoShot&&!lens.transitioning()&&station==null && lens.camera.position.y>2.26 && !(job.type==='fire'&&
       (phase==='repair'||phase==='work'));
     otherAisles.visible=interior||!twoShot&&!lens.transitioning()&&station==null && lens.camera.position.y>3.84 &&
       !(inspect!=null||phase==='repair'||phase==='work'||phase==='walk');
     const scan=scanner(state,job,time,dt);
-    const changingLight=lights(state,job,time,dt,restored,scan,circuit,lens.camera);
+    const changingLight=lights(state,job,time,dt,restored,scan,circuit,lens.camera,crew.visor);
     const {hero,partner}=state;
     // Direct play stays in walk at rest. Dragging turns the lens without setting a key or aim.
     const looking=direct&&(lens.camera.fov!==fov||lens.camera.rotation.x!==pitch||lens.camera.rotation.y!==yaw);
@@ -491,7 +510,7 @@ export async function createStage(canvas,map,marker,context) {
     indirect(illumination.value.x,state);
     if(!circuit&&!search) {
       tracks.update(state,job,time,dt,calls.splashAt);
-      calls.update(state,job,time,dt);
+      calls.update(state,job,time,dt,state.partner?lead.spanner:crew.spanner);
     }
     path(state,job);
     limits(state,job,time);
@@ -535,10 +554,21 @@ export async function createStage(canvas,map,marker,context) {
   let tip;
   const fallback=new Vector3();
   function contact(state,job) {
-    // Track the working end, not the camera target. A brush sweeps across a fixed grille.
-    const pin=tip && job.solution!=='Clear vent' ? tip : controlPoint(fallback,state,job);
-    const point=lens.project(pin.x,pin.y,pin.z);
-    if(Math.abs(point[2])<=1&&point[0]>=0&&point[0]<=canvas.clientWidth&&point[1]>=0&&point[1]<=canvas.clientHeight)return point;
+    // The key turns about the hub; the spanner carries the collar in.
+    const valve=job.action==='Close valve';
+    if(job.action==='Fit seal'&&state.progress<.16)return;
+    const fixed=valve||job.solution==='Clear vent';
+    const pin=tip&&!fixed?tip:controlPoint(fallback,state,job);
+    if(valve)pin.z=.241;
+    const [x,y,depth]=lens.project(pin.x,pin.y,pin.z);
+    if(Math.abs(depth)>1||x<0||x>canvas.clientWidth||y<0||y>canvas.clientHeight)return;
+    if(!valve)return {x,y};
+    const [u,v]=lens.project(pin.x,pin.y+.125,pin.z);
+    const diameter=2*Math.hypot(u-x,v-y)+19;
+    if(!crew.valveKey.visible||state.progress<.16||state.progress>.87)return {x,y,diameter};
+    const end=crew.valveKey.localToWorld(fallback.set(-.168,0,-.092));
+    const [a,b]=lens.project(end.x,end.y,end.z);
+    return {x,y,diameter,lever:Math.atan2(b-y,a-x)};
   }
   return {
     draw, resize, pickRack, contact, ripple, orbit:lens.orbit, home:lens.home,tug:looms.tug,resetMarker:alarm.reset,

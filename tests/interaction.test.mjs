@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createShift, incident } from '../game/shift.mjs';
 import { lockBand } from '../game/instruments.mjs';
-import { dragStroke, driveFor, driveStep, stroke } from '../game/drive.mjs';
+import { dragStroke, driveFor, driveStep, stroke, valveStroke } from '../game/drive.mjs';
 import { canStand, patrolStep, resetPatrol, steer, stopPatrol } from '../game/patrol.mjs';
 
 function advanceDrive(drive,frames=60){
@@ -22,6 +22,116 @@ test('a seated tool waits for effort, coasts on release, and finishes without mo
   assert.ok(drive.travel>pushed);
   drive.finish=true;
   assert.equal(advanceDrive(drive),1);
+});
+
+test('taking a moving tool by hand retains its travel and cannot repeat or back out of a tooth',()=>{
+  for(const solution of ['Close valve','Fit seal','Tighten clamp','Clear vent','Change filter','Use backup']) {
+    for(const travel of [.17,.216,.458,.62,.739]) {
+      const hand=driveFor({solution},travel);
+      assert.equal(advanceDrive(hand),travel,solution);
+      const previous=hand.notches.filter(n=>n<=travel).length;
+      assert.equal(hand.detent,previous);
+      hand.held=true;
+      for(let i=0;i<32;i++) {
+        const before=hand.travel;
+        driveStep(hand,1/60);
+        assert.ok(hand.travel>=before,'the tool recoiled into an earlier stop');
+      }
+      assert.ok(hand.travel>travel);
+    }
+  }
+});
+
+test('clockwise touch turns the valve through the same angle; stopping and winding back cannot add flow or travel',()=>{
+  for(const fps of [30,60,120]) {
+    const key=driveFor({solution:'Close valve'}),grip={};
+    advanceDrive(key);
+    const pose=()=>valveStroke(key.travel,key.ratchet);
+    for(let i=0;i<6;i++) {
+      const before=pose();
+      for(let j=0;j<4;j++){
+        dragStroke(key,grip,0,0,.125);
+        driveStep(key,1/fps);
+      }
+      const turned=pose();
+      assert.ok(turned.angle>before.angle,'key swung against the finger');
+      assert.ok(Math.abs((turned.closed-before.closed)*4.64-.5)<1e-6,'wheel slipped');
+      const travel=key.travel;
+      advanceDrive(key,12);
+      assert.equal(key.travel,travel,'coasted through the release window');
+    }
+    const forward=pose(),at=key.travel;
+    dragStroke(key,grip,0,0,-.6);
+    advanceDrive(key);
+    assert.ok(pose().angle<forward.angle);
+    assert.equal(pose().closed,forward.closed);
+    assert.equal(key.travel,at);
+    dragStroke(key,grip,0,0,.4);
+    driveStep(key,1/fps);
+    assert.ok(key.travel>at,'second turn did not catch');
+    key.finish=true;
+    advanceDrive(key);
+    assert.equal(pose().closed,1);
+  }
+});
+
+test('a valve key at its stop can only drive through the arc recovered on return',()=>{
+  for(const travel of [.24,.4,.56])for(const samples of [1,16]){
+    const key=driveFor({solution:'Close valve'},travel),grip={};
+    function turn(radians){
+      for(let i=0;i<samples;i++){
+        dragStroke(key,grip,0,0,radians/samples);
+        driveStep(key,1/60);
+      }
+      return valveStroke(key.travel,key.ratchet);
+    }
+    const start=valveStroke(travel),blocked=turn(.4);
+    assert.equal(blocked.angle,start.angle);
+    assert.equal(blocked.closed,start.closed);
+    assert.equal(key.travel,travel);
+    const back=turn(-.2);
+    assert.ok(back.angle<start.angle);
+    assert.equal(back.closed,start.closed);
+    assert.equal(key.travel,travel);
+    const caught=turn(.4);
+    assert.equal(caught.angle,start.angle);
+    assert.ok(Math.abs((caught.closed-start.closed)*4.64-.2)<1e-6);
+    assert.ok(key.travel>travel);
+    assert.equal(turn(.4).closed,caught.closed);
+  }
+});
+
+test('taking a key on the motor return cannot open the valve or double-count the tooth',()=>{
+  for(const t of [.17,.22,.26,.31,.43,.595,.7]) {
+    const key=driveFor({solution:'Close valve'},t);
+    const first=valveStroke(t);
+    dragStroke(key,{},0,0,.12);
+    driveStep(key,1/60);
+    const next=valveStroke(key.travel,key.ratchet);
+    assert.ok(Math.abs(next.closed-first.closed-.12/4.64)<1e-6);
+    assert.equal(key.detent,Math.floor(4*next.closed));
+    key.held=true;
+    let last=next.closed;
+    for(let i=0;i<120;i++){
+      driveStep(key,1/60);
+      const {closed}=valveStroke(key.travel,key.ratchet);
+      assert.ok(closed>=last);
+      last=closed;
+    }
+    assert.equal(last,1);
+  }
+});
+
+test('a collar stops under the finger rather than coasting out of the lock band',()=>{
+  const drive=driveFor({solution:'Fit seal'}),grip={};
+  advanceDrive(drive);
+  for(let i=0;i<12;i++) {
+    dragStroke(drive,grip,0,0,.17);
+    driveStep(drive,1/60);
+  }
+  const end=drive.travel;
+  assert.ok(end>.55&&end<.72);
+  assert.equal(advanceDrive(drive),end);
 });
 
 test('one shaft follows the same clock at 30 Hz and 120 Hz',()=>{

@@ -7,7 +7,7 @@ import { createStorm, stormAction } from '../game/storm.mjs';
 import { controlPoint } from '../game/visor.mjs';
 import { arrive, createShift, incident } from '../game/shift.mjs';
 import { enableHero } from '../game/hero.mjs';
-import { clearHall } from '../game/patrol.mjs';
+import { clearHall, resetPatrol } from '../game/patrol.mjs';
 import { createCascade } from '../game/cascade.mjs';
 
 const zooms = [.8, 1, 1.6];
@@ -109,6 +109,93 @@ test('the shoulder camera eases into and out of repair without a jump or a trip 
       pos.copy(camera.position);
       rot.copy(camera.quaternion);
     }
+  }
+});
+
+test('the live service view resolves a loaded key stroke and keeps the dial and seal above touch controls',()=>{
+  for(const [clientWidth,clientHeight] of [[1280,720],[390,844],[844,390],[667,375],[320,568]]) {
+    for(const guided of [false,true]) {
+      const state=createShift(),job=incident(state);
+      const lens=createLens({clientWidth,clientHeight});
+      if(!guided) {
+        enableHero(state,job);
+        state.hero.free=false;
+      }
+      Object.assign(state,{phase:'work',player:job.target,progress:.4,handsOn:true});
+      for(let i=0;i<45;i++)lens.follow(state,job,i/60,1/60);
+      // The two ends of the pawl stroke at the 111 mm grip radius.
+      const high=lens.project(.49,.69,.356), low=lens.project(.49,.57,.356);
+      assert.ok(high[1]+24<low[1],`stroke lost at ${clientWidth}x${clientHeight}`);
+      for(const [x,y,z] of [[.582,.731,.204],[.4,.63,.265],[.4,.46,.21]]) {
+        const [u,v,d]=lens.project(x,y,z);
+        assert.ok(u>50&&u<clientWidth-50&&v>78&&v<clientHeight-110&&Math.abs(d)<1);
+      }
+    }
+  }
+});
+
+test('dispatch leans into the call at rest without turning the operator or carrying the pose into travel',()=>{
+  const state=createShift(),job=incident(state);
+  enableHero(state,job);
+  const lens=createLens({clientWidth:390,clientHeight:844});
+  lens.follow(state,job,0,1/60);
+  const start=lens.camera.position.clone(), bearing=state.hero.yaw;
+  state.phase='route';
+  lens.follow(state,job,1/60,1/60);
+  assert.ok(lens.camera.position.distanceTo(start)<.06);
+  for(let i=2;i<45;i++)lens.follow(state,job,i/60,1/60);
+  assert.ok(lens.camera.position.distanceTo(start)>.15);
+  assert.equal(state.hero.yaw,bearing);
+  state.phase='walk';
+  for(let i=45;i<100;i++)lens.follow(state,job,i/60,1/60);
+  assert.ok(lens.camera.position.distanceTo(start)<.005);
+  state.phase='route';
+  state.reduced=true;
+  lens.follow(state,job,2,1/60);
+  assert.ok(lens.camera.position.distanceTo(start)<.005);
+});
+
+test('leaving a same-aisle Floor survey eases back to the live shoulder instead of cutting',()=>{
+  const state=createShift(),job=incident(state);
+  const lens=createLens({clientWidth:844,clientHeight:390});
+  enableHero(state,job);
+  lens.follow(state,job,0,1/60);
+  const home=lens.camera.position.clone();
+  resetPatrol(state,job);
+  for(let i=1;i<=60;i++)lens.follow(state,job,i/60,1/60);
+  const start=lens.camera.position.clone();
+  assert.ok(start.distanceTo(home)>1);
+  state.patrol=null;
+  lens.follow(state,job,61/60,1/60);
+  assert.ok(start.distanceTo(lens.camera.position)<.08);
+  for(let i=62;i<110;i++)lens.follow(state,job,i/60,1/60);
+  assert.ok(home.distanceTo(lens.camera.position)<.01);
+});
+
+test('switching to Visor and back mid-repair keeps the illuminated control in reach throughout the move',()=>{
+  for (const [clientWidth,clientHeight] of [[390,844],[844,390],[1280,720]]) {
+    const state=createShift(),job=incident(state);
+    const lens=createLens({clientWidth,clientHeight});
+    state.player=job.target;
+    enableHero(state,job);
+    state.hero.free=false;
+    Object.assign(state,{phase:'work',handsOn:true,progress:.34});
+    const head=new Vector3(.763,1.13,.51);
+    lens.follow(state,job,0,1/60,head);
+    const home=lens.camera.position.clone();
+    for(let n=1;n<=80;n++){
+      const from=lens.camera.position.clone();
+      state.visor=n<=40;
+      lens.follow(state,job,n/60,1/60,head);
+      assert.ok(from.distanceTo(lens.camera.position)<.23,`camera jump on frame ${n}`);
+      const [u,v,z]=lens.project(.4,.63,.265);
+      assert.ok(u>44&&u<clientWidth-44&&v>64&&v<clientHeight-92&&Math.abs(z)<1,`lost grip on frame ${n}`);
+      if(n===40)assert.ok(head.distanceTo(lens.camera.position)<.01);
+    }
+    assert.ok(lens.camera.position.distanceTo(home)<.01);
+    state.visor=state.reduced=true;
+    lens.follow(state,job,1.5,1/60,head);
+    assert.ok(head.distanceTo(lens.camera.position)<.01);
   }
 });
 
