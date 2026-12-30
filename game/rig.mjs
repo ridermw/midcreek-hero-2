@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dock, pose, stride, travel } from './motion.mjs';
 import { createFooting, soleOffset } from './footing.mjs';
 import { operatorPosition, riseTime } from './hero.mjs';
-import { valveStroke } from './drive.mjs';
+import { collarStroke, valveStroke } from './drive.mjs';
 import { seeded } from './fabrication.mjs';
 import { readChronograph } from './chronograph.mjs';
 import { beadCount, glassFilm, lensAt, lensEdge } from './eyewear.mjs';
@@ -2599,11 +2599,11 @@ function workHands(root,tools,p,state,target,pelvis,job) {
       break;
     }
     case 'Fit seal': {
-      const loose=1-ease(.22,.74,t);
+      const {z,angle}=collarStroke(t,job.alternate);
       tip.y -= .17;
-      tip.z = .181+(job.alternate?.023:.122)*loose;
+      tip.z = z;
       // Shorten the throw as the jaws get close to the backing plate.
-      q.multiply(rot(0,(.265+.145*loose)*p.angle));
+      q.multiply(rot(0,angle));
       grip.set(-.144,0,-.1);
       palm = rot(PI/2,PI-.56).multiply(rot(-.92));
       brace.set(.082,.072,-.011);
@@ -3160,5 +3160,5 @@ export function createRig(scene,recorded=false) {
     }
     return operation?.tip;
   }
-  return {update,visor};
+  return {update,visor,valveKey:tools['Close valve'],spanner:tools['Fit seal']};
 }

@@ -1,9 +1,39 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Color, Group } from 'three';
+import { Color, Group, Matrix4, Vector3 } from 'three';
 import { createCeiling } from '../game/ceiling.mjs';
+import { serviceCovers } from '../game/rack-row.mjs';
+import { liveBays } from '../game/loom.mjs';
 import { tubeRange } from '../game/lighting-layout.mjs';
 import { createShift, incident } from '../game/shift.mjs';
+
+test('service covers leave movable looms and assigned fixtures accessible without giving away hidden faults',()=>{
+  const row=new Group();
+  const update=serviceCovers(row);
+  const matrix=new Matrix4(),point=new Vector3();
+  function covered(state) {
+    update(state);
+    const closed=new Set();
+    row.traverseVisible(mesh=>{
+      if(!mesh.isInstancedMesh)return;
+      for(let i=0;i<mesh.count;i++){
+        mesh.getMatrixAt(i,matrix);
+        point.setFromMatrixPosition(matrix);
+        closed.add(Math.floor(point.x/.8));
+      }
+    });
+    return closed;
+  }
+  const practice=createShift();
+  const fronts=covered(practice);
+  assert.ok(fronts.has(-1)&&fronts.has(2),'no protection over the unused plumbing and patch bay');
+  for(const bay of liveBays.keys())assert.ok(!fronts.has(bay));
+  const challenge=createShift(true,true,()=>.23);
+  const assigned=covered(challenge);
+  for(const [,bay] of challenge.jobs)assert.ok(!assigned.has(bay));
+  assert.deepEqual(covered({...practice,sweep:{}}),covered({...challenge,sweep:{}}));
+  assert.deepEqual(covered(practice),fronts);
+});
 
 test('every live diffuser pair reaches the surface shaders without wrapping during an outage and recovery',()=>{
   const parent=new Group();

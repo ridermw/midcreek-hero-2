@@ -24,6 +24,24 @@ test('a seated tool waits for effort, coasts on release, and finishes without mo
   assert.equal(advanceDrive(drive),1);
 });
 
+test('taking a moving tool by hand retains its travel and cannot repeat or back out of a tooth',()=>{
+  for(const solution of ['Close valve','Fit seal','Tighten clamp','Clear vent','Change filter','Use backup']) {
+    for(const travel of [.17,.216,.458,.62,.739]) {
+      const hand=driveFor({solution},travel);
+      assert.equal(advanceDrive(hand),travel,solution);
+      const previous=hand.notches.filter(n=>n<=travel).length;
+      assert.equal(hand.detent,previous);
+      hand.held=true;
+      for(let i=0;i<32;i++) {
+        const before=hand.travel;
+        driveStep(hand,1/60);
+        assert.ok(hand.travel>=before,'the tool recoiled into an earlier stop');
+      }
+      assert.ok(hand.travel>travel);
+    }
+  }
+});
+
 test('one shaft follows the same clock at 30 Hz and 120 Hz',()=>{
   function advance(fps){
     const drive=driveFor(incident(createShift()));

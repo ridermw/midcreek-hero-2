@@ -270,18 +270,27 @@ function progressMeter() {
   if(!state.attempted)button.classList.toggle('window',inBand);
 }
 
+function canTakeGrip() {
+  return animation?.offer&&!state.attempted&&state.progress<.8&&!untimed();
+}
+
 function positionGrip(job) {
   const {drive,band}=animation;
   const hand=el('grip');
-  const center=world.contact?.(state,job);
-  hand.hidden=drive.finish||!center;
+  const center=(drive?!drive.finish:canTakeGrip())&&world.contact?.(state,job);
+  hand.hidden=!center;
   if(hand.hidden)return;
-  hand.style.left=center[0]+'px';
-  hand.style.top=center[1]+'px';
-  hand.style.setProperty('--turn',drive.travel*360+'deg');
-  hand.style.setProperty('--give',1-.067*drive.load);
-  hand.classList.toggle('window',drive.travel>=band.start&&drive.travel<=band.end);
-  hand.classList.toggle('active',Boolean(dragging?.tool||drive.held));
+  const travel=drive?.travel??state.progress;
+  hand.style.left=center.x+'px';
+  hand.style.top=center.y+'px';
+  hand.style.setProperty('--diameter',center.diameter?center.diameter+'px':'11vmin');
+  hand.style.setProperty('--turn',travel*360+'deg');
+  hand.style.setProperty('--give',1-.067*(drive?.load??0));
+  if(center.lever!=null)hand.style.setProperty('--lever',center.lever+'rad');
+  hand.classList.toggle('key',center.lever!=null);
+  hand.classList.toggle('offered',!drive);
+  hand.classList.toggle('window',travel>=band.start&&travel<=band.end);
+  hand.classList.toggle('active',Boolean(dragging?.tool||drive?.held));
 }
 
 function releaseTool(auto=false) {
@@ -449,7 +458,7 @@ function frame(time) {
     const visualStep=lastPaint===-Infinity?dt:Math.min(.1,Math.max(0,time-lastPaint)/1000);
     moving=world.draw(state,clock*1000,visualStep);
     if(state.plant?.role==='lead')recordLead(state,clock);
-    if(animation?.drive&&!untimed())positionGrip(job);
+    if((animation?.drive||animation?.offer)&&!untimed())positionGrip(job);
     recorder.remember(state,clock);
     gaugesFor(job);
     lastPaint=time;
@@ -705,14 +714,18 @@ function act(choice,bay) {
       const zone=el('meter').firstElementChild;
       zone.style.left=band.start*100+'%';
       zone.style.width=(band.end-band.start)*100+'%';
-      if(el('manual').checked&&!untimed()){
-        animation.drive=driveFor(incident(state));
-        animation.discharge=choice==='Suppress';
-        state.handsOn=true;
+      const manual=el('manual').checked;
+      if(!untimed()&&(manual||world.contact&&choice!=='Suppress')){
+        const tool=driveFor(incident(state));
+        if(manual) {
+          animation.drive=tool;
+          animation.discharge=choice==='Suppress';
+          state.handsOn=true;
+        } else animation.offer=tool.kind;
         const grip=el('grip');
         grip.style.setProperty('--start',band.start*360+'deg');
         grip.style.setProperty('--end',band.end*360+'deg');
-        grip.dataset.action=grips[animation.drive.kind][0];
+        grip.dataset.action=grips[tool.kind][0];
       }
     }
     if (state.phase==='walk'||state.phase==='work') state.scan=false;
@@ -740,11 +753,12 @@ function controls() {
   el('retryShift').hidden=!(state.challenge&&state.phase!=='lost'&&!state.patrol&&
     !animation&&!setting&&state.inspect==null&&state.station==null&&reservePlan(state).margin<0);
   const patrol=Boolean(state.patrol);
-  const onboard=Boolean(state.hero)&&!patrol&&state.station==null&&state.inspect==null&&!searching;
+  const tending=state.phase==='repair'||state.phase==='work';
+  const onboard=Boolean(state.hero||world.contact&&tending)&&!patrol&&state.station==null&&state.inspect==null&&!searching;
   const showMeters=onboard&&expanded;
   canvas.parentNode.classList.toggle('onboard',onboard);
   canvas.parentNode.classList.toggle('instruments',showMeters);
-  canvas.parentNode.classList.toggle('tending',onboard&&(state.phase==='repair'||state.phase==='work'));
+  canvas.parentNode.classList.toggle('tending',onboard&&tending);
   el('hud').hidden=!onboard||['brief','paired','handoff'].includes(state.phase);
   el('hud').setAttribute('aria-expanded',String(showMeters));
   el('hud').title=showMeters?'Stow instruments (M)':'Full instruments (M)';
@@ -754,7 +768,8 @@ function controls() {
   const direct=inControl()&&(state.hero.free||state.phase==='repair');
   const piloting=Boolean(direct&&state.phase==='walk');
   const drive=animation?.drive;
-  el('grip').hidden=!drive||drive.finish||untimed()||!world.contact;
+  // Only the next rendered pose knows the projected grip, including after a resize.
+  el('grip').hidden=true;
   canvas.parentNode.classList.toggle('island',grid);
   canvas.parentNode.classList.toggle('watch',Boolean(state.storm));
   canvas.parentNode.classList.toggle('hunting',searching);
@@ -885,7 +900,7 @@ function controls() {
     repair:[current,state.hint||diagnosis,workTools],
     work:untimed()?[job.solution,state.precision?'Setpoint matched.':'Automatic calibration.',[['busy','Working…']]]
       :drive?[job.solution,(world.contact?grips[drive.kind][1]+' or hold':'Hold')+' '+drive.label+'. Release on mint.',[['drive',drive.label],['auto','Auto']]]
-      :[job.solution,'Lock in the mint band for precision.',[['lock','Lock']]],
+      :[job.solution,canTakeGrip()?grips[animation.offer][1]+' or Lock on mint.':'Lock in the mint band for precision.',[['lock','Lock']]],
     clear:[`${job.rack} restored`,`${state.locked}/2 ${state.usedSetpoint?'calibrations':'locks'} · ${state.history.at(-1)?.marks.score??0}/2 marks`,[['next','Next job']]],
     lost:cascade?[`${state.plant.trip} · ${state.plant.time.toFixed(1)} s`,
       state.plant.trip==='Heat trip'?'Shed load until cooling is back.':state.plant.trip==='Loop dry'?
@@ -1035,12 +1050,19 @@ function bindScene() {
   canvas.onpointerdown=e=>{
     if(replaying)return;
     if(dragging||e.button!==0)return;
-    if(animation?.drive&&!animation.drive.finish) {
-      const contact=world.contact?.(state,incident(state));
+    if(animation?.drive&&!animation.drive.finish||canTakeGrip()) {
+      const job=incident(state);
+      const contact=world.contact?.(state,job);
       if(!contact)return;
-      const [cx,cy]=contact;
+      const {x:cx,y:cy}=contact;
       const radius=el('grip').offsetWidth*.5;
-      if(Math.hypot(e.clientX-cx,e.clientY-cy)>radius+27)return;
+      if(Math.hypot(e.clientX-cx,e.clientY-cy)>radius+(animation.drive?27:12))return;
+      if(!animation.drive) {
+        animation.drive=driveFor(job,state.progress);
+        animation.offer=null;
+        state.handsOn=true;
+        controls();
+      }
       dragging={id:e.pointerId,x:e.clientX,y:e.clientY,tool:true,cx,cy,radius};
       canvas.setPointerCapture(e.pointerId);
       return;
@@ -1086,7 +1108,8 @@ function bindScene() {
     } else world.orbit(dx,dy);
     invalidate();
   };
-  canvas.onpointercancel=canvas.onlostpointercapture=()=>{
+  canvas.onpointercancel=canvas.onlostpointercapture=e=>{
+    if(dragging?.id!==e.pointerId)return;
     if(dragging?.tool&&animation?.drive)animation.drive.held=false;
     dragging=null;
   };

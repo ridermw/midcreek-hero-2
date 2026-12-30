@@ -1,4 +1,4 @@
-import { CylinderGeometry, DoubleSide, Mesh, ShaderMaterial, Vector2 } from 'three';
+import { CylinderGeometry, DoubleSide, InstancedMesh, ShaderMaterial, Vector2 } from 'three';
 import { nominalFlow } from './instruments.mjs';
 import { fittingHeight, tubeRange } from './lighting-layout.mjs';
 
@@ -71,7 +71,7 @@ export function createFlow() {
 const shape=`
   uniform float head[${count}],clock;
   varying vec3 site,n;
-  varying float age,fraction;
+  varying float age,fraction,spray;
   vec3 path(int i) {
     float t=float(i)/${hz}.;
     float travel=t*head[i];
@@ -89,6 +89,10 @@ const shape=`
     float wave=sin(98.*phase+2.*normalDir.x)+.54*cos(161.*phase+normalDir.y+sin(45.*phase));
     float neck=smoothstep(.05,.34,age);
     float radius=sqrt(${volume}*fraction/max(.08,speed))*(1.+(.059+.26*neck)*wave);
+    // The outer sleeve is entrained air. The inner stream still carries
+    // the metered volume and shares the collision solver's cross-section.
+    spray=float(gl_InstanceID);
+    radius*=1.+spray*(.32+1.54*neck+.19*wave);
     site=(modelMatrix*vec4(path(i)+radius*normalDir,1.)).xyz;
     n=normalDir+tangent*(.11+.27*neck)*wave;
     gl_Position=projectionMatrix*viewMatrix*vec4(site,1.);
@@ -101,9 +105,10 @@ const liquid=`
   uniform vec2 pixel;
   uniform bool composite;
   varying vec3 site,n;
-  varying float age,fraction;
+  varying float age,fraction,spray;
   void main() {
     if(site.y<.009||fraction<.028||age>stopAge)discard;
+    if(composite&&gl_FragCoord.z>texture2D(solid,gl_FragCoord.xy*pixel).r)discard;
     vec3 eddy=texture2D(field,vec2(.78*(clock-age),.11*n.x+.08*n.y)).rgb-.5;
     vec3 normal=normalize(n+eddy*(.24+age));
     vec3 eye=normalize(cameraPosition-site);
@@ -112,7 +117,6 @@ const liquid=`
     vec2 uv=gl_FragCoord.xy*pixel;
     vec3 through=vec3(.09,.24,.27);
     if(composite) {
-      if(gl_FragCoord.z>texture2D(solid,uv).r)discard;
       vec3 ray=refract(-eye,normal,1./1.333);
       vec2 bend=(mat3(viewMatrix)*(ray+eye)).xy;
       vec2 to=clamp(uv+bend*.042,.001,.999);
@@ -131,7 +135,13 @@ const liquid=`
     vec3 c=mix(through,reflected,.12+.84*f);
     c+=vec3(.009,.225,.196)*cosine*fraction;
     c+=vec3(.69,.91,.96)*(.052+.12*f+air*(.21+age)*fraction);
-    gl_FragColor=vec4(c,composite?.93:.59);
+    float cover=composite?.93:.59;
+    if(spray>.5) {
+      float foam=smoothstep(.015,.345,eddy.b+.63*eddy.g+.28*age);
+      c=mix(vec3(.014,.42,.49),vec3(.72,1.04,1.12),foam)+reflected*.21;
+      cover=(.06+.58*foam+.38*f)*smoothstep(.025,.62,fraction);
+    }
+    gl_FragColor=vec4(c,cover);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -148,7 +158,7 @@ export function createJet(parent,clock,separate,field,tubes) {
     uniforms,vertexShader:shape,fragmentShader:liquid,side:DoubleSide,
     depthWrite:false,transparent:true,forceSinglePass:true,
   });
-  const jet=new Mesh(new CylinderGeometry(1,1,1,12,count-1,true),material);
+  const jet=new InstancedMesh(new CylinderGeometry(1,1,1,12,count-1,true),material,2);
   jet.frustumCulled=false;
   jet.renderOrder=4;
   if(separate)jet.layers.set(6);

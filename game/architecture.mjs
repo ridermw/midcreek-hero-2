@@ -8,6 +8,11 @@ const alloy = 0x919fa6;
 const charcoal = 0x172934;
 const yellow = 0xf5b23d;
 const teal = 0x34777c;
+const porcelain = 0xf5f5e9;
+const frost = 0xe5f1ef;
+const seaGlass = 0x23bfaa;
+const supply = 0x16988f;
+const copper = 0xb85f38;
 
 function sign(map, intensity = .16) {
   return new MeshStandardMaterial({map, emissiveMap:map, emissive:0xffffff, emissiveIntensity:intensity,
@@ -121,34 +126,71 @@ function leftWing(f, face) {
   }
 }
 
+function frontage(f,x,z,east) {
+  const angle=east?-Math.PI/2:Math.PI;
+  function rail(u,y,d,w,h,t,color,material,fold=0) {
+    f.box(x-(east?d:u),y,z+(east?u:-d),w,h,t,color,material,angle+fold);
+  }
+  return {angle,rail};
+}
+
+// Keep the folded stiles and recessed swing handles inside the old rack relief.
+function returnBay(f,face,x,z,type,shut,east=false) {
+  const {angle,rail}=frontage(f,x,z,east);
+  const y=east?1.125:1.085, h=east?2.006:1.916, w=east?.714:.646;
+  const shell=east?.852:.781, stile=(shell-w)/2-.017;
+  const key=east?yellow:seaGlass, paint=east?porcelain:frost;
+  rail(0,y,-.016,w+.024,h+.016,.028,charcoal);
+  face(shut?'shutter':type,x,y,z,w,h,angle);
+  for(const s of [-1,1]) {
+    rail(s*(shell-stile)/2,y,-.004,stile,h+.01,.05,paint);
+    rail(s*(w/2+.009),y,.011,.026,h+.01,.005,0x8caeb6,f.enamel,-s*.82);
+  }
+  const crown=east?2.235:2.1015;
+  rail(0,crown,-.006,shell,east?.214:.117,.044,paint);
+  rail(-shell/2+.052,crown,.017,.104,.101,.008,key);
+  rail(0,.048,-.005,shell,.096,.049,charcoal);
+  rail(0,.102,-.003,shell-.018,.042,.049,key);
+  if(shut) {
+    // Lip and pull centres on the shutter's 58 by 238 texel inset.
+    for(const v of [17,57])rail(-16*w/58,y+(120-v)*h/238,.006,12*w/58,.015,.019,paint);
+    const u=19.5*w/58, latch=y-5*h/238;
+    rail(u,latch,.008,.056,.222,.019,charcoal);
+    rail(u,latch+.01,.022,.026,.156,.013,alloy,f.metal);
+    rail(u,latch-.082,.022,.028,.026,.013,key);
+  } else {
+    rail(w/2+.04,1.04,.025,.035,.22,.011,charcoal);
+  }
+  return w;
+}
+
 // The glazed returns and crash bars fit inside the original door relief.
 function observationBay(f,{glass,face},x,z,width,height,east=false) {
-  const angle=east?-Math.PI/2:Math.PI;
-  function rail(u,y,d,w,h,t,color,material) {
-    f.box(x-(east?d:u),y,z+(east?u:-d),w,h,t,color,material,angle);
-  }
+  const {angle,rail}=frontage(f,x,z,east);
   const foot=east?.43:.64, head=height-.11;
   rail(0,height/2,-.014,width,height-.005,.018,charcoal);
   f.panel(x,(foot+head)/2,z,width-.133,head-foot,glass,angle);
-  rail(0,foot/2,.01,width-.12,foot,.018,0x385160);
+  rail(0,foot/2,.01,width-.12,foot,.018,porcelain);
   rail(0,.064,.022,width,.128,.024,charcoal);
+  rail(0,.127,.026,width-.206,.041,.019,east?yellow:seaGlass);
   const grilles=east?4:3, pitch=(width-.22)/grilles;
   for(let k=0;k<grilles;k++) {
     const u=(k-(grilles-1)*.5)*pitch;
-    face('vent',x-(east?.022:u),.07+foot/2,z+(east?u:-.022),pitch-.064,foot-.24,angle);
+    face('vent',x-(east?.022:u),.07+foot/2,z+(east?u:-.022),pitch-.14,foot-.26,angle);
   }
-  rail(0,foot,.026,width-.14,.052,.028,alloy,f.metal);
-  rail(0,height-.056,.023,width,.112,.035,0x53616a);
+  rail(0,foot,.026,width-.14,.052,.028,porcelain);
+  rail(0,height-.056,.023,width,.112,.035,porcelain);
   for(const s of [-1,1]){
     const u=s*(width/2-.052);
-    rail(u,height/2,.023,.103,height,.041,0x70818a);
+    rail(u,height/2,.023,.103,height,.041,porcelain);
+    rail(u,height-.057,.043,.103,.114,.01,east?yellow:seaGlass);
     rail(u-s*.047,(foot+head)/2,.018,.028,head-foot,.019,0x14222c);
     for(const y of [.19,.776,head-.1])rail(u,y,.044,.027,.027,.009,alloy,f.metal);
   }
   const cross=east?.817:1.014;
   rail(0,cross-.055,.019,width-.15,.117,.022,charcoal);
-  rail(0,cross,.034,width-.122,.091,.026,east?yellow:0x8babb3);
-  rail(0,cross+.041,.039,width-.145,.012,.015,east?0xffdc84:0xacbfc6);
+  rail(0,cross,.034,width-.122,.091,.026,east?yellow:seaGlass);
+  rail(0,cross+.041,.039,width-.145,.012,.015,east?0xffdc84:0x9affed);
   for(const s of [-1,1]){
     const u=s*(width/2-.185);
     rail(u,cross,.047,.089,.125,.011,0x475861);
@@ -158,7 +200,7 @@ function observationBay(f,{glass,face},x,z,width,height,east=false) {
   const edge=(east?-1:1)*(width/2-.346);
   rail(edge,(head+cross)/2,.01,.117,head-cross,.018,0x111e2a);
   for(let j=0;j<3;j++)rail(edge-.036+.036*j,(head+cross)/2,.023,.024,head-cross,.021,
-    [0x87a8ac,teal,0x2d697c][j]);
+    [0xbecac1,seaGlass,0x10678c][j]);
   for(const y of [cross+.126,head-.38,head-.063]) {
     rail(edge,y,.035,.154,.048,.02,charcoal);
     rail(edge+.033,y,.046,.048,.019,.007,0xd3d3bd);
@@ -172,14 +214,15 @@ function observationBay(f,{glass,face},x,z,width,height,east=false) {
 }
 
 function gallery(f, panels) {
-  f.box(10.84,3.05,1.4,.135,6.2,14.7,0x71818b);
+  f.box(10.84,3.05,1.4,.135,6.2,14.7,0xa4b6be);
   for(const x of [9.46,9.73]){
-    f.pipe([x,2.91,-5.3],[x,2.91,8],.084,x<9.5?teal:0x8d5945);
+    f.pipe([x,2.91,-5.3],[x,2.91,8],.084,x<9.5?supply:copper);
     for(let j=-5;j<8;j++)f.pipe([x,2.91,j],[x,2.91,j+.054],.103,alloy);
   }
   const east=sign(stencil('C  /  03','#182b39','#fcfdf3',512,160));
   f.box(9.59,2.51,2.06,.082,.48,1.65,charcoal);
   f.panel(9.545,2.51,2.06,1.36,.31,east,-Math.PI/2);
+  for(const s of [-1,1])f.box(9.545,2.51,2.06+s*.765,.017,.401,.072,yellow);
   observationBay(f,panels,9.422,2.225,3.554,2.342,true);
   for(const z of [.585,3.865]){
     f.box(9.643,2.568,z,.102,.518,.093,0x40515a);
@@ -188,14 +231,15 @@ function gallery(f, panels) {
   for (const x of [-9, 10, 13]) {
     for(let j=-4;j<8;j++){
       const z = j*.89;
-      f.box(x,1.171,z,1.15,2.342,.852,0x4b5760);
+      f.box(x,1.171,z,1.15,2.342,.852,x===10?porcelain:0x4b5760);
       if (x===10&&(j<1||j>4)) {
         const type=j<1?[2,0,3,1,3][j+4]:[2,1,0][j-5];
-        f.box(x-.58,1.125,z,.036,2.042,.78,0x111a22);
-        panels.face(type,x-.602,1.125,z,.749,2.006,-Math.PI/2);
+        const shut=j===-3||j===0||j===6;
+        const w=returnBay(f,panels.face,x-.602,z,type,shut,true);
+        if(shut)continue;
         for (let n=0;n<6;n++) {
           const y=.227+.299*n;
-          f.box(x-.617,y,z,.035,.012,.736,0x53666d);
+          f.box(x-.617,y,z,.035,.012,w,0x53666d);
           f.box(x-.631,y+.019,z+.304,.01,.012,.039,j%3?0x509eaa:0xe6a341,f.light);
         }
       }
@@ -210,7 +254,7 @@ function returnGallery(f) {
   f.box(1.1,3.96,7.94,17.7,3.81,.13,0x657481);
   for(let j=-4;j<=6;j++){
     const x=1.59*j;
-    f.box(x,3.17,7.85,1.51,1.79,.11,j%2?0x778688:0x727d83);
+    f.box(x,3.17,7.85,1.51,1.79,.11,j%2?0xb3c7ca:0xc5d2d1);
     f.box(x-.79,3.68,7.71,.081,2.84,.252,alloy);
     if(j===3||j===-3){
       f.box(x,2.917,7.655,.655,1.375,.26,0x485e6b);
@@ -221,7 +265,7 @@ function returnGallery(f) {
     f.box(x,2.685,7.764,1.34,.593,.078,0x1b2931);
     for(let k=0;k<8;k++)f.box(x,2.461+.066*k,7.692,1.281,.026,.076,0x5f747c);
   }
-  for(const [y,z,color] of [[3.18,7.24,0x84524b],[3.43,7.38,teal]]) {
+  for(const [y,z,color] of [[3.18,7.24,copper],[3.43,7.38,supply]]) {
     f.pipe([-7.4,y,z],[9.72,y,z],.078,color,f.enamel);
     for(let j=-4;j<=6;j++)f.pipe([j*1.59,y,z],[j*1.59+.076,y,z],.089,alloy,f.enamel);
   }
@@ -235,23 +279,24 @@ function farRow(f, panels) {
   for(const z of [6.45,9.71,13.13]){
     for(let j=-10;j<13;j++){
       const x = j*.8+.4;
-      f.box(x,1.08,z,.781,2.16,1.08,j%4?0x53616a:0x697880);
+      f.box(x,1.08,z,.781,2.16,1.08,frost);
       f.box(x,1.1,z+.555,.706,1.98,.068,0x1c3344);
       if(z===6.45&&j>=-4&&j<=-2)continue;
-      const type=types[j+10];
-      face(type,x,1.085,z-.546,.705,1.916);
+      const type=types[j+10], shut=[-9,-5,-1,2,4,8,10].includes(j);
       f.box(x,2.169,z,.64,.029,.39,charcoal);
       face('vent',x,2.1845,z,.581,.325,onTop);
-      if(z===6.45) {
+      if(z!==6.45) {
+        face(shut?'shutter':type,x,1.085,z-.546,.646,1.916);
+      } else {
+        const w=returnBay(f,face,x,z-.546,type,shut);
+        if(j%3===0)face('C'+String(j+11).padStart(2,'0'),x,2.099,z-.566,.464,.081);
+        if(shut)continue;
         for(let u=0;u<6;u++) {
           const y=.228+u*.286;
           f.box(x+.211,y+.026,z-.555,.017,.012,.014,rand()>.29?0x6fdcfb:0xedaa37,f.light);
           f.box(x,y,z-.559,.54,.012,.03,alloy,f.metal);
         }
-        f.box(x+.329,1.036,z-.562,.02,.206,.031,alloy);
-        f.box(x,2.099,z-.557,.5,.097,.01,charcoal);
-        if(j%3===0)face('C'+String(j+11).padStart(2,'0'),x,2.099,z-.566,.464,.081);
-        if(type<2)wireDoor(f,x,1.085,z-.546,.705,1.916,type,j);
+        if(type<2)wireDoor(f,x,1.085,z-.546,w,1.916,type,j);
         if(j===5||j===7) {
           const u=x-.316, v=z-.575;
           f.box(u,1.25,v,.117,1.811,.083,0x334451);
@@ -300,6 +345,10 @@ function exchanger(f, face, parent) {
   const z = 4.4;
   for(const x of banks) {
     f.box(x,.07,z,1.74,.14,.77,0x20323b);
+    for(const y of [.176,1.095]) {
+      f.box(x,y,z-.39,1.56,.058,.05,porcelain);
+      for(const s of [-1,1])f.box(x+s*.836,y,z-.356,.123,.085,.13,yellow);
+    }
     for(const offset of extractorOffsets){
       const u=x+offset;
       face('vent',u,.64,z+.411,.75,.806,0);
@@ -319,13 +368,13 @@ function exchanger(f, face, parent) {
     }
     for (let j=0;j<2;j++){
       const xx=x-.51+j*.93, inlet=.214;
-      f.pipe([xx,inlet,3.73],[xx,inlet,4.07],.064, j?teal:0x447187,f.enamel);
+      f.pipe([xx,inlet,3.73],[xx,inlet,4.07],.064, j?supply:0x227e99,f.enamel);
       f.pipe([xx,inlet,3.78],[xx,inlet,3.82],.091,alloy);
       f.pipe([xx,inlet,3.865],[xx,.374,3.865],.022,alloy);
       f.box(xx,.385,3.865,.235,.026,.052,j?yellow:0xb43c2d);
     }
   }
-  for(const [z,color] of [[3.61,teal],[3.788,0x3a6e82]]) {
+  for(const [z,color] of [[3.61,supply],[3.788,0x227e99]]) {
     f.pipe([-7,.172,z],[9.5,.172,z],.072,color,f.enamel);
     for(let j=-7;j<9;j+=.81){
       f.pipe([j,.172,z],[j+.062,.172,z],.086,alloy);

@@ -7,6 +7,7 @@ import { unzlibSync } from 'three/addons/libs/fflate.module.js';
 import { floorField, rows, westSun } from './lighting-layout.mjs';
 import floorBytes from './floor-light.bin?url&inline';
 import { painted, seeded } from './fabrication.mjs';
+import { shoreline } from './spill.mjs';
 
 // R: patchy wear, G: standard roughness, B: broken paint, A: floor transfers.
 // The floor uses a larger repeat for the caster marks than for the fine grain.
@@ -257,7 +258,11 @@ export function raisedFloor(scene, renderer, worn, compact) {
         float path = max(lane,.74*(1.-smoothstep(.03,.59,abs(p.y-1.04))));
         float polish = (.13+.87*path)*smoothstep(.23,.75,.62*tracks.r+.38*grain.r)*(1.-recess);
         float dirt = smoothstep(.54,.75,plate.a)*(1.05-.92*grain.r);
-        float slick = wetSpot.z * (1.-smoothstep(.25,.91,length(p-wetSpot.xy)+.13*(grain.r-.5)));
+        vec2 pool = p-wetSpot.xy;
+        float bank = min(length(pool*vec2(.75,1.)),length((pool+vec2(.45,-.02))*vec2(.66,1.))+.2);
+        bank = min(bank,length((pool-vec2(.5,.08))*vec2(.85,1.))+.21);
+        float wick = .1*(grain.r-.5)+.057*(tracks.r-.5);
+        float slick = 1.-smoothstep(wetSpot.z-.08,wetSpot.z+.12,bank+wick);
         vec2 slope = (plate.gb*255.-128.)/126.;
 
         float edge = min(abs(p.y-1.53),abs(p.y-2.87));
@@ -277,7 +282,7 @@ export function raisedFloor(scene, renderer, worn, compact) {
         slope += sign(rib)*pad*detail*(1.-smoothstep(0.,width,abs(depth)))*(.009/width);
         vec3 safety = mix(vec3(.84,.435,.042),vec3(.205,.167,.115),tread*pad*.83);
         diffuseColor.rgb = mix(diffuseColor.rgb,safety,paint);
-        diffuseColor.rgb *= mix(1.,.438,slick)*tracks.a*(.995+.147*(grain.r-.5)+.61*(grain.g-.85));
+        diffuseColor.rgb *= mix(vec3(1.),vec3(.19,.59,.62),slick)*tracks.a*(.995+.147*(grain.r-.5)+.61*(grain.g-.85));
         diffuseColor.rgb *= .87 + .1*path + .095*max(0.,cos(p.x*1.87+.7));
         diffuseColor.rgb *= 1.-dirt*vec3(.18,.24,.31);
         occlusion *= 1.-.22*recess;
@@ -340,7 +345,10 @@ export function raisedFloor(scene, renderer, worn, compact) {
     section.value = trench ? 1 : 0;
     const leak = !trench && (state.plant ? {bay:state.jobs[0][1]} :
       job.type === 'coolant' ? job : state.history.find(item => item.type === 'coolant'));
-    probe.set(leak ? leak.bay * .8 + .4 : 0, .51, leak ? 1 : 0);
+    const fixed=leak!==job||state.phase==='clear'||state.phase==='done';
+    const fit=fixed?1:state.step&&state.phase==='work'?MathUtils.smoothstep(state.progress,.25,1):0;
+    const radius=state.plant?shoreline(state.plant):.5-.13*fit;
+    probe.set(leak ? leak.bay * .8 + .285 : 0,.715,leak?radius:-1);
     if (state.reduced || moving || seconds < last || seconds - last > (compact ? .13 : .066)) {
       dirty = true;
       last = seconds;
@@ -458,6 +466,11 @@ export function finishPlant(root, worn, illumination) {
         outgoingLight*=mix(1., .70+.26*work+.16*panel, aisleLight.y);
         outgoingLight+=aisleLight.x*(spill*(reflection+diffuseColor.rgb)
           +vec3(.37,.387,.409)*work*max(0.,normWorld.y*.46+normWorld.z*.51)*diffuseColor.rgb);
+        #ifndef USE_ENVMAP
+          // A byte attachment clips channels independently. Keep the hue
+          // of sunlit safety paint when it runs out of headroom.
+          outgoingLight/=max(1.,max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b)));
+        #endif
         #include <opaque_fragment>`);
     };
   });

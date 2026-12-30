@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Group, Scene } from 'three';
+import { Group, Scene, Vector3 } from 'three';
 import { createFlow, createJet, streamRadius } from '../game/jet.mjs';
 import { flightRecorder } from '../game/playback.mjs';
 import { createShift, incident } from '../game/shift.mjs';
@@ -93,7 +93,7 @@ function service() {
   state.lane=44;
   function draw(s,t,dt=1/60) {
     rig.update(s,job,t,dt);
-    calls.update(s,job,t,dt);
+    calls.update(s,job,t,dt,rig.spanner);
     return calls.jet?.stop;
   }
   return {state,draw,scene,job};
@@ -120,6 +120,23 @@ test('the sight float loses flow at the valve, holds on the return stroke and st
   state.step=1;
   assert.equal(level(.5),shut);
   assert.equal(level(.99),shut);
+});
+
+test('the replacement ferrule arrives in the spanner, stays in a paused grip and remains on the union on withdrawal',()=>{
+  const {state,draw,scene,job}=service();
+  state.hero.free=false;
+  Object.assign(state,{step:1,phase:'work',player:job.target,handsOn:true});
+  Object.assign(job,incident(state));
+  const at=mesh=>mesh.getWorldPosition(new Vector3());
+  const tool=scene.getObjectByName('Collar spanner');
+  for(const t of [.07,.11,.16,.32,.58,.74,.86,.956]){
+    state.progress=t;
+    draw(state,t);
+    const part=scene.getObjectByName('Repair collar');
+    assert.ok(part?.visible,'missing ferrule at '+t);
+    if(t<.87)assert.ok(at(tool).distanceTo(at(part))<.001,'detached from spanner');
+    if(t>=.74)assert.ok(at(part).distanceTo(new Vector3(.4,.46,.181))<.001,'pulled back off the pipe');
+  }
 });
 
 test('the live jet strikes a shin, falls as spray, and leaves a mark that travels with that leg',()=>{

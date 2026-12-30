@@ -64,3 +64,28 @@ test('system reduced motion skips travel by default but an explicit choice can a
   assert.equal(await page.isVisible(action('lock')),false);
   await page.waitForSelector(action('next'));
 });
+
+test('dragging the live valve takes over from the timer and finishes without a button hold',async t=>{
+  const page=await phone(t);
+  for(const id of ['#menu','#guided','#practice',action('dispatch'),action('foot'),action('Close valve')])
+    await page.tap(id);
+  const ring=page.locator('#grip');
+  await ring.waitFor({state:'visible',timeout:1000});
+  const cdp=await page.context().newCDPSession(page);
+  const turn=async()=>{
+    const box=await ring.boundingBox();
+    const cx=box.x+box.width/2,cy=box.y+box.height/2,r=box.width*.45;
+    for(let i=0;i<=24;i++) {
+      const a=i*Math.PI/24;
+      await cdp.send('Input.dispatchTouchEvent',{type:i?'touchMove':'touchStart',
+        touchPoints:[{x:cx+r*Math.sin(a),y:cy-r*Math.cos(a)}]});
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+    }
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  };
+  await turn();
+  assert.ok(await page.isVisible(action('drive'))||await page.isVisible(action('Open valve')));
+  if(await ring.isVisible())await turn();
+  await page.waitForSelector(action('Open valve'),{timeout:2000});
+  assert.ok(await page.isVisible(action('Fit seal')));
+});

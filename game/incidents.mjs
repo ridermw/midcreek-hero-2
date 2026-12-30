@@ -9,7 +9,7 @@ import { bank, createRippleReader, createRipples } from './ripples.mjs';
 import { createJet } from './jet.mjs';
 import { jetContacts } from './deflection.mjs';
 import { pumpSpeed, sites } from './cascade.mjs';
-import { valveStroke } from './drive.mjs';
+import { collarStroke, valveStroke } from './drive.mjs';
 import { shoreline } from './spill.mjs';
 
 const tau = Math.PI * 2;
@@ -585,6 +585,8 @@ function coolant(parent, kit) {
   collar.box(yellow,.029,0,.057,.012,.049,.006,.002);
   collar.box(black,.029,0,.061,.012,.007,.002);
   const seal = collar.build(valve, kit.finish, 0, -.17, .181);
+  seal.name='Repair collar';
+  const housing=new THREE.Quaternion();
   const park = parkable(valve, kit.finish);
   // The transparent cover must not be flattened into the parked opaque batch.
   const { geometry, material } = kit.crystal ??= instrumentGlass();
@@ -626,13 +628,22 @@ function coolant(parent, kit) {
       hits=Object.freeze([]);
     }
     const {closed:close}=valveStroke(a);
-    const fit = ramp(.22, .74, b);
+    const {fit,z,angle}=collarStroke(b,alternate);
     wheel.rotation.z = .49 - 4.64*close;
     const head=bar*pumpSpeed(state.plant)**2;
     gauge.rotation.z = pressureAngle(head * (1-close)**2);
-    seal.position.z = .181 + (alternate ? .023 : .122) * (1 - fit);
-    seal.rotation.y = (alternate ? -.59 : 1.2) * (1 - fit);
-    seal.rotation.z = alternate ? -.18*(1-fit) : 0;
+    const carried=!alternate&&b>0&&b<.16&&kit.spanner?.visible;
+    if(carried) {
+      // Bring the replacement in the jaws, then leave it on the union
+      // when the spanner is withdrawn. Never move an installed clamp.
+      valve.worldToLocal(kit.spanner.getWorldPosition(seal.position));
+      kit.spanner.getWorldQuaternion(seal.quaternion);
+      seal.quaternion.premultiply(valve.getWorldQuaternion(housing).invert());
+      seal.rotateY(Math.PI);
+    } else {
+      seal.position.set(0,-.17,z);
+      seal.rotation.set(0,alternate?-.59*(1-fit):angle*(1-ramp(.62,.74,b)),alternate?-.18*(1-fit):0);
+    }
     const pressure = (1-close) * (state.plant?1:1 + .17 * strain) * sqrt(head/2.8);
     float.position.y=-.177+.132*Math.min(1,pressure/1.35);
     const impact=jet.update(t,pressure,state,bay);
@@ -681,7 +692,7 @@ function coolant(parent, kit) {
       spray(kit.drops, x, t, impact, kit.seeds, landing, jet);
     }
     park(archive);
-    seal.visible = !archive && (alternate || b > .18);
+    seal.visible = !archive && (alternate || b>=.16 || !!carried);
   }
   animate.strike=strike;
   return animate;
@@ -846,6 +857,53 @@ function airflow(kit, x, t, spin, heat, after) {
   }
 }
 
+const ratedSpeed = 11;
+
+// The intake's four banks share one linkage. Back pressure kicks the amber
+// faces out into the aisle; suction folds them behind the fixed steel lips.
+function reliefShutters(body, finish) {
+  const hinges = [], pitch = .068;
+  function bank(x, top, width, rows) {
+    body.box(black, x, top-rows*pitch/2, .106, width, rows*pitch, .116);
+    for (let i=0; i<=rows; ++i) {
+      const y = top-pitch*i;
+      if (x===0 || i>0 && i<rows) body.box(enamel, x, y, .18, width, .011, .042);
+      if (i<rows) hinges.push({x,y,width});
+    }
+  }
+  bank(0, .516, .712, 3);
+  bank(0, -.368, .712, 4);
+  for (const dir of [-1,1]) {
+    bank(dir*.33, .312, .052, 10);
+    body.box(nickel, dir*.363, -.062, .134, .014, 1.17, .134);
+    for (const y of [.516,-.64]) body.cylinder(steel, dir*.349, y, .204, .011, .011, 6);
+  }
+  const blade = new Assembly();
+  blade.box(0xff5019, 0, -.032, 0, 1, .058, .007);
+  blade.box(0xffbc27, 0, -.05, .004, 1, .021, .003, 0, 0, 'lens');
+  const mesh = new THREE.InstancedMesh(mergeGeometries(blade.pieces), finish, hinges.length);
+  mesh.name = 'Relief shutters';
+  mesh.receiveShadow = true;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const pose = new THREE.Matrix4();
+  let previous;
+  function update(speed, pressure) {
+    const angle = THREE.MathUtils.lerp(-.74-.12*pressure, tau/4, speed/ratedSpeed);
+    if (angle===previous) return;
+    previous = angle;
+    mesh.visible = speed<ratedSpeed;
+    if (!mesh.visible) return;
+    pose.makeRotationX(angle);
+    for (let i=0; i<hinges.length; ++i) {
+      const {x,y,width} = hinges[i];
+      pose.elements[0] = width;
+      mesh.setMatrixAt(i, pose.setPosition(x,y,.19));
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+  return {mesh,update};
+}
+
 function thermal(parent, kit) {
   const fan = mount(parent, new THREE.Group(), 0, 1.48);
   const body = new Assembly();
@@ -873,9 +931,11 @@ function thermal(parent, kit) {
   body.box(black, 0, -.32, .098, .477, .073, .134, .011);
   body.label('AIR', -.127, -.327, .166, .161, .042);
   body.box(nickel, .115, -.319, .165, .193, .032, .005);
+  const shutters = reliefShutters(body, kit.finish);
   body.build(fan, kit.finish).castShadow = true;
   const status = lamp(fan, kit, .115, -.319, .168, .18, .02);
   const park = parkable(fan, kit.finish);
+  fan.add(shutters.mesh);
   const rotate = impeller(fan, kit.flow.field);
   const filter = film(fan, kit, .51, .51, 0, 0, .216, lint);
   const cartridge = new Assembly();
@@ -897,13 +957,14 @@ function thermal(parent, kit) {
   const residue = film(parent, kit, 1.05, .59, 0, .006, .451, specks, true);
   return ({ state, bay, a, b, t, dt, x, errors, reduced, archive, alternate, pressure, after }) => {
     const clear = ramp(.17, .8, a), spin = ramp(.23, .84, b);
-    const speed = (1 - clear) * (1.54 + 1.12*sin(6*t)) + spin * 11;
+    const speed = (1 - clear) * (1.54 + 1.12*sin(6*t)) + spin * ratedSpeed;
     // The mesh is pooled by fault type; the unwrapped angle belongs to the bay.
     if (!state.replaying) {
       const fans = state.rackFans ??= {};
       fans[bay] = (fans[bay] ?? 0) - dt * speed;
     }
     rotate(state.rackFans?.[bay] ?? 0, reduced ? 0 : speed, spin);
+    shutters.update(speed, pressure);
     // Keep the cartridge under the fingertips until they release the lip.
     drawer.visible = alternate && a<.88;
     drawer.position.y = -.39*clear;
@@ -920,6 +981,50 @@ function thermal(parent, kit) {
       airflow(kit,x,t,spin,1+.46*pressure,after);
       if (!alternate && clear>0) brushDust(kit,state,bay,x,t,a);
     }
+  };
+}
+
+function transferBus(panel, box, finish) {
+  const pivot = .421, reach = .348, seat = .54;
+  const contact = pivot + reach*cos(seat);
+  const lenses = new Assembly();
+  box.box(enamel, 0, .609, .091, .62, .454, .158);
+  box.box(black, 0, .61, .173, .59, .423, .012);
+  box.label('voltage', 0, .654, .18, .155, .224);
+  box.box(rubber, 0, .797, .186, .484, .052, .02);
+  for (const dir of [-1,1]) {
+    const x = dir*reach*sin(seat);
+    box.box(copper, x, .612, .182, .066, .392, .014);
+    box.box(rubber, x, contact, .191, .133, .117, .021);
+    box.box(steel, x, contact, .202, .106, .086, .01);
+    box.cylinder(copper, x, contact, .209, .034, .012, 12);
+    box.cylinder(black, x, contact, .216, .019, .004, 8);
+    box.box(nickel, dir*.264, .609, .183, .046, .293, .016);
+    lenses.box(white, dir*.264, .609, .193, .034, .269, .01, 0, 0, 'lens');
+    for (const y of [.428,.79]) box.cylinder(steel, dir*.264, y, .182, .018, .016, 6);
+  }
+  box.cylinder(nickel, 0, pivot, .198, .068, .048, 16);
+  const arm = new Assembly();
+  arm.box(black, 0, reach/2, 0, .122, reach, .023);
+  arm.box(yellow, 0, reach/2, .013, .107, reach, .007);
+  for (let i=0; i<4; ++i) arm.box(black, 0, .069+.07*i, .018, .102, .034, .004, 0, -.46);
+  arm.cylinder(copper, 0, 0, -.013, .048, .02, 12);
+  arm.cylinder(copper, 0, reach, 0, .055, .048, 12);
+  arm.cylinder(red, 0, reach, .025, .042, .009, 12);
+  for (const y of [0,reach]) arm.cylinder(steel, 0, y, .031, .022, .014, 6);
+  arm.cylinder(rubber, 0, 0, .013, .065, .024, 20);
+  const knife = arm.build(panel, finish, 0, pivot, .239);
+  knife.name = 'Transfer knife';
+
+  lenses.box(white, 0, .797, .198, .466, .038, .007, 0, 0, 'lens');
+  lenses.box(white, .174, .109, .179, .071, .061, .006, 0, 0, 'lens');
+  const feed = lenses.build(panel, new THREE.MeshBasicMaterial({toneMapped:false,map:finish.map}));
+  return (transfer, alternate) => {
+    // Lift clear of the tripped jaw, then seat before the load lamps change.
+    const swing = ramp(.12, .72, transfer);
+    knife.rotation.x = .16*sin(Math.PI*swing);
+    knife.rotation.z = (alternate?-1:1) * THREE.MathUtils.lerp(1.19, -seat, swing);
+    feed.material.color.setHex(transfer < .72 ? bad : good);
   };
 }
 
@@ -951,7 +1056,7 @@ function power(parent, kit) {
   box.box(nickel, .174, .109, .172, .102, .096, .005);
   box.box(black, .174, .109, .174, .093, .087, .008);
   box.label('vent', -.182, -.051, .172, .098, .029);
-  const feed = lamp(panel, kit, .174, .109, .179, .071, .061);
+  const bus = transferBus(panel, box, kit.finish);
   const pilotA=lamp(panel,kit,-.055,.26,.172,.062,.012);
   const pilotB=lamp(panel,kit,.055,.26,.172,.062,.012);
   const lever = new Assembly();
@@ -989,20 +1094,23 @@ function power(parent, kit) {
   const led = new Assembly();
   for (let i=0; i<8; i++) led.box(white, -.219+i*.044, -.156, .194, .03, .014, .006, 0, 0, 'lens');
   const ports = led.build(panel, new THREE.MeshBasicMaterial({color:good, toneMapped:false, map:kit.finish.map}));
-  const park = parkable(panel, kit.finish);
+  // A pooled panel can return with the other jaw seated on a later shift.
+  const parked = [parkable(panel, kit.finish), parkable(panel, kit.finish)];
   const singe = film(panel, kit, .165, .085, -.146, .221, .173, specks);
   return ({ a, b, errors, archive, alternate }) => {
     const transfer = ramp(.31,.62,a);
     pilotA.setHex(alternate ? good : bad);
     pilotB.setHex(alternate ? bad : good);
     handle.rotation.x = (alternate?-1:1) * (-.85 + transfer * 1.76);
-    feed.setHex(transfer < .72 ? bad : good);
+    bus(transfer, alternate);
     button.position.z = .219 - .014 * (ramp(.25,.43,b)-ramp(.52,.67,b));
     button.material.color.setHex(b > .41 ? good : transfer > .72 ? yellow : 0x344351);
     const count = Math.ceil(8 * ramp(.42, .9, b));
     ports.geometry.setDrawRange(0, count * ports.geometry.attributes.position.count / 8);
     singe.material.uniforms.wear.value = errors;
-    park(archive);
+    const side = alternate ? 1 : 0;
+    parked[1-side](false);
+    parked[side](archive);
   };
 }
 
@@ -1154,7 +1262,7 @@ export function createIncidents(scene, reflection, compact, tubes) {
     return pool.some(p=>p.root.visible&&p.animate.strike?.(x,z,amount,tap));
   }
 
-  function update(state, job, time, dt) {
+  function update(state, job, time, dt, spanner) {
     const reduced = !!state.reduced;
     replaying = !!state.replaying;
     const t = reduced ? 1.25 : time;
@@ -1168,6 +1276,7 @@ export function createIncidents(scene, reflection, compact, tubes) {
       kit.contacts=steps(state,delta,reset);
     }
     flow.clock.value = t;
+    kit.spanner=spanner;
     kit.jet=null;
     kit.plume = null;
     const done = state.phase === 'clear' || state.phase === 'done';

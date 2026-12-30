@@ -1,9 +1,10 @@
 import {
-  BufferGeometry, Color, DataTexture, DynamicDrawUsage, Float32BufferAttribute, Group, InstancedMesh,
+  BoxGeometry, BufferGeometry, Color, DataTexture, DynamicDrawUsage, Float32BufferAttribute, Group, InstancedMesh,
   LinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, Vector3,
 } from 'three';
 import { bays } from './hall.mjs';
 import { createDressing } from './dressing.mjs';
+import { liveBays } from './loom.mjs';
 import { fabricate, painted, seeded, stencil } from './fabrication.mjs';
 import { couplers, lampCenters } from './mill.mjs';
 import { gridDown, returnAge, supplyLevel } from './squall.mjs';
@@ -193,6 +194,63 @@ function cabinet(f, x, kind) {
   f.box(latch,.756,.096,.026,.024,.011,key);
 }
 
+// A removable, vented guard over the fixed looms. The access slot stays
+// open to the patch leads, and the end returns stand clear of the hoses.
+export function serviceCovers(group) {
+  const parts=[];
+  for(const bay of bays) {
+    if(liveBays.has(bay))continue;
+    const x=bay*.8+.4,kind=family(bay),{shell,fold,key}=stock[kind];
+    function plate(u,y,z,w,h,d,tint=shell,angle=0) {
+      const matrix=new Matrix4().makeRotationX(angle).scale(new Vector3(w,h,d)).setPosition(x+u,y,z);
+      parts.push({bay,matrix,tint});
+    }
+    for(const side of [-1,1]) {
+      plate(.302*side,1.108,.114,.025,1.818,.127,fold);
+      plate(.274*side,1.108,.18,.084,1.818,.022);
+      plate(.234*side,1.108,.19,.008,1.797,.006,boot);
+    }
+    const slot=kind===1?.69:kind===2?.46:.31;
+    const middle=kind===1?1.24:1.09;
+    for(const side of [-1,1]) {
+      const edge=side>0?2.014:.202,lip=middle+side*slot*.5;
+      const solid=lip+side*.253;
+      plate(0,(edge+solid)*.5,.176,.47,Math.abs(edge-solid),.021);
+      for(let j=0;j<4;j++)plate(0,lip+side*(.037+j*.061),.179,.474,.044,.018,shell,-.48);
+      plate(0,lip,.192,.468,.021,.026,fold);
+    }
+    plate(-.139,1.899,.189,.151,.071,.007,boot);
+    plate(-.171,1.899,.194,.063,.034,.006,key);
+    plate(.169,1.898,.19,.041,.093,.009,key);
+    plate(.278,.96,.196,.05,.23,.024,boot);
+    plate(.278,.971,.216,.027,.144,.023,steel);
+    plate(.278,.881,.213,.024,.02,.012,key);
+  }
+  const skin=new MeshStandardMaterial({roughness:.49,metalness:.16});
+  const covers=new InstancedMesh(new BoxGeometry(),skin,parts.length);
+  covers.receiveShadow=covers.castShadow=true;
+  group.add(covers);
+  const color=new Color();
+  covers.setColorAt(0,color);
+  covers.count=0;
+  let previous;
+  return state=>{
+    const jobs=state.sweep||state.hunt||state.echo||state.phase==='listen'?null:state.jobs;
+    if(previous===jobs)return;
+    previous=jobs;
+    covers.count=0;
+    if(!jobs)return;
+    const open=new Set(jobs.map(([,bay])=>bay));
+    for(const {bay,matrix,tint} of parts)if(!open.has(bay)){
+      covers.setMatrixAt(covers.count,matrix);
+      covers.setColorAt(covers.count++,color.setHex(tint));
+    }
+    covers.instanceMatrix.needsUpdate=true;
+    covers.instanceColor.needsUpdate=true;
+    covers.computeBoundingSphere();
+  };
+}
+
 function wireway(f, left, width) {
   const center = left + width / 2;
   for (const z of [-.998,-.595]) {
@@ -255,7 +313,7 @@ function indicators(group, entries, rand) {
     pixels.setMatrixAt(i, matrix);
     pixels.setColorAt(i, color.setHex(0x62ffe1));
     return {
-      bay, section, address:4*(bay+6+16*Math.max(0,Math.min(6,Math.floor((y-.17)/.267)))),
+      bay, section, y, address:4*(bay+6+16*Math.max(0,Math.min(6,Math.floor((y-.17)/.267)))),
       offset: rand()*20, period: .23+rand()*.91,
       tint: new Color(long ? 0x297fd1 : rand()<.18 ? 0xffaf42 : rand()<.46 ? 0x3595ff : 0x48f59e),
     };
@@ -278,7 +336,7 @@ function indicators(group, entries, rand) {
     const rising=returnAge(state,time);
     const output=state.plant&&supplyLevel(state.plant);
     field.fill(0);
-    lamps.forEach(({bay,offset,period,tint,section,address}, i) => {
+    lamps.forEach(({bay,offset,period,tint,section,y,address}, i) => {
       const id = bay === job.bay;
       const branch = power && Math.abs(bay-job.bay) < 3;
       const booting = fixed && restored < .23 + Math.abs(bay-job.bay)*.085 + offset*.007;
@@ -289,8 +347,11 @@ function indicators(group, entries, rand) {
       if (id && !fixed && !circuit) {
         if (!rail && (power || suppressed)) level = .01;
         if (rail) {
-          color.setHex(state.step ? 0xffae32 : 0xff3221);
-          level = 2.4 + .48*Math.sin(5*t);
+          const water=job.type==='coolant';
+          const signal=water?0x09d8dc:power?0x638dff:job.type==='thermal'?0xff5114:0xff1c0a;
+          color.setHex(state.step ? 0xffae32 : signal);
+          // Sequence the three lenses down the wet line and up a hot bank.
+          level=state.reduced?1.8:1.6+1.17*Math.sin(5*t+(water?1:-1)*y*3.64);
         }
       }
       if (id && fixed && !booting && restored < 1.4) {
@@ -390,6 +451,7 @@ export function rackRow(group, worn, compact, inserts) {
   for (const sheet of sheets) sheet.mount();
   const updatePatches = dressing.finish();
   ageJackets(looms);
+  const covers=serviceCovers(group);
   const lamps = indicators(group,leds,seeded(450));
   return {
     light:lamps.light,
@@ -398,6 +460,7 @@ export function rackRow(group, worn, compact, inserts) {
       const {plant,storm,grid}=state;
       this.returnPower=plant?supplyLevel(plant):storm?storm.power:grid?grid.banks/3:1;
       updatePatches(state.sweep||state.phase==='listen'?null:state.jobs);
+      covers(state);
       lamps.update(state,job,time,restored,circuit);
     },
   };

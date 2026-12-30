@@ -495,7 +495,7 @@ button.primary:hover:enabled { background-color: #ffdc80; }
 #grip {
   --band: #ffcd57;
   position: absolute; pointer-events: none; transform: translate(-50%,-50%);
-  width: clamp(68px, 11vmin, 124px); aspect-ratio: 1;
+  width: clamp(68px, var(--diameter,11vmin), min(32vmin,172px)); aspect-ratio: 1;
   filter: drop-shadow(0 1px 2px #051b2caa);
 }
 #grip i, #grip b {
@@ -503,6 +503,13 @@ button.primary:hover:enabled { background-color: #ffdc80; }
   mask: radial-gradient(closest-side, transparent 90%, black 92% 98%, transparent 100%);
 }
 #grip i { background: conic-gradient(var(--band) var(--turn,0deg), #f7fcff61 0); }
+#grip.offered i { mask: radial-gradient(closest-side, transparent 94%, black 96% 98%, transparent 100%); }
+#grip.offered b { display: none; }
+#grip.key::before {
+  content: ""; position: absolute; top: 50%; left: 50%; width: 50%; height: 7px;
+  border-right: 10px solid var(--band); transform-origin: 0 50%;
+  transform: translateY(-50%) rotate(var(--lever));
+}
 #grip b {
   inset: -7px; transform: scale(var(--give,1));
   background: conic-gradient(transparent var(--start), var(--mint) 0 var(--end), transparent 0);
@@ -680,6 +687,17 @@ button.primary:hover:enabled { background-color: #ffdc80; }
   .onboard:not(.instruments) #dispatch { padding: 9px 9px 9px 16px; gap: 17px; }
   .onboard:not(.instruments) #actions button { min-height: 50px; padding: 8px 12px; }
   .onboard:not(.instruments) #actions svg { width: 19px; margin-bottom: 3px; }
+}
+@media (min-width: 1001px) and (min-height: 541px) and (pointer: fine) {
+  .tending:not(.instruments) #dispatch { right: auto; }
+}
+@media (max-height: 540px) and (min-width: 571px) {
+  .tending:not(.instruments):not(.cascade) #tools { left: var(--left); transform: none; }
+  .tending:not(.instruments) #dispatch { gap: 8px; padding: 5px 6px 5px 10px; }
+  .tending #dispatch:has(#meter:not([hidden])) { width: min(578px,calc(100% - var(--left) - var(--right))); }
+  .tending #dispatch:has(#meter:not([hidden])) #message strong { display: inline; margin-right: .5em; }
+  .tending #dispatch:has(#meter:not([hidden])) #message small { display: inline; }
+  .tending #meter { margin: 5px 0 2px; }
 }
 @media (max-width: 1080px) {
   .onboard #tools span { display: none; }

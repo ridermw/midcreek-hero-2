@@ -7,6 +7,8 @@ const mint = '#55bdbd', blue = '#498dc1', amber = '#f1ae3e', copper = '#bc6749';
 const width = 336, height = 912, top = 48, pitch = 68;
 const jackets=[0xdf983a,0x398fab];
 const doors=['PSU  A+B','LEAF  48','AIR  RTN','FABRIC'];
+// A shallow service door fits in the unused strip alongside the chiller coil.
+const shutter=[270,12,60,240];
 
 // The far side of the aisle needs relief at grazing angles, but not a
 // mesh per socket. Press reusable doors and inserts.
@@ -244,16 +246,19 @@ function indicators() {
       }
       c.translate(width,0);
     }
+    c.translate(shutter[0],shutter[1]);
+    pilot(42,24,'#49ebca',8);
+    pilot(42,32,'#2f98ff',7);
   });
 }
 
 // The observation panels are sealed parts of the existing cabinets. Intersect
 // an eye ray with a second row behind the sheet, never opening the baked hull.
 // The same rays work from below the floor in the reflected camera.
-function sightGlass(fronts,glow,worn,power) {
+function sightGlass(fronts,glow,worn,power,shutterUV) {
   const varyings='varying vec3 ray, site; varying vec2 halfPane;';
   return new ShaderMaterial({
-    uniforms:{fronts:{value:fronts},glow:{value:glow},worn:{value:worn},power},
+    uniforms:{fronts:{value:fronts},glow:{value:glow},worn:{value:worn},shutterUV:{value:shutterUV},power},
     vertexShader:varyings+`
       void main() {
         mat4 pane=modelMatrix*instanceMatrix;
@@ -266,6 +271,7 @@ function sightGlass(fronts,glow,worn,power) {
       }`,
     fragmentShader:varyings+`
       uniform sampler2D fronts, glow, worn;
+      uniform vec4 shutterUV;
       uniform float power;
       vec3 brace(vec3 colour,float at,vec2 slope,vec3 hit) {
         vec2 q=vec2(site.x,site.z)+slope*at;
@@ -288,13 +294,19 @@ function sightGlass(fronts,glow,worn,power) {
         float slot=side?p.z/.8:round(2.5*halfPane.x)*(.5+.5*p.x/halfPane.x);
         float bank=mod(floor(slot)+(side?(p.x>0.?3.:0.):2.),7.);
         float door=bank<2.?3.:mod(bank-2.,4.);
+        bool shut=bank==0.||bank==2.||bank==5.;
         float column=side&&p.x>0.?-slot:slot;
-        float u=fract(column);
+        vec2 local=vec2(.8*(fract(column)-.5),p.y-1.155);
+        vec2 opening=vec2(.65,2.04);
+        vec4 card=shut?shutterUV:vec4((door+.005)/${doors.length+1}.,.003,.99/${doors.length+1}.,.994);
         // Derivatives of the continuous column keep the last few doors
         // mip-filtered without sampling a whole atlas across a tile seam.
-        vec2 coord=vec2(column/${doors.length+1}.,p.y/2.31);
+        vec2 coord=vec2(.8*column,p.y);
         vec2 dx=dFdx(coord),dy=dFdy(coord);
-        vec2 tile=vec2((door+.005+u*.99)/${doors.length+1}.,clamp(coord.y,.003,.997));
+        vec2 tile=card.xy+card.zw*clamp(.5+local/opening,0.,1.);
+        float aa=clamp(.5*(abs(dx.x)+abs(dy.x)),.003,.052);
+        dx*=card.zw/opening;
+        dy*=card.zw/opening;
         vec2 floorDx=dFdx(p.xz),floorDy=dFdy(p.xz);
         vec2 footprint=max(vec2(.004),abs(floorDx)+abs(floorDy));
         float marks=texture2D(worn,site.xy*.46).r;
@@ -312,20 +324,31 @@ function sightGlass(fronts,glow,worn,power) {
           } else {
             float spill=exp(-2.6*edge)*(.48+.36*cos(7.854*p.z)+.16*cos(2.94*p.z));
             float grime=textureGrad(worn,p.xz*.26,floorDx*.26,floorDy*.26).r;
-            colour=vec3(.09,.125,.158)*(1.-.54*max(joint.x,joint.y))*(.81+.38*grime);
+            float stripe=(1.-smoothstep(.023,.033+footprint.x,abs(edge-.18)))*min(1.,.06/footprint.x);
+            colour=mix(vec3(.32,.396,.44),vec3(1.,.54,.032),stripe);
+            colour*=(1.-.54*max(joint.x,joint.y))*(.81+.38*grime)*(.35+.65*power);
             colour+=spill*vec3(.052,.275,1.12)*power;
             colour*=smoothstep(0.,.23,min(edge,depth-p.z));
           }
         } else {
           vec3 face=textureGrad(fronts,tile,dx,dy).rgb;
           vec3 leds=textureGrad(glow,tile,dx,dy).rgb;
-          float rail=1.-smoothstep(.014,.051,abs(u-.062));
-          float wash=.42+.58*smoothstep(.0,.22,min(u,1.-u));
-          colour=face*vec3(.54,.74,1.08)*wash+leds*vec3(.7,1.63,2.4)*power;
-          colour+=rail*vec3(.072,.149,.42)*power;
-          colour*=smoothstep(.01,.26,p.y)*(1.-smoothstep(2.06,2.41,p.y));
+          // The same 800 mm frame as the physical bays. The folded return
+          // shades the insert while the flat of the stile catches the tubes.
+          vec2 jamb=.5*opening-abs(local);
+          float lip=min(jamb.x,jamb.y);
+          vec3 key=(side?p.x<0.:slot<2.)?vec3(.015,.56,.48):vec3(1.,.5,.035);
+          vec3 frame=mix(vec3(.84,.91,.94),vec3(.19,.32,.37),smoothstep(-.034,-.013,lip));
+          frame*=1.-.8*smoothstep(.385-aa,.4+aa,abs(local.x));
+          if(p.y<.104||(p.y>2.19&&local.x<-.29))frame=key;
+          float wash=.55+.45*smoothstep(0.,.09,lip);
+          colour=mix(frame,face*wash,smoothstep(-aa,aa,lip));
+          colour*=vec3(.87,.97,1.07)*(.28+.72*power)*(.72+.28*smoothstep(.09,1.85,p.y));
+          colour+=leds*vec3(.7,1.63,2.4)*power;
+          float rail=1.-smoothstep(.008,.035,abs(local.x+.295));
+          if(!shut)colour+=rail*vec3(.04,.19,.48)*power*smoothstep(.0,.04,jamb.y);
+          colour*=smoothstep(.01,.09,p.y)*(1.-smoothstep(2.26,2.37,p.y));
           colour*=.57+.43*smoothstep(.0,.51,side?depth-p.z:halfPane.x-abs(p.x));
-          if(!side)colour*=.61;
         }
         if(!east)colour.gb=mix(colour.gb,colour.bg,.39);
         vec2 slope=ray.xy/max(.003,ray.z);
@@ -333,7 +356,7 @@ function sightGlass(fronts,glow,worn,power) {
         colour=brace(colour,2.4,slope,p);
         vec2 border=halfPane-abs(site.xy);
         float shade=smoothstep(0.,.11,min(border.x,border.y));
-        colour*=(.29+.71*shade)*(.55+.45*smoothstep(.0,.88,p.z))*(1.-.5*p.z/depth);
+        colour*=(.29+.71*shade)*(.55+.45*smoothstep(.0,.88,p.z))*(1.-.31*p.z/depth);
         vec3 dir=normalize(ray);
         float sheen=pow(1.-max(.0,dir.z),3.);
         float skim=smoothstep(.04,.47,dir.y);
@@ -371,6 +394,23 @@ export function returnPanels(worn=null) {
     shade.addColorStop(0,'#02070a00');
     shade.addColorStop(1,'#02070ae6');
     rect(0,0,256,256,shade);
+    tile('shutter',margin+shutter[0],shutter[1],shutter[2],shutter[3]);
+    rect(0,0,60,240,slate);
+    rect(2,2,56,236,'#a0b4bc');
+    rect(3,3,54,233,'#f3f5ee');
+    rect(4,4,52,231,'#e6efee');
+    rect(8,17,12,40,steel);
+    for(let k=0;k<13;k++) {
+      rect(9,18+k*3,10,2,ink);
+      rect(9,20+k*3,10,1,paper);
+    }
+    rect(35,19,14,18,ink);
+    for(const y of [24,32])rect(38,y-2,8,4,slate);
+    rect(46,110,7,30,steel);
+    rect(47,111,5,28,ink);
+    rect(49,114,2,20,slate);
+    rect(48,135,3,2,amber);
+    for(const x of [5,53])for(const y of [6,232])rect(x,y,2,2,slate);
     tile('rating',margin+8,272,152,50);
     rect(0,0,152,50,ink);
     stamp(4,4,144,21,'CDU  /  EC',paper);
@@ -425,7 +465,7 @@ export function returnPanels(worn=null) {
     faces.length=0;
   }
   const power={value:1};
-  return {face,mount,glass:sightGlass(map,glow,worn,power),feed(value){
+  return {face,mount,glass:sightGlass(map,glow,worn,power,tiles.get('shutter')),feed(value){
     power.value=value;
     material.emissiveIntensity=1.72*value;
   }};

@@ -9,6 +9,7 @@ import { overview } from './world.mjs';
 import { incident, createShift, routes } from './shift.mjs';
 import { createLens, inAisle } from './lens.mjs';
 import { objective, operatorPosition } from './hero.mjs';
+import { valveStroke } from './drive.mjs';
 import { aisleMap } from './aisle-map.mjs';
 import { safetyMarks } from './safety-marks.mjs';
 import { echoField } from './echo-field.mjs';
@@ -65,7 +66,7 @@ function luminaires(scene, compact, illumination) {
     ticks.setColorAt(n,color);
   }
   scene.add(ticks);
-  const colors={coolant:0x65e2ff,power:0xffad42,thermal:0xff5623,fire:0xff7a22};
+  const colors={coolant:0x2efbe1,power:0x72a0ff,thermal:0xff4b19,fire:0xff7a22};
   const height={coolant:.51,power:1.16,thermal:1.47,fire:.99};
   return (state,job,time,dt,restored,scan,circuit,camera,helmet)=>{
     const {phase,step,shock,storm}=state;
@@ -115,8 +116,9 @@ function luminaires(scene, compact, illumination) {
     fault.color.setHex(colors[job.type]);
     if(state.precision&&!fire)fault.color.setHex(0x7effc7);
     const progress=phase==='work'?state.progress:0;
+    const flow=job.type==='coolant'&&!step?1-valveStroke(progress).closed:0;
     const strength=fire ? 14.1*fireOutput(step?1:progress,step?progress:0,state.pressure,state.reduced?1.25:time).flux :
-      (job.type==='coolant'?.38:job.type==='power'?.47:.82)*(.9+.12*Math.sin(time*4))*
+      (job.type==='coolant'?.14+.49*flow:job.type==='power'?.67:1.14)*(.9+.12*Math.sin(time*4))*
       (step?.53:1)*(1+state.pressure*.66);
     fault.intensity=fire&&boot?0:(on*strength+shock*.45)*(usesVisor(state)&&!fire?.109:1);
     bridge.position.set(x,1.41,.8);
@@ -508,7 +510,7 @@ export async function createStage(canvas,map,marker,context) {
     indirect(illumination.value.x,state);
     if(!circuit&&!search) {
       tracks.update(state,job,time,dt,calls.splashAt);
-      calls.update(state,job,time,dt);
+      calls.update(state,job,time,dt,state.partner?lead.spanner:crew.spanner);
     }
     path(state,job);
     limits(state,job,time);
@@ -552,10 +554,20 @@ export async function createStage(canvas,map,marker,context) {
   let tip;
   const fallback=new Vector3();
   function contact(state,job) {
-    // Track the working end, not the camera target. A brush sweeps across a fixed grille.
-    const pin=tip && job.solution!=='Clear vent' ? tip : controlPoint(fallback,state,job);
-    const point=lens.project(pin.x,pin.y,pin.z);
-    if(Math.abs(point[2])<=1&&point[0]>=0&&point[0]<=canvas.clientWidth&&point[1]>=0&&point[1]<=canvas.clientHeight)return point;
+    // A turning grip pivots on the fixed hub, not the travelling socket.
+    const valve=job.action==='Close valve';
+    const fixed=job.type==='coolant'||job.solution==='Clear vent';
+    const pin=tip&&!fixed?tip:controlPoint(fallback,state,job);
+    if(valve)pin.z=.241;
+    const [x,y,depth]=lens.project(pin.x,pin.y,pin.z);
+    if(Math.abs(depth)>1||x<0||x>canvas.clientWidth||y<0||y>canvas.clientHeight)return;
+    if(!valve)return {x,y};
+    const [u,v]=lens.project(pin.x,pin.y+.125,pin.z);
+    const diameter=2*Math.hypot(u-x,v-y)+19;
+    if(!crew.valveKey.visible||state.progress<.16||state.progress>.87)return {x,y,diameter};
+    const end=crew.valveKey.localToWorld(fallback.set(-.168,0,-.092));
+    const [a,b]=lens.project(end.x,end.y,end.z);
+    return {x,y,diameter,lever:Math.atan2(b-y,a-x)};
   }
   return {
     draw, resize, pickRack, contact, ripple, orbit:lens.orbit, home:lens.home,tug:looms.tug,resetMarker:alarm.reset,

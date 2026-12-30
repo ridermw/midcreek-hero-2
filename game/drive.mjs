@@ -11,6 +11,14 @@ export function valveStroke(travel) {
   return {angle:.58*arc,closed,effort:Math.sin(phase*2*Math.PI)};
 }
 
+export function collarStroke(travel,alternate) {
+  const u=Math.min(1,Math.max(0,(travel-.22)/.52));
+  const fit=u*u*(3-2*u);
+  const z=.181+(alternate?.023:.122)*(1-fit);
+  const angle=(.41-.145*fit)*Math.sin(travel*Math.PI*6);
+  return {fit,z,angle};
+}
+
 // Label, gesture, held gearing, travel per radian or short screen side,
 // response (/s), and the breakpoints of the actual mechanism.
 const operations={
@@ -27,10 +35,11 @@ const operations={
   'Suppress':     ['Press',  'press', .88,3,    23,[.27,.44]],
 };
 
-export function driveFor(job) {
+export function driveFor(job,travel=0) {
   const [label,kind,speed,gain,drag,notches]=operations[job.solution]??operations[job.action];
   return {label,kind,speed,gain,drag,notches,held:false,finish:false,
-    velocity:0,travel:0,effort:0,shaft:seat,load:0,detent:0};
+    velocity:0,travel,effort:0,shaft:Math.max(seat,travel),load:0,
+    detent:notches.filter(stop=>stop<=travel).length};
 }
 
 // Motor and hand turn the same shaft. A drag supplies a finite displacement,
@@ -62,7 +71,9 @@ export function driveStep(drive,dt) {
     const compression=next ? Math.max(0,1-(next-shaft)/span) : 0;
     drive.load=Math.max(drive.load*Math.exp(-18*d),motor+hand ? compression : 0);
     const target=shaft-span*compression*(.45+.26*compression);
-    const gap=target-drive.travel;
+    // A hand taking over mid-stroke loads the spring from the current
+    // position. Compression must never back out a seated tooth.
+    const gap=Math.max(0,target-drive.travel);
     const movement=gap<1e-6 ? gap : gap*(1-Math.exp(-drive.drag*d));
     drive.travel+=movement;
     if(drive.travel>=stop-1e-6)drive.travel=stop;
