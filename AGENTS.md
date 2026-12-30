@@ -29,6 +29,25 @@ Read the relevant implementation before changing it. Reuse existing systems wher
 - Keep build and asset-production workflows reproducible.
 - Do not bundle raw concept artwork as a substitute for rendering the game.
 
+## Assets
+
+External models, animation, textures, music, voice and sound effects are allowed by default. Before building one by hand, look for something usable in the owner's other projects, installed tools and free libraries. Do not add a "no external assets" rule to plans or subagent prompts.
+
+Do not use an asset if:
+
+- it has no license, or its origin is unknown
+- its license forbids modified versions (ND) or commercial use (NC)
+- its terms forbid shipping it in the game or storing the file in this public repository
+
+Work the owner has already used in earlier projects is approved, including the rigged technicians and their animation clips.
+
+Every asset, whether found, generated or built by hand, must:
+
+- have its source, license and any required credit recorded in the repository
+- match the Cel Shift art style
+- stay within the game's download-size and frame-time limits, and work in the offline build
+- beat what it replaces in a side-by-side comparison
+
 ## Development
 
 - `npm ci` — install dependencies.
