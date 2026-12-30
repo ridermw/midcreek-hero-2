@@ -1016,7 +1016,7 @@ export function createScene(ctx,output=ctx.destination) {
     onGrid=active;
     for (const channel of [spill,runoff,flame,stall,tyres,contact]) set(channel.gain,0,.01);
     lastGridEvent=nextMix=0;
-    previousFault=previousBeat=restoredAt=undefined;
+    previousFault=previousBeat=previousWork=restoredAt=undefined;
     pushing=false;
     stopWheels();
     effort=nextBreath=breathEnd=0;
@@ -1172,6 +1172,14 @@ export function createScene(ctx,output=ctx.destination) {
     }
   }
 
+  let previousWork;
+  function rememberWork(state) {
+    previousWork??={};
+    previousWork.index=state.index;
+    previousWork.step=state.step;
+    previousWork.progress=state.progress??0;
+    previousWork.ratchet=state.ratchet;
+  }
   function crossContacts(job,marks,from,to,remote,ratchet) {
     let delay=0;
     for (let i=0;i<marks.length;i++) if (from<marks[i] && to>=marks[i]) {
@@ -1213,7 +1221,7 @@ export function createScene(ctx,output=ctx.destination) {
     }
     const travel=p.progress-a.progress;
     if(forward&&p.phase==='work')freewheel(a.ratchet,p.ratchet,lead.tools);
-    if(forward&&p.phase==='work'&&travel>0&&travel<.24) {
+    if(forward&&p.phase==='work'&&travel>0) {
       const task={solution:p.step?'Fit seal':'Close valve',alternate:state.alternate[0]};
       const marks=contacts[task.solution];
       crossContacts(task,marks,a.progress,p.progress,lead.tools,p.ratchet);
@@ -1318,7 +1326,7 @@ export function createScene(ctx,output=ctx.destination) {
         break;
       case 'work':
         fabric();
-        previousProgress=0;
+        rememberWork(state);
         if (state.reduced) for (let i=0;i<3;i++) tool(job,i,.02+.1*i,true);
         break;
       case 'scan':
@@ -1371,7 +1379,7 @@ export function createScene(ctx,output=ctx.destination) {
 
   const serviceRooms=[[.09,1750],[.92,5900],[.56,3750]];
   let nextDetail=0, nextMix=0, previousTime=0, lastSoak, nextSoak=0, lastGlass;
-  let previousFault, previousBeat, previousTurn=0, previousProgress, previousKey, pushing=false, lastDrip, previousWalker;
+  let previousFault, previousBeat, previousTurn=0, pushing=false, lastDrip, previousWalker;
   function update(state,job,time,dt) {
     const {phase,step,cycle=0,progress=0}=state;
     selectMode(state);
@@ -1426,7 +1434,7 @@ export function createScene(ctx,output=ctx.destination) {
     const weight=(state.patrol ? !state.ponytail : state.ponytail) ? 1.04 : .93;
     if (time<previousTime) {
       nextSoak=nextDetail=effort=breathEnd=nextBreath=nextMix=0;
-      previousKey=previousBeat=previousProgress=undefined;
+      previousWork=previousBeat=undefined;
       sole.fill(0);
     }
     if (walker!==previousWalker) {
@@ -1460,13 +1468,15 @@ export function createScene(ctx,output=ctx.destination) {
       }
     }else if(!coupled&&type&&time>=nextDetail)nextDetail=time+detail(type,step);
     const working=phase==='work' && !state.reduced;
-    const delta=progress-(previousProgress??progress);
-    const travel=working && running && delta<.24 ? clamp(delta/dt,0,2.1) : 0;
+    // One pointer sample can cross several teeth. Only compare consecutive frames of the same operation.
+    const continuing=working && running && previousWork && state.index===previousWork.index && step===previousWork.step;
+    const travel=continuing ? clamp((progress-previousWork.progress)/dt,0,2.1) : 0;
     const marks=working && contacts[job.solution];
-    if (working&&running)freewheel(previousKey,state.ratchet,rack);
-    previousKey=working?state.ratchet:null;
-    if (marks && travel>0) crossContacts(job,marks,previousProgress,progress,null,state.ratchet);
+    if (continuing) freewheel(previousWork.ratchet,state.ratchet,rack);
+    if (marks && travel>0) crossContacts(job,marks,previousWork.progress,progress,null,state.ratchet);
     friction(job,progress,travel,marks,contact,state.ratchet);
+    if (working) rememberWork(state);
+    else previousWork=undefined;
 
     // Match rig.walkFoot's .26 cycle offset. Compensate for the fraction
     // of the frame since heel contact when placing toe and fabric sounds.
@@ -1481,7 +1491,6 @@ export function createScene(ctx,output=ctx.destination) {
     const load=hero ? pace*(hero.pushing ? 1 : .84) : .51+.49*pace;
     const exertion=walking ? load : .91*ramp(.025,.33,travel);
     effort+=(exertion-effort)*(1-Math.exp(-dt*(exertion>effort ? 3.2 : .53)));
-    previousProgress=progress;
     if (state.station==null) breathe(time,weight);
     const foot=Math.floor(beat);
     if (walking && dt>0 && advance>0 && advance<1 && foot>Math.floor(previousBeat)) {
@@ -1651,7 +1660,7 @@ export function createScene(ctx,output=ctx.destination) {
       set(spill.gain,0,.009);
       set(runoff.gain,0,.009);
       frontTime=undefined;
-      lastGlass=lastSoak=lastDrip=previousKey=previousProgress=undefined;
+      lastGlass=lastSoak=lastDrip=previousWork=undefined;
       nextSoak=0;
       leaveLead();
       // The menu can resume into Hunt. Keep the previous rack quiet until
@@ -1689,7 +1698,7 @@ export function createScene(ctx,output=ctx.destination) {
     }
     local.gain.cancelScheduledValues(ctx.currentTime);
     local.gain.setValueAtTime(coupled?0:1,ctx.currentTime);
-    lastGlass=lastSoak=lastDrip=previousKey=previousBeat=previousProgress=previousFault=undefined;
+    lastGlass=lastSoak=lastDrip=previousWork=previousBeat=previousFault=undefined;
     nextSoak=nextMix=effort=breathEnd=nextBreath=0;
     sole.fill(0);
   }

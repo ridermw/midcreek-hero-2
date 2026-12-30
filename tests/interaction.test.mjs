@@ -75,6 +75,32 @@ test('clockwise touch turns the valve through the same angle; stopping and windi
   }
 });
 
+test('a valve key at its stop can only drive through the arc recovered on return',()=>{
+  for(const travel of [.24,.4,.56])for(const samples of [1,16]){
+    const key=driveFor({solution:'Close valve'},travel),grip={};
+    function turn(radians){
+      for(let i=0;i<samples;i++){
+        dragStroke(key,grip,0,0,radians/samples);
+        driveStep(key,1/60);
+      }
+      return valveStroke(key.travel,key.ratchet);
+    }
+    const start=valveStroke(travel),blocked=turn(.4);
+    assert.equal(blocked.angle,start.angle);
+    assert.equal(blocked.closed,start.closed);
+    assert.equal(key.travel,travel);
+    const back=turn(-.2);
+    assert.ok(back.angle<start.angle);
+    assert.equal(back.closed,start.closed);
+    assert.equal(key.travel,travel);
+    const caught=turn(.4);
+    assert.equal(caught.angle,start.angle);
+    assert.ok(Math.abs((caught.closed-start.closed)*4.64-.2)<1e-6);
+    assert.ok(key.travel>travel);
+    assert.equal(turn(.4).closed,caught.closed);
+  }
+});
+
 test('taking a key on the motor return cannot open the valve or double-count the tooth',()=>{
   for(const t of [.17,.22,.26,.31,.43,.595,.7]) {
     const key=driveFor({solution:'Close valve'},t);

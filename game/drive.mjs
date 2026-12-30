@@ -27,8 +27,9 @@ export function valveStroke(travel,ratchet) {
 // its throw; on the return only the key and the two gloves move.
 function turnValve(drive,radians) {
   const prior=valveStroke(drive.travel,drive.ratchet);
-  const angle=Math.max(-.58,Math.min(.58,prior.angle+radians/4));
-  const closed=Math.min(1,prior.closed+Math.max(0,radians)/valveSweep);
+  const gear=4;
+  const angle=Math.max(-.58,Math.min(.58,prior.angle+radians/gear));
+  const closed=Math.min(1,prior.closed+Math.max(0,angle-prior.angle)*gear/valveSweep);
   let travel=drive.travel,from=prior.closed;
   for(let i=Math.floor(from*valveStops.length);i<valveStops.length&&from<closed;i++){
     const tooth=(i+1)/valveStops.length;

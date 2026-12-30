@@ -5,7 +5,7 @@ import { reelMix } from '../game/reel.mjs';
 import { advanceRelay } from '../game/relay.mjs';
 import { createCascade, startRun, selectSite } from '../game/cascade.mjs';
 import { createShift, incident } from '../game/shift.mjs';
-import { driveFor, driveStep, valveStops } from '../game/drive.mjs';
+import { dragStroke, driveFor, driveStep, valveStops } from '../game/drive.mjs';
 import { createFlow } from '../game/jet.mjs';
 import { cutAt, returnAt } from '../game/squall.mjs';
 
@@ -187,7 +187,7 @@ test('only forward valve and collar contacts sound, never event changes, holds, 
   assert.ok(work(.19).length);
   assert.equal(work(.19).length,0);
   assert.ok(work(.33).some(s=>!s.buffer&&s.frequency.target==null),'a frame spanning both strokes still loads the stem');
-  assert.equal(work(.9).length,0);
+  assert.equal(work(.9,0,{t:1,clock:1}).length,0);
   assert.equal(work(.21,1).length,0);
   const collar=work(.23,1);
   assert.ok(collar.length&&collar.every(s=>panOf(s)<0));
@@ -217,6 +217,49 @@ test('pause, mute and shift changes cannot replay a missed collar strike',()=>{
     assert.equal(rejoin(action,.75),rejoin(action,.73),action);
 });
 
+// A clack has a fixed metal mode; drops sweep up in pitch.
+const metal=n=>!n.buffer&&n.frequency.target==null;
+
+for(const channel of ['live','Relay']) test(`one manual half-turn loads both valve teeth without a return (${channel})`,()=>{
+  const {render,frame}=studio(), s=createShift(), drive=driveFor(incident(s),.16);
+  function sample() {
+    const pose={phase:'work',progress:driveStep(drive,.01),ratchet:drive.ratchet};
+    return channel==='Relay'?frame(pose):render(Object.assign(s,pose),.01);
+  }
+  sample();
+  dragStroke(drive,{},0,0,Math.PI);
+  const sounds=sample(), rings=sounds.filter(metal);
+  assert.equal(rings.length,2);
+  assert.ok(rings[0].frequency.value>rings[1].frequency.value);
+  assert.ok(!sounds.some(n=>n.out.frequency?.target>n.out.frequency?.value),'no rising pawl click');
+  assert.equal(sample().length,0,'parked grip');
+});
+
+test('live tool contacts do not carry over a seek, freeze, mute or change of operation',()=>{
+  const {render,scene,ctx}=studio(), s=createShift();
+  function rings(progress) {
+    s.progress=progress;
+    return render(s,.01).filter(metal).length;
+  }
+  s.phase='work';
+  rings(.16);
+  ctx.currentTime+=.5;
+  assert.equal(rings(.51),0,'seek');
+  s.frozen=true;
+  assert.equal(rings(.59),0,'frozen');
+  s.frozen=false;
+  assert.equal(rings(.59),0,'resume');
+  scene.gate(false,true);
+  scene.gate(true);
+  assert.equal(rings(.73),0,'mute');
+  s.step=1;
+  assert.equal(rings(.75),0,'new tool');
+  s.phase='repair';
+  rings(0);
+  s.phase='work';
+  assert.equal(rings(.75),0,'entering work mid-stroke');
+});
+
 test('a held valve rings at each visible tooth, never at shaft wind-up or while parked',()=>{
   const {render}=studio(), s=createShift(), drive=driveFor(incident(s));
   s.phase='work';
@@ -225,8 +268,7 @@ test('a held valve rings at each visible tooth, never at shaft wind-up or while 
     const detent=drive.detent, before=s.progress;
     s.progress=driveStep(drive,.02);
     const sounds=render(s,.02,drive.detent!==detent?'detent':null);
-    // A clack has a fixed metal mode; drops sweep up in pitch.
-    const rings=sounds.filter(n=>!n.buffer&&n.frequency.target==null);
+    const rings=sounds.filter(metal);
     assert.equal(rings.length,valveStops.filter(m=>before<m&&s.progress>=m).length);
   }
   assert.ok(s.progress>valveStops.at(-1));
