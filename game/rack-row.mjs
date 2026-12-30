@@ -1,15 +1,17 @@
 import {
-  BoxGeometry, Color, DataTexture, DynamicDrawUsage, InstancedMesh, LinearFilter, Matrix4, MeshBasicMaterial,
-  MeshStandardMaterial, Quaternion, Vector3,
+  BufferGeometry, Color, DataTexture, DynamicDrawUsage, Float32BufferAttribute, Group, InstancedMesh,
+  LinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, Vector3,
 } from 'three';
 import { bays } from './hall.mjs';
 import { createDressing } from './dressing.mjs';
 import { fabricate, painted, seeded, stencil } from './fabrication.mjs';
+import { couplers, lampCenters } from './mill.mjs';
+import { gridDown, returnAge, supplyLevel } from './squall.mjs';
 
-const U = .04445;
+const crown = 2.04345;
 const steel = 0xaab2b5;
 const boot = 0x141e26;
-const sheath = 0x17232b;
+const sheath = 0x1c2930;
 const onFloor = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
 
 function family(bay) {
@@ -39,17 +41,99 @@ function bayNumbers() {
   return new MeshStandardMaterial({map:plate, alphaTest:.5, roughness:.44, emissive:0x35434a, emissiveMap:plate});
 }
 
+// One folded sheet per family. Coordinates on the stamp are millimetres
+// from top left; the gaps reveal the dark liner, not a printed black line.
+function trays(group, material, kind) {
+  const pitch = 88.9, height = pitch*21;
+  const position = [], uv = [], color = [], indices = [];
+  const random = seeded(410 + kind);
+  const lamps = lampCenters(kind);
+  function fit(x, bay, leds) {
+    const left = x - .3135;
+    function strip(a, b, top, bottom, z0, z1, tone, offset = 0) {
+      const n = position.length / 3;
+      for (const [t,z] of [[top,z0],[bottom,z1]]) {
+        for (const s of [a,b]) {
+          position.push(left + s*.001, crown - t*.001, z);
+          uv.push(s/627, 1-(t+offset)/height);
+          color.push(tone, tone, tone);
+        }
+      }
+      indices.push(n,n+2,n+1, n+1,n+2,n+3);
+    }
+    for (const a of [0,601]) strip(a,a+26,0,height,.014,.014,1);
+    // Keep the original bottom-up lamp order for the seeded blink pattern.
+    for (let i = 20; i >= 0; i--) {
+      const y = i*pitch;
+      const depth = .008 + random()*.003;
+      const tone = .87 + random()*.31;
+      const lip = depth - .0006 - random()*.0012;
+      strip(27,600,y+1,y+4,-.008,lip,.36);
+      strip(27,600,y+4,y+7,lip,depth,tone);
+      if (kind === 0) {
+        // Swap compute cassettes without moving U marks or serial numbers.
+        const offset = (Math.floor(random()*21) - i)*pitch;
+        strip(27,82,y+7,y+76,depth,depth,tone);
+        strip(82,510,y+7,y+76,depth,depth,tone,offset);
+        strip(510,600,y+7,y+76,depth,depth,tone);
+      } else strip(27,600,y+7,y+76,depth,depth,tone);
+      strip(27,600,y+76,y+80,depth,lip,tone);
+      strip(27,600,y+80,y+85,lip,-.008,.31);
+      for (const u of lamps) leds.push({x:left+u*.001,y:crown-(y+37.5)*.001,z:depth+.0008,bay});
+    }
+  }
+  function mount() {
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position',new Float32BufferAttribute(position,3));
+    geometry.setAttribute('uv',new Float32BufferAttribute(uv,2));
+    geometry.setAttribute('color',new Float32BufferAttribute(color,3));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const mesh = new Mesh(geometry,material);
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  return { fit, mount };
+}
+
+// Keep the boots dark and let the exposed jacket chalk up unevenly.
+// Tint the removable looms once, without splitting their colour batches.
+function ageJackets(looms) {
+  for (const {geometry,material} of looms.children) {
+    const {position,color} = geometry.attributes;
+    material.roughness = .4;
+    for (let i = 0; i < position.count; i++) {
+      const r = color.getX(i), g = color.getY(i), b = color.getZ(i);
+      if (Math.max(r,g,b)-Math.min(r,g,b) < .13) continue;
+      const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+      const rub = .5 + .32*Math.sin(x*36+y*17-z*23) + .18*Math.sin(y*79-z*41);
+      const gain = z > 0 && z < .057 ? .48 : .96 - .4*rub;
+      const chalk = .088*rub*gain;
+      color.setXYZ(i,r*gain+chalk,g*gain+chalk,b*gain+chalk*.82);
+    }
+  }
+}
+
 function plumbing(f, x, index) {
+  const random = seeded(index+802);
   for (let j = 0; j < 2; j++) {
     const dir = j ? -1 : 1;
     const x0 = x + dir * .235;
     const color = j ? 0x248a92 : 0xba5035;
     f.pipe([x0,.21,.045],[x0,1.965,.045],.032,color, f.enamel);
-    for (let k = 0; k < 5; k++) {
+    for (let k = 0; k < couplers.length; k++) {
       const y = .39 + k * .333;
-      f.pipe([x0, y, .03],[x0,y,.122],.044,steel);
-      f.cable([[x0,y,.11],[x0-dir*.045,y-.065,.137],
-        [x+dir*.088,y-.122,.095],[x+dir*.043,y-.07,.014]],.019,sheath);
+      const tail = x+dir*.043, seat = crown-couplers[k]*.001;
+      // Keep even the slacker bends behind the fan and valve service faces.
+      const low = Math.min(y-.111,seat-.045)-random()*.043, out = .116+random()*.009;
+      f.pipe([x0,y,.046],[x0,y,.081],.035,steel);
+      f.pipe([x0,y,.081],[x0,y,.093],.028,0xd6aa66);
+      f.pipe([x0,y,.093],[x0,y,.103],.021,color,f.enamel);
+      f.pipe([tail,seat,.008],[tail,seat,.049],.021,steel);
+      f.pipe([tail,seat,.049],[tail,seat,.063],.019,color,f.enamel);
+      f.cable([[x0,y,.092],[x0,y-.003,out-.008],[x0-dir*.014,y-.025,out],
+        [x0-dir*.052,low+.039,out],[x+dir*.126,low,out-.008],
+        [tail+dir*.029,low+.006,out-.014],[tail,seat-.004,.074],[tail,seat,.044]],.0145,sheath,14);
       f.box(x0, y + .064, .046, .091, .032, .084, 0x8f9da2);
       f.box(x0, y + .064, .09, .054, .019, .007, color);
     }
@@ -83,36 +167,63 @@ function wireway(f, left, width) {
 // Each activity light has a different hold time. Brownouts shed the affected
 // branch; a boot ripples out from the switches rather than flashing the hall.
 function indicators(group, entries, rand) {
-  const pixels = new InstancedMesh(new BoxGeometry(),new MeshBasicMaterial({toneMapped:false}),entries.length);
+  const cover=new MeshBasicMaterial();
+  cover.onBeforeCompile=shader=>{
+    shader.vertexShader='varying vec3 lensCoord;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      lensCoord=vec3(uv*2.-1.,step(.1,length(instanceMatrix[1].xyz)));
+    `);
+    shader.fragmentShader='varying vec3 lensCoord;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
+      vec2 q=abs(lensCoord.xy);
+      float rail=lensCoord.z;
+      float r=length(vec2(max(0.,2.*q.x-1.),q.y));
+      float edge=mix(r,q.x,rail);
+      float aa=clamp(fwidth(edge),.035,.65);
+      float core=1.-smoothstep(.6-aa,.93+aa,edge);
+      float diode=.5+.5*cos(lensCoord.y*119.38);
+      float ripple=(1.-smoothstep(.009,.065,fwidth(lensCoord.y)))*diode;
+      float glare=exp(-9.*dot(lensCoord.xy,lensCoord.xy));
+      outgoingLight=outgoingLight*(.12+core*(1.79+1.21*glare+rail*ripple));
+      outgoingLight+=vec3(.041,.055,.067)*core*(1.-q.y);
+      #include <opaque_fragment>
+    `);
+  };
+  const pixels = new InstancedMesh(new PlaneGeometry(),cover,entries.length);
   const matrix = new Matrix4();
   const color = new Color();
   const white = new Color(0x9ddcff);
   const field=new Uint8Array(16*7*4);
   const light=new DataTexture(field,16,7);
   light.minFilter=light.magFilter=LinearFilter;
-  const lamps = entries.map(({x,y,bay,section}, i) => {
+  const lamps = entries.map(({x,y,z,bay,section}, i) => {
     const long = section === 'rail';
-    matrix.makeScale(long ? .012 : .023, long ? .47 : .008, .008);
-    matrix.setPosition(x,y,.034);
+    matrix.makeScale(long ? .016 : .014, long ? .47 : .007, 1);
+    matrix.setPosition(x,y,z);
     pixels.setMatrixAt(i, matrix);
     pixels.setColorAt(i, color.setHex(0x62ffe1));
     return {
       bay, section, address:4*(bay+6+16*Math.max(0,Math.min(6,Math.floor((y-.17)/.267)))),
       offset: rand()*20, period: .23+rand()*.91,
-      tint: new Color(long ? 0x47747b : rand()<.21 ? 0xffaf42 : rand()<.39 ? 0x55a6ff : 0x97f37b),
+      tint: new Color(long ? 0x297fd1 : rand()<.18 ? 0xffaf42 : rand()<.46 ? 0x3595ff : 0x48f59e),
     };
   });
   pixels.instanceColor.setUsage(DynamicDrawUsage);
   pixels.frustumCulled = false;
   group.add(pixels);
-  let last = -1;
+  let last = -1, previous;
   function update(state, job, time, restored, circuit) {
-    if (time - last < .075 && time >= last && !state.reduced && !state.frozen && state.phase !== 'clear') return;
+    const cut=gridDown(state.plant);
+    const key=[state.phase,job.bay,state.step,state.plant?.alert,state.plant?.load,state.plant?.trip,cut,
+      state.grid?.event,state.storm?.live.join('')].join('/');
+    if (key===previous && time-last<.075 && time>=last && !state.reduced&&!state.replaying&&state.phase!=='clear')return;
+    previous=key;
     last = time;
     const fixed = state.phase === 'clear' || state.phase === 'done' || state.phase === 'hunt';
-    const power = job.type === 'power';
+    const power = job.type === 'power'&&state.phase!=='listen';
     const suppressed = job.type === 'fire' && (state.step || fixed);
     const t = state.reduced ? 0 : time;
+    const rising=returnAge(state,time);
+    const output=state.plant&&supplyLevel(state.plant);
     field.fill(0);
     lamps.forEach(({bay,offset,period,tint,section,address}, i) => {
       const id = bay === job.bay;
@@ -133,7 +244,25 @@ function indicators(group, entries, rand) {
         color.setHex(0x85ffe2);
         level = 1.8;
       }
-      if(state.storm) {
+      if(state.plant) {
+        const p=state.plant;
+        const n=bay===state.jobs[0][1]?0:bay===state.jobs[1][1]?1:bay===state.jobs[2][1]?2:-1;
+        const site=p.sites[n];
+        color.copy(tint);
+        level=rail?1.05:((t+offset)%period<period*.21?.048:offset<6?.08:1.21+(offset-6)*.22);
+        level*=!p.trip&&!p.sites[2].step&&bay>=1&&bay<=4?.09:output;
+        if(!p.trip&&rising>=0&&rising<2.9) {
+          const age=rising-(bay+6)*.15;
+          if(age<.52)level*=age<0?.32:1+1.43*Math.exp(-age*9);
+        }
+        if(rail&&site&&!p.trip) {
+          color.setHex(site.done?0x61e4ae:site.step?0xffba52:0xff4628);
+          level=site.done?1.3:1.95+.56*Math.sin(3.4*t+bay);
+        }else if(rail&&p.alert){
+          color.setHex(p.alert>=3?0xff371c:0xff9619);
+          level=.46+.46*p.alert;
+        }
+      } else if(state.storm) {
         const s=state.storm;
         const bank=bay<-1?0:bay<5?1:2;
         const live=s.live[bank];
@@ -159,10 +288,11 @@ function indicators(group, entries, rand) {
         }
       }
       pixels.setColorAt(i, color.multiplyScalar(level));
-      const scale=rail?38:6.2;
+      const scale=rail?45:8.2;
       field[address]=Math.min(255,field[address]+Math.round(scale*color.r));
       field[address+1]=Math.min(255,field[address+1]+Math.round(scale*color.g));
       field[address+2]=Math.min(255,field[address+2]+Math.round(scale*color.b));
+      if(!rail)field[address+3]=Math.min(255,field[address+3]+Math.round(13*level));
     });
     pixels.instanceColor.needsUpdate = true;
     light.needsUpdate=true;
@@ -174,7 +304,10 @@ export function rackRow(group, worn, compact, inserts) {
   const f = fabricate(group);
   f.enamel.roughnessMap = worn;
   f.metal.roughnessMap = worn;
-  const dressing = createDressing(group,f,compact,onFloor);
+  const looms = new Group();
+  group.add(looms);
+  const dressing = createDressing(looms,f,compact,onFloor);
+  const sheets = inserts.map((material,kind) => trays(group,material,kind));
   const leds = [];
   for (const bay of bays) {
     const x = .8*bay+.4;
@@ -182,8 +315,8 @@ export function rackRow(group, worn, compact, inserts) {
     const finish = kind === 1 ? 0x52707b : kind === 2 ? 0xd4dad0 : bay%2 ? 0xb0bec2 : 0x92a4ac;
     f.box(x,.072,-.54,.777,.144,1.032,0x15232c,f.matte);
     f.body(x,1.15,-.588,.793,2.097,1.065,finish);
-    f.box(x,1.10,-.026,.681,1.956,.063,0x0b141c,f.matte);
-    f.panel(x,1.11,.008,.627,U*42,inserts[kind]);
+    f.box(x,1.10,-.036,.681,1.956,.054,0x080f15,f.matte);
+    sheets[kind].fit(x,bay,leds);
     for (const sign of [-1,1]) {
       f.box(x+sign*.356,1.1,-.014,.063,2.11,.093,finish);
       f.box(x+sign*.32,1.10,.021,.009,1.96,.017,0x121b21,f.matte);
@@ -192,13 +325,7 @@ export function rackRow(group, worn, compact, inserts) {
     f.box(x,2.054,.032,.647,.012,.017,0x4b5b62);
     f.box(x,.134,.008,.737,.092,.072,kind===2 ? 0x405660 : 0x223540);
     f.box(x,.11,.045,.718,.013,.01,0x86bebe);
-    for (let row = 0; row < 21; row++) {
-      const y = .206+row*U*2;
-      f.box(x,y-.026,.015,.569,.009,.024,0x111c24,f.matte);
-      if (row%5 === 2) f.box(x+.003,y+.041,.024,.53,.009,.027,kind===1 ? 0x659898 : steel,f.metal);
-      for(let i=0; i<3; i++) leds.push({x:x-.25+i*.211,y:y+.022,bay});
-    }
-    for (let i = 0; i < 3; i++) leds.push({x:x-.332,y:.496+i*.575,bay,section:'rail'});
+    for (let i = 0; i < 3; i++) leds.push({x:x-.332,y:.496+i*.575,z:.034,bay,section:'rail'});
     if (kind!==1) {
       f.box(x+.309,1.09,.057,.023,.203,.061,0x4c606b,f.metal);
       for (const y of [.997,1.18]) f.box(x+.309,y,.055,.035,.016,.08,boot);
@@ -219,12 +346,17 @@ export function rackRow(group, worn, compact, inserts) {
   const plate = new MeshStandardMaterial({map:stencil('KEEP CLEAR    //    B','#202e34','#c2c8bf',1024,104)});
   for (const x of [-3.05,.95,4.97]) f.panel(x,.003,2.66,1.23,.148,plate,onFloor);
   f.finish();
+  for (const sheet of sheets) sheet.mount();
   const updatePatches = dressing.finish();
+  ageJackets(looms);
   const lamps = indicators(group,leds,seeded(450));
   return {
     light:lamps.light,
+    returnPower:1,
     update(state, job, time, restored, circuit) {
-      updatePatches(state.sweep?null:state.jobs);
+      const {plant,storm,grid}=state;
+      this.returnPower=plant?supplyLevel(plant):storm?storm.power:grid?grid.banks/3:1;
+      updatePatches(state.sweep||state.phase==='listen'?null:state.jobs);
       lamps.update(state,job,time,restored,circuit);
     },
   };

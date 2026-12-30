@@ -416,15 +416,16 @@ export function createHandover(parent) {
     const outage=job?.type==='power' && job.bay<=-4 && !state.step && state.phase!=='clear' && state.phase!=='done';
     const running=state.grid?state.grid.ties?.[1]:!outage;
     let draft=running ? -.042+.022*Math.sin(time*5.1)+.013*Math.sin(time*8.4) : 0;
-    if(state.phase==='walk'&&state.route==='cart'&&!state.collecting) {
+    if(state.hero?state.hero.pushing:state.phase==='walk'&&state.route==='cart'&&!state.collecting) {
       const [u,v]=state.offset??dock;
-      const yaw=Math.atan2(u+v/.63,v/.63-u);
+      const yaw=state.hero?.cartYaw??Math.atan2(u+v/.63,v/.63-u);
       const dx=(state.player??0)/60+.87*Math.sin(yaw)-tag.position.x;
       const dz=(state.lane??64)/60+.87*Math.cos(yaw)-tag.position.z;
       draft-=.275*(state.speed??1)*Math.exp(-dx*dx-.11*dz*dz);
     }
-    if(state.patrol?.vz) {
-      const {x,z,vz}=state.patrol;
+    if(state.patrol?.vz||state.hero?.vz) {
+      const x=state.patrol?.x??state.player/60,z=state.patrol?.z??state.lane/60;
+      const vz=(state.patrol??state.hero).vz;
       draft+=.12*(vz||0)*Math.exp(-3*((x-tag.position.x)**2+(z-tag.position.z)**2));
     }
     // Damped pendulum with the centre of mass about 8 cm below the ring.

@@ -182,8 +182,7 @@ export function replayCapture(el,recorder,request) {
     }
     if(!take.encoder)return;
     // The playhead, not the display rate, drives footsteps and tool beats.
-    // A paused scrub ends the take before the sought frame can leak in.
-    if(!recorder.playing && recorder.cursor<recorder.duration()){finish();return}
+    if(!recorder.playing && sample.state.frozen){finish();return}
     if(take.mix) {
       const dt=sample.time-(take.time??sample.time);
       if(dt<0||dt>.11){finish();return}
@@ -205,6 +204,9 @@ export function replayCapture(el,recorder,request) {
   }
   still.onclick=()=>{pending=still.disabled=true;request()};
   clip.onclick=start;
+  // Seeking right to the end has the same cursor as a natural finish.
+  // Stop before the draw, even if playback resumes in the same frame.
+  el('scrub').addEventListener('input',()=>finish());
   save.onclick=()=>{
     clip.hidden=false;
     save.hidden=true;

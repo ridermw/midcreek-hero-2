@@ -1,9 +1,20 @@
 const seat=.16, stop=.87;
+export const valveStops=[.24,.4,.56,.72];
+
+// The key turns on the loaded half of each stroke, then freewheels
+// back to its start while the spindle keeps the last tooth.
+export function valveStroke(travel) {
+  const beat=Math.min(valveStops.length,Math.max(0,(travel-seat)/.16));
+  const whole=Math.floor(beat),phase=beat-whole;
+  const arc=-Math.cos(phase*2*Math.PI);
+  const closed=(whole+(phase<.5?.5+.5*arc:1))/valveStops.length;
+  return {angle:.58*arc,closed,effort:Math.sin(phase*2*Math.PI)};
+}
 
 // Label, gesture, held gearing, travel per radian or short screen side,
 // response (/s), and the breakpoints of the actual mechanism.
 const operations={
-  'Close valve':  ['Turn',   'turn',  .84, .15, 15,[.24,.4,.56,.72]],
+  'Close valve':  ['Turn',   'turn',  .84, .15, 15,valveStops],
   'Fit seal':     ['Tighten','turn',  .98, .23, 19,[.23,.5,.66]],
   'Tighten clamp':['Tighten','turn',  .98, .20, 24,[.24,.34,.44,.54,.64,.74]],
   'Clear vent':   ['Brush',  'sweep',1.25,1.55, 28,[.25,.5,.75]],

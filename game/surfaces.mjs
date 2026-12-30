@@ -1,10 +1,10 @@
 import {
-  DataTexture, FloatType, LinearFilter, LinearMipmapLinearFilter, MathUtils, MeshStandardMaterial,
-  PlaneGeometry, RedFormat, RepeatWrapping, RGBAFormat, Vector2, Vector3,
+  DataTexture, DepthTexture, FloatType, LinearFilter, LinearMipmapLinearFilter, MathUtils, MeshStandardMaterial,
+  PlaneGeometry, RedFormat, RepeatWrapping, RGBAFormat, SRGBColorSpace, UnsignedByteType, Vector2, Vector3,
 } from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { unzlibSync } from 'three/addons/libs/fflate.module.js';
-import { floorField, rows } from './lighting-layout.mjs';
+import { floorField, rows, westSun } from './lighting-layout.mjs';
 import floorBytes from './floor-light.bin?url&inline';
 import { painted, seeded } from './fabrication.mjs';
 
@@ -174,13 +174,20 @@ export function raisedFloor(scene, renderer, worn, compact) {
   const floorLight=new DataTexture(irradiance,width,height*rows.length,RedFormat);
   floorLight.magFilter=floorLight.minFilter=LinearFilter;
   floorLight.needsUpdate=true;
-  const canReflect = renderer.extensions.has('EXT_color_buffer_float');
+  const hdr = renderer.extensions.has('EXT_color_buffer_float');
   const floor = new Reflector(new PlaneGeometry(48, 48), {
-    textureWidth: compact ? 320 : 640, textureHeight: compact ? 320 : 448, multisample: 0,
+    textureWidth: 1, textureHeight: 1, multisample: 0,
   });
   const mirror = floor.material;
   const refresh = floor.onBeforeRender;
-  const texture = floor.getRenderTarget().texture;
+  const target = floor.getRenderTarget();
+  const texture = target.texture;
+  target.depthTexture = new DepthTexture(1,1);
+  // Reflector defaults to half-float. Set the format before its first bind.
+  if(!hdr) {
+    texture.type=UnsignedByteType;
+    texture.colorSpace=SRGBColorSpace;
+  }
   texture.generateMipmaps = true;
   texture.minFilter = LinearMipmapLinearFilter;
   const footprint = new Vector2();
@@ -193,6 +200,7 @@ export function raisedFloor(scene, renderer, worn, compact) {
   surface.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, {
       floorLight:{value:floorLight},
+      mirrorDepth:{value:target.depthTexture},
       mirrorImage: mirror.uniforms.tDiffuse, mirrorPose: mirror.uniforms.textureMatrix,
       boots: { value: footprint }, wetSpot: { value: probe }, cutaway:section,
     });
@@ -202,12 +210,21 @@ export function raisedFloor(scene, renderer, worn, compact) {
         mirrored = mirrorPose * vec4(position, 1.);
         floorPos = vec2(position.x, -position.y);`);
     shader.fragmentShader = `
-      uniform sampler2D mirrorImage;
+      uniform sampler2D mirrorImage, mirrorDepth;
+      uniform mat4 mirrorPose, projectionMatrix;
       uniform vec2 boots;
       uniform vec3 wetSpot;
       uniform float cutaway;
       varying vec4 mirrored;
       varying vec2 floorPos;
+      // The reflector clips at the floor. Its oblique depth starts at zero,
+      // so even the underside of a caster or a moving sole can block light.
+      float contact(vec4 q, float scale) {
+        vec2 uv = q.xy/max(.001,q.w);
+        vec2 edge = abs(uv-.5);
+        float gap = texture2D(mirrorDepth,uv).r*q.w*scale;
+        return (1.-smoothstep(.493,.5,max(edge.x,edge.y)))*(1.-smoothstep(.008,.185,gap));
+      }
       float boxDistance(vec2 p, vec2 size) { return length(max(abs(p) - size, 0.)); }
     ` + shader.fragmentShader.replace('#include <map_fragment>', `
         vec4 plate = texture2D(map, vMapUv);
@@ -222,6 +239,17 @@ export function raisedFloor(scene, renderer, worn, compact) {
         vec2 off = p - boots;
         occlusion *= 1.-.30*exp(-dot(off,off)*9.);
         occlusion *= 1.-.43*exp(-max(p.y+5.35,0.)*4.);
+        // Approximate metres along the reflected ray from the steepest
+        // frustum slope, then fan the contact probes toward the west light.
+        vec2 focal = vec2(projectionMatrix[0].x,projectionMatrix[1].y);
+        float rise = viewMatrix[1].z + dot(abs(viewMatrix[1].xy),1./focal);
+        float gapScale = max(.1,rise)*length(vViewPosition)/max(.1,cameraPosition.y);
+        vec2 sun = vec2(${westSun[0]},${-westSun[2]});
+        vec4 west = mirrorPose*vec4(.052*sun,0.,0.);
+        vec4 spanWest = mirrorPose*vec4(.023*vec2(-sun.y,sun.x),0.,0.);
+        vec4 mid = mirrored+.5*west;
+        occlusion *= 1.-.16*contact(mirrored,gapScale)-.11*contact(mirrored+west,gapScale)
+          -.075*(contact(mid+spanWest,gapScale)+contact(mid-spanWest,gapScale));
         vec4 tracks = texture2D(roughnessMap, p*vec2(1.,-1.)/4.8);
         vec3 grain = texture2D(roughnessMap, p*.79+.17).rgb;
         float recess = smoothstep(.57,.88,plate.a);
@@ -249,7 +277,7 @@ export function raisedFloor(scene, renderer, worn, compact) {
         slope += sign(rib)*pad*detail*(1.-smoothstep(0.,width,abs(depth)))*(.009/width);
         vec3 safety = mix(vec3(.84,.435,.042),vec3(.205,.167,.115),tread*pad*.83);
         diffuseColor.rgb = mix(diffuseColor.rgb,safety,paint);
-        diffuseColor.rgb *= mix(1.,.54,slick)*tracks.a*(.995+.147*(grain.r-.5)+.61*(grain.g-.85));
+        diffuseColor.rgb *= mix(1.,.438,slick)*tracks.a*(.995+.147*(grain.r-.5)+.61*(grain.g-.85));
         diffuseColor.rgb *= .87 + .1*path + .095*max(0.,cos(p.x*1.87+.7));
         diffuseColor.rgb *= 1.-dirt*vec3(.18,.24,.31);
         occlusion *= 1.-.22*recess;
@@ -260,19 +288,19 @@ export function raisedFloor(scene, renderer, worn, compact) {
         normal = normalize(mat3(viewMatrix)*vec3(slope.x,1.,slope.y));
     `).replace('#include <opaque_fragment>', `
         outgoingLight *= occlusion;
-        ${canReflect ? `
         vec2 uv = mirrored.xy/mirrored.w;
         uv += (.003*vec2(grain.r-.5,tracks.r-.5)+slope*.012)*(1.-slick);
-        float fresnel = pow(1.-clamp(dot(normal, normalize(vViewPosition)),0.,1.),4.);
-        float dryGloss = (.135+.106*polish+.42*fresnel)*(1.-.53*paint)*(1.-recess);
-        float gloss = mix(dryGloss,.37+.46*fresnel,slick)*occlusion;
-        float blur = mix(clamp(roughnessFactor*4.68,1.6,3.9),.18,slick);
+        float grazing = pow(1.-clamp(dot(normal, normalize(vViewPosition)),0.,1.),5.);
+        float f0 = mix(.04,.0204,slick);
+        float reflectance = mix(f0,1.,grazing);
+        float film = mix(.62+.38*polish,1.,slick);
+        float gloss = reflectance*film*(1.-.59*paint)*(1.-recess)*occlusion;
+        float blur = mix(clamp(roughnessFactor*5.3,1.8,4.7),.58,slick);
         vec3 bounced = textureLod(mirrorImage, uv, blur).rgb;
         // Compress the dry reflection of the white diffusers, not colored LEDs.
         float glare = max(0.,dot(bounced,vec3(.213,.715,.072))-.85);
         bounced /= 1.+(.53-.19*polish)*(1.-slick)*glare;
-        outgoingLight = mix(outgoingLight, min(bounced,vec3(4.1)), gloss);
-        ` : ''}
+        outgoingLight = mix(outgoingLight, min(bounced,vec3(9.)), gloss);
         #include <opaque_fragment>`);
   };
   floor.material = surface;
@@ -282,8 +310,15 @@ export function raisedFloor(scene, renderer, worn, compact) {
 
   let last = -Infinity;
   let dirty = true;
+  function resize(width,height) {
+    // Keep the film isotropic in portrait as well as landscape. Bound its
+    // pixel cost independently of adaptive main-view resolution changes.
+    const scale=Math.min(1,devicePixelRatio*.67,Math.sqrt((compact||!hdr?245760:648000)/Math.max(1,width*height)));
+    floor.getRenderTarget().setSize(Math.max(1,Math.ceil(width*scale)),Math.max(1,Math.ceil(height*scale)));
+    dirty=true;
+  }
   floor.onBeforeRender = function (...args) {
-    if (canReflect && dirty) {
+    if (dirty) {
       // The reflected camera inherits the layer mask on its first draw. Do
       // not let the coolant material sample the very target it is writing.
       const layers=args[2].layers;
@@ -294,6 +329,7 @@ export function raisedFloor(scene, renderer, worn, compact) {
       layers.enable(4);
       layers.enable(5);
       layers.enable(6);
+      layers.enable(7);
       try { refresh.apply(floor,args); } finally { layers.mask=mask; }
       dirty = false;
     }
@@ -302,14 +338,15 @@ export function raisedFloor(scene, renderer, worn, compact) {
     footprint.set(state.player / 60, state.lane / 60);
     const trench = state.grid || state.storm;
     section.value = trench ? 1 : 0;
-    const leak = !trench && (job.type === 'coolant' ? job : state.history.find(item => item.type === 'coolant'));
+    const leak = !trench && (state.plant ? {bay:state.jobs[0][1]} :
+      job.type === 'coolant' ? job : state.history.find(item => item.type === 'coolant'));
     probe.set(leak ? leak.bay * .8 + .4 : 0, .51, leak ? 1 : 0);
     if (state.reduced || moving || seconds < last || seconds - last > (compact ? .13 : .066)) {
       dirty = true;
       last = seconds;
     }
   }
-  return { update, reflection:canReflect?{texture,matrix:mirror.uniforms.textureMatrix.value}:undefined };
+  return { update, resize, reflection:{texture,matrix:mirror.uniforms.textureMatrix.value} };
 }
 
 // Build a linear, high-dynamic-range light probe for the indoor metalwork.

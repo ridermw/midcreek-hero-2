@@ -1,5 +1,6 @@
 import { measure, lockBand } from './instruments.mjs';
 import { beginHunt, huntJobs } from './thermal.mjs';
+import { fireClearance } from './patrol.mjs';
 
 export const faults = {
   coolant: {
@@ -51,8 +52,8 @@ const variants={
   thermal:{step:0,label:'Change filter',other:['Clear vent','Spin up fan'],clue:'Inlet clear. The filter is clogged.'},
   power:{step:0,label:'Reset feed',other:['Use backup','Boot switch'],clue:'Primary feed ready. Backup locked out.'},
 };
-export function createShift(ponytail = true, challenge = false, random = Math.random, hunt = false) {
-  const jobs=challenge ? [...training, ['thermal',0], ['coolant',1]] : hunt ? huntJobs(random) : training;
+export function createShift(ponytail = true, challenge = false, random = Math.random, hunt = false, assignment = training) {
+  const jobs=challenge ? [...training, ['thermal',0], ['coolant',1]] : hunt ? huntJobs(random) : assignment;
   if (challenge) {
     for (let i=jobs.length-1;i>0;i--) {
       const j=Math.floor(random()*(i+1));
@@ -62,12 +63,13 @@ export function createShift(ponytail = true, challenge = false, random = Math.ra
     jobs.forEach(([type],i)=>{ jobs[i]=[type,locations[i]]; });
   }
   const order=jobs.map(()=>[random(),random()].map(value=>Math.floor(value*6)));
-  const alternate=jobs.map(([type])=>Boolean((challenge||hunt)&&variants[type]&&random()>=.5));
-  const signals=jobs.map(([type],i)=>measure(type,alternate[i],challenge||hunt?random:null));
+  const measured=challenge||hunt||assignment!==training;
+  const alternate=jobs.map(([type])=>Boolean(measured&&variants[type]&&random()>=.5));
+  const signals=jobs.map(([type],i)=>measure(type,alternate[i],measured?random:null));
   const state={
     jobs, index:0, step:0, errors:0, phase:'ready', player:-128,
     order,alternate,signals,
-    facing:1, cycle:0, progress:0, ponytail, zoom:1, hint:'', challenge, hunt,
+    facing:1, cycle:0, progress:0, ponytail, zoom:1, hint:'', challenge, hunt, measured,
     energy:challenge ? 32 : null, cartCharges:2, route:null, lane:64,
     history:[], scan:false, pressure:0, elapsed:0, jobErrors:0,
     precise:0, locked:0, precision:false, attempted:false, shock:0,
@@ -86,7 +88,7 @@ export function incident(state) {
   const solveVariant=variant&&variant.step===state.step;
   const clue=solveVariant?variant.clue:defaultClue;
   const solution=solveVariant?variant.label:action;
-  const measured=state.challenge||state.hunt;
+  const {measured}=state;
   const other=solveVariant?variant.other:measured&&type==='thermal'&&!state.step
     ? ['Change filter','Spin up fan'] : measured&&type==='coolant'&&state.step
       ? ['Tighten clamp','Start pump'] : distractors;
@@ -99,14 +101,42 @@ export function incident(state) {
   return { ...fault,type,bay,target,rack:`B${String(bay+7).padStart(2,'0')}`,clue,choices,solution,action,alternate,telemetry,sample,symptom:sample.caption };
 }
 
+function heavyKit(type) {
+  return type==='power'||type==='thermal';
+}
+
 export function routes(state) {
   const {type,bay}=incident(state);
-  const heavy=type==='power'||type==='thermal';
+  const heavy=heavyKit(type);
   // An outlying cart can be collected via the bypass, but never walk back
   // into the affected bay. A blocked light-kit cart isn't needed to win.
-  const blocked=type==='fire' && state.parked!=null &&
-    state.parked!==state.player && Math.abs(state.parked-(bay*48+24))<46;
+  const h=state.hero;
+  const blocked=type==='fire' && (h?
+    fireClearance(h.cartX,h.cartZ,state,{type,bay})<.12||
+    fireClearance(h.cartX-.87*Math.sin(h.cartYaw),h.cartZ-.87*Math.cos(h.cartYaw),state,{type,bay})<0 :
+    state.parked!=null&&state.parked!==state.player&&Math.abs(state.parked-(bay*48+24))<46);
   return { foot:heavy?6:2, cart:3, load:heavy?'Heavy kit':'Light kit', blocked };
+}
+
+// Minimum from this instant, including both tools but excluding any
+// already paid for. A cart saves three on a heavy kit and loses one on light.
+export function reservePlan(state,route) {
+  const {jobs,index,phase,step}=state;
+  const finished=phase==='clear'||phase==='done';
+  const unspent=phase==='ready'||phase==='route';
+  let minimum=finished?0:2-step-Number(phase==='work');
+  let heavy=0,charges=state.cartCharges;
+  if(unspent&&route) {
+    minimum+=routes(state)[route];
+    if(route==='cart')charges--;
+  }
+  minimum+=2*(jobs.length-index-1);
+  for(let i=unspent&&!route?index:index+1;i<jobs.length;i++) {
+    if(heavyKit(jobs[i][0]))heavy++;
+    else minimum+=2;
+  }
+  minimum+=6*heavy-3*Math.min(heavy,charges);
+  return {minimum,heavy,margin:state.energy-minimum};
 }
 
 export function readings(state,bay) {
@@ -169,7 +199,7 @@ export function calibration(state) {
   const offset=value>=100?20:value<10?1:2;
   const choices=[value+offset,value+(value? -offset:2*offset)].map(n=>Math.round(n*10)/10);
   choices.splice(state.order[state.index][1-state.step]%3,0,value);
-  const clue=state.challenge||state.hunt?sample.rule:{
+  const clue=state.measured?sample.rule:{
     coolant:`Test at half of ${(value*2).toFixed(1)} bar.`,
     thermal:`Allow 4°C below the ${value+4}°C limit.`,
     power:'Two 240 V feeds in series.',
@@ -220,6 +250,7 @@ export function respond(state,choice) {
     if (!spend(state,routes(state)[choice])) return;
     if (state.challenge && choice==='cart') state.cartCharges--;
     state.route=choice;
+    if(state.hero)state.collecting=choice==='cart';
     state.parked??=state.player;
     state.phase='walk';
     state.facing=job.target>=state.player?1:-1;
@@ -256,7 +287,7 @@ export function respond(state,choice) {
 export function arrive(state) {
   if (state.phase==='walk') {
     state.player=incident(state).target;
-    if (state.route==='cart') state.parked=state.player;
+    if (state.route==='cart'&&!state.hero) state.parked=state.player;
     state.lane=64;
     state.facing=1;
     state.phase='repair';

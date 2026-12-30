@@ -6,10 +6,246 @@ import { Vector3 } from 'three';
 import { createStorm, stormAction } from '../game/storm.mjs';
 import { controlPoint } from '../game/visor.mjs';
 import { arrive, createShift, incident } from '../game/shift.mjs';
+import { enableHero } from '../game/hero.mjs';
+import { clearHall } from '../game/patrol.mjs';
+import { createCascade } from '../game/cascade.mjs';
 
 const zooms = [.8, 1, 1.6];
 const rackX = bay => (bay + .5) * .8;
 const serviceWall = -5.35;
+
+test('both player views hold the selected bearing, including while facing away from the alarm',()=>{
+  const state=createShift(),job=incident(state);
+  const lens=createLens({clientWidth:1440,clientHeight:900});
+  enableHero(state,job);
+  const head=new Vector3(state.player/60,1.58,state.lane/60);
+  for(const yaw of [-Math.PI/2,0,Math.PI/2,Math.PI]){
+    state.hero.yaw=yaw;
+    for(const visor of [false,true]){
+      state.visor=visor;
+      lens.follow(state,job,1,1/60,head);
+      const dir=lens.camera.getWorldDirection(new Vector3());
+      assert.ok(dir.x*Math.sin(yaw)-dir.z*Math.cos(yaw)>.44);
+      assert.equal(lens.camera.layers.isEnabled(5),!visor);
+      if(visor)assert.ok(lens.camera.position.distanceTo(head)<.04);
+      else assert.ok(clearHall(lens.camera.position.x,lens.camera.position.z,-.23));
+    }
+  }
+});
+
+test('a shoulder orbit at either side of the row never cuts through a cabinet or the outer wall',()=>{
+  const lens=createLens({clientWidth:390,clientHeight:844});
+  const state=createShift(),job=incident(state);
+  enableHero(state,job);
+  for(const [x,z] of [[1,.74],[-1,-1.59],[8.61,2.9],[-6.34,1.15]]) {
+    state.player=x*60;
+    state.lane=z*60;
+    for(let i=0;i<36;i++){
+      state.hero.yaw=i*Math.PI/18;
+      lens.follow(state,job,1+i/30,1/30,new Vector3(x,1.62,z));
+      const eye=lens.camera.position;
+      assert.ok(eye.y>.5&&eye.y<3.2);
+      for(let n=1;n<=10;n++)assert.ok(clearHall(x+(eye.x-x)*n/10,z+(eye.z-z)*n/10,-.23));
+    }
+  }
+});
+
+test('a compressed cart boom keeps the complete operator in the overhead shot',()=>{
+  for(const [clientWidth,clientHeight] of [[1440,900],[390,844]]){
+    const lens=createLens({clientWidth,clientHeight});
+    const state=createShift(false),job=incident(state);
+    enableHero(state,job);
+    state.phase='walk';
+    state.hero.pushing=true;
+    for(const [z,yaw] of [[.72,Math.PI],[3.16,0]]){
+      state.lane=z*60;
+      const head=new Vector3(state.player/60,1.63,z);
+      for(let i=0;i<64;i++){
+        state.hero.yaw=yaw+.6*Math.sin(i/12);
+        lens.follow(state,job,i/60,1/60,head);
+        assert.ok(lens.camera.position.distanceTo(head)>.4);
+        assert.ok(lens.camera.layers.isEnabled(5),'upper body hidden from a distant camera');
+      }
+    }
+  }
+});
+
+test('backing into the rack does not tilt a level shoulder view down at the helmet',()=>{
+  const state=createShift(),job=incident(state);
+  const lens=createLens({clientWidth:1280,clientHeight:800});
+  enableHero(state,job);
+  state.hero.yaw=Math.PI;
+  state.hero.pitch=0;
+  for(let j=0;j<=80;j++){
+    state.lane=60*(2.32-j*.02);
+    lens.follow(state,job,j/60,1/60,new Vector3(state.player/60,1.58,state.lane/60));
+    assert.ok(lens.camera.getWorldDirection(new Vector3()).y>-.44);
+    assert.ok(lens.camera.position.z>=.5);
+  }
+});
+
+test('the shoulder camera eases into and out of repair without a jump or a trip through the rack',()=>{
+  for(const [width,height] of [[1440,900],[390,844]]) {
+    const lens=createLens({clientWidth:width,clientHeight:height});
+    const state=createShift(),job=incident(state);
+    state.player=job.target;
+    enableHero(state,job);
+    state.phase='walk';
+    const {camera}=lens;
+    const pos=new Vector3(), rot=camera.quaternion.clone();
+    for(let n=0;n<100;n++) {
+      state.hero.free=n<5||n>54;
+      state.phase=state.hero.free?'walk':'repair';
+      lens.follow(state,job,n/60,1/60);
+      if(n) {
+        assert.ok(camera.position.distanceTo(pos)<.25,'camera dolly jump');
+        assert.ok(camera.quaternion.angleTo(rot)<.125,'camera turn jump');
+      }
+      assert.ok(clearHall(camera.position.x,camera.position.z,-.23));
+      if(n===49) {
+        const [x,y]=lens.project(.4,.63,.265);
+        assert.ok(x>.1*width&&x<.9*width&&y<.8*height&&y>.15*height);
+      }
+      pos.copy(camera.position);
+      rot.copy(camera.quaternion);
+    }
+  }
+});
+
+test('exiting a cutaway restores the live service lens, including orbit and field of view',()=>{
+  const lens=createLens({clientWidth:1100,clientHeight:700});
+  const state=createShift(),job=incident(state);
+  enableHero(state,job);
+  state.player=job.target;
+  state.hero.free=false;
+  state.phase='repair';
+  lens.orbit(11,41);
+  for(let i=0;i<55;i++)lens.follow(state,job,i/60,1/60);
+  const {camera}=lens,eye=camera.position.clone(),rotation=camera.quaternion.clone(),fov=camera.fov;
+  lens.follow({...state,hero:{...state.hero,free:true},phase:'walk',player:-86,replaying:true,
+    replayAngle:2,frozen:true},job,.49,1/60);
+  assert.ok(eye.distanceTo(camera.position)>2);
+  lens.follow(state,job,55/60,1/60);
+  assert.ok(eye.distanceTo(camera.position)<.02);
+  assert.ok(rotation.angleTo(camera.quaternion)<.002);
+  assert.ok(Math.abs(camera.fov-fov)<.2);
+});
+
+test('trackside does not back into a cabinet and fill the shot with the helmet',()=>{
+  const lens=createLens({clientWidth:1440,clientHeight:900});
+  const state=createShift(),job=incident(state);
+  enableHero(state,job);
+  Object.assign(state,{replaying:true,replayAngle:1,phase:'walk'});
+  for(const yaw of [-Math.PI/2,0,Math.PI/2,Math.PI]) {
+    state.hero.yaw=yaw;
+    lens.follow(state,job,2,1/60);
+    const x=state.player/60,z=state.lane/60;
+    for(const y of [.08,1.83]){
+      const [u,v,d]=lens.project(x,y,z);
+      assert.ok(u>60&&u<1380&&v>10&&v<890&&Math.abs(d)<1);
+    }
+  }
+});
+
+test('the low detail tracking shot keeps the parked cart off the sight line while passing B03',()=>{
+  const lens=createLens({clientWidth:1440,clientHeight:900});
+  const s=createCascade(false);
+  Object.assign(s,{phase:'walk',replayAngle:4,replaying:true,frozen:true,index:1});
+  const job=incident(s);
+  for(const sign of [1,-1]){
+    for(let n=0;n<=60;n++) {
+      const x=s.hero.cartX+sign*(n-30)/14;
+      s.player=x*60;
+      s.lane=64;
+      lens.follow(s,job,n/60,0);
+      const eye=lens.camera.position;
+      for(let j=0;j<=20;j++) {
+        const gap=Math.hypot(eye.x+(x-eye.x)*j/20-s.hero.cartX,
+          eye.z+(s.lane/60-eye.z)*j/20-s.hero.cartZ);
+        assert.ok(gap>.53||eye.y+(.385-eye.y)*j/20>1.1,'cart blocks the boots');
+      }
+    }
+  }
+});
+
+test('a service close-up keeps the union, gauge and wet contact on screen when scrubbing from either direction',()=>{
+  const s=createShift(),job=incident(s);
+  enableHero(s,job);
+  for(const [clientWidth,clientHeight] of [[1440,900],[390,844],[667,375]]) {
+    const lens=createLens({clientWidth,clientHeight});
+    Object.assign(s,{replaying:true,frozen:true,replayAngle:4,player:job.target});
+    const contact={x:.312,y:.302,z:.537};
+    let eye;
+    for(const work of [false,true,false]) {
+      s.phase=work?'work':'walk';
+      s.hero.free=!work;
+      s.wash=work?null:{strike:contact,bay:0};
+      lens.follow(s,job,work?2:1,0);
+      assert.ok(lens.camera.position.z>.3&&lens.camera.position.z<1.9);
+      const points=work?[[.4,.63,.265],[.58,.731,.204]]:[[.4,.46,.21],[contact.x,contact.y,contact.z]];
+      for(const point of points) {
+        const [x,y,z]=lens.project(...point);
+        assert.ok(x>.05*clientWidth&&x<.95*clientWidth&&y>.06*clientHeight&&y<.82*clientHeight&&Math.abs(z)<1);
+      }
+      if(!work){
+        if(eye)assert.ok(lens.camera.position.distanceTo(eye)<1e-6);
+        eye=lens.camera.position.clone();
+      }
+    }
+  }
+});
+
+test('a technician passing the leak cannot walk between the contact lens and the broken union',()=>{
+  const s=createShift(),job=incident(s);
+  enableHero(s,job);
+  Object.assign(s,{phase:'walk',lane:.72*60,replaying:true,replayAngle:4,frozen:true});
+  for(const [clientWidth,clientHeight] of [[1152,740],[390,844]]) {
+    const lens=createLens({clientWidth,clientHeight});
+    for(const x of [-.38,-.03,.23,.39,.54,.69,.96]) {
+      s.player=x*60;
+      lens.follow(s,job,1,0);
+      const eye=lens.camera.position;
+      for(let i=0;i<=20;i++){
+        const u=i/20;
+        const gap=Math.hypot(eye.x+(.4-eye.x)*u-x,eye.z+(.21-eye.z)*u-.72);
+        assert.ok(gap>.26,'walking legs eclipse the union at '+x);
+      }
+    }
+  }
+});
+
+test('both performers stay framed in a crew shot and only the correct helmet is hidden on a switch',()=>{
+  for(const [clientWidth,clientHeight] of [[1440,900],[390,844],[667,375]]){
+    const s=createCascade(false);
+    s.partner={player:50,lane:64,phase:'repair',step:0,hero:{free:false},ponytail:true};
+    s.index=2;
+    const job=incident(s),lens=createLens({clientWidth,clientHeight});
+    const head=new Vector3(2.43,1.66,.58),lead=new Vector3(.764,1.08,.557);
+    Object.assign(s,{phase:'work',player:job.target,replaying:true,frozen:true,replayAngle:5});
+    s.hero.free=false;
+    for(const [x,z] of [[2.43,.58],[-2.37,.58],[4.51,1.07]]){
+      s.player=x*60;
+      s.lane=z*60;
+      lens.follow(s,job,2,0,head,lead);
+      for(const v of [[x,1.7,z],[x,.12,z],[.83,.11,.58],[.83,1.18,.58]]){
+        const [u,w,d]=lens.project(...v);
+        assert.ok(u>0&&u<clientWidth&&w>0&&w<clientHeight&&Math.abs(d)<1,'missed '+v);
+      }
+    }
+    s.player=job.target;
+    for(const i of [6,3,5,6]){
+      s.replayAngle=i;
+      lens.follow(s,job,3,0,head,lead);
+      assert.equal(lens.camera.layers.isEnabled(5),i!==3);
+      assert.equal(lens.camera.layers.isEnabled(7),i!==6);
+      if(i===6){
+        assert.ok(lens.camera.position.distanceTo(lead)<.04);
+        const [x,y]=lens.project(.4,.63,.265);
+        assert.ok(x>.2*clientWidth&&x<.8*clientWidth&&y>.2*clientHeight&&y<.8*clientHeight);
+      }
+    }
+  }
+});
 
 test('entering a storm from above the roof cuts inside the lane, including a restart after a trip',()=>{
   const lens=createLens({clientWidth:1440,clientHeight:900});

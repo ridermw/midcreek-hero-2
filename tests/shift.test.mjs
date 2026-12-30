@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createShift, incident, respond, arrive, readings, advancePlant, trace, survey, calibration, calibrate, routes } from '../game/shift.mjs';
+import { createShift, incident, respond, arrive, readings, advancePlant, trace, survey, calibration, calibrate, routes, reservePlan } from '../game/shift.mjs';
 
 function challengeCall(type,alternate=false) {
   const state=createShift(true,true,()=>alternate ? .99 : 0);
@@ -13,6 +13,26 @@ function startRepair(state) {
   respond(state,'foot');
   arrive(state);
 }
+
+test('the dispatch forecast accounts for future heavy kits before a light cart trip commits the last charge',()=>{
+  const state=createShift(true,true,()=>.99);
+  state.jobs=[['fire',-2],['power',1],['thermal',0]];
+  state.energy=17;
+  state.cartCharges=1;
+  respond(state,'dispatch');
+  assert.equal(reservePlan(state).minimum,17);
+  assert.equal(reservePlan(state,'foot').margin,0);
+  assert.equal(reservePlan(state,'cart').margin,-4);
+  assert.equal(state.energy,17);
+  respond(state,'foot');
+  assert.equal(reservePlan(state).minimum,15);
+  arrive(state);
+  respond(state,incident(state).solution);
+  assert.equal(reservePlan(state).margin,0);
+  arrive(state);
+  respond(state,incident(state).choices.find(c=>c!==incident(state).solution));
+  assert.equal(reservePlan(state).margin,-2);
+});
 
 test('a fire cordon prevents collecting the cart in front of the affected bay without spending a charge',()=>{
   const draws=[.99,.99,.25,.99,.99];
@@ -181,6 +201,14 @@ test('a wrong tool costs one mistake, leaves the rack active and allows recovery
   arrive(state);
   assert.equal(state.hint,'');
   assert.equal(state.step,1);
+});
+
+test('the same damaged union passes more coolant at a higher measured pressure',()=>{
+  const low=incident(challengeCall('coolant',false)).sample;
+  const high=incident(challengeCall('coolant',true)).sample;
+  assert.match(low.caption,/2\.3 bar.*13 L\/min/);
+  assert.match(high.caption,/4\.6 bar.*18 L\/min/);
+  assert.match(incident(createShift()).sample.caption,/2\.8 bar.*14 L\/min/);
 });
 
 test('a sampled pressure persists across isolation; untimed credit follows the entire run',()=>{

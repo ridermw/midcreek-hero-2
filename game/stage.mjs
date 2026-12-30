@@ -7,7 +7,11 @@ import {
 import { bays } from './hall.mjs';
 import { overview } from './world.mjs';
 import { incident, createShift, routes } from './shift.mjs';
-import { createLens } from './lens.mjs';
+import { createLens, inAisle } from './lens.mjs';
+import { objective, operatorPosition } from './hero.mjs';
+import { aisleMap } from './aisle-map.mjs';
+import { safetyMarks } from './safety-marks.mjs';
+import { echoField } from './echo-field.mjs';
 import { controlPoint, usesVisor } from './visor.mjs';
 import { createRig } from './rig.mjs';
 import { createTracks } from './tracks.mjs';
@@ -30,6 +34,8 @@ import { createWeather } from './weather.mjs';
 import { createBufferBank } from './buffer.mjs';
 import { createImager } from './imager.mjs';
 import { westSun } from './lighting-layout.mjs';
+import { frontWeather, gridDown, returnAge } from './squall.mjs';
+import { returnRun, spray, westWindow } from './director.mjs';
 
 const { clamp, smoothstep } = MathUtils;
 
@@ -63,29 +69,39 @@ function luminaires(scene, compact, illumination) {
   const height={coolant:.51,power:1.16,thermal:1.47,fire:.99};
   return (state,job,time,dt,restored,scan,circuit,camera)=>{
     const {phase,step,shock,storm}=state;
-    const boot=phase==='clear'||phase==='done'||phase==='hunt';
+    const listening=phase==='listen';
+    const boot=phase==='clear'||phase==='done'||phase==='hunt'||listening;
     const on=circuit?0:boot ? Math.max(0,1-restored*1.2) : 1;
-    const power=job.type==='power' && !step ? on : 0;
+    const power=state.plant?Number(!state.plant.sites[2].step):job.type==='power' && !step ? on : 0;
     const fire=job.type==='fire'?on:0;
     const sag=state.grid?.spin===0 ? 1-.19*smoothstep(state.grid.surge,15,57) : 1;
-    const flash=(!storm||state.reduced)?0:storm.flash;
-    const base=storm ? .42+.62*storm.power-.137*storm.rain :
+    const squall=frontWeather(state.plant,state.reduced);
+    const cut=gridDown(state.plant);
+    const flash=state.reduced?0:storm?.flash??squall?.flash??0;
+    const age=squall?returnAge(state,time):Infinity;
+    const base=state.plant?state.plant.trip?.22:cut?.38+.19*state.plant.load+.29*flash:.7+.3*state.plant.load-.045*power:
+      listening?.49:storm ? .42+.62*storm.power-.137*storm.rain :
       circuit ? (.295+.705*circuit.energy)*sag : 1-.18*power-.17*fire;
     const intensity=base*(1-.57*scan)*(state.patrol ? .75 : 1);
-    const easing=state.reduced||state.replaying?1:1-Math.exp(-dt*8);
+    const easing=state.reduced||state.replaying||cut?1:1-Math.exp(-dt*8);
     const x=job.bay*.8+.4;
-    if(state.patrol?.lamp) {
-      const length=state.soundDistance;
+    if(state.patrol?.lamp||state.hero?.free&&state.hero.lamp&&state.station==null&&state.inspect==null&&!state.patrol) {
+      const length=listening?3.7:state.soundDistance??2;
       lamp.position.copy(camera.position);
+      if(!state.patrol) {
+        const {yaw,pitch}=state.hero;
+        lamp.position.set(state.player/60,state.ponytail?1.6:1.71,state.lane/60);
+        direction.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
+      } else camera.getWorldDirection(direction);
       lamp.position.y+=.07;
-      lamp.target.position.copy(lamp.position).add(camera.getWorldDirection(direction));
+      lamp.target.position.copy(lamp.position).add(direction);
       lamp.intensity=clamp(1.15*length+.3,1.8,5.35);
     } else lamp.intensity=0;
     illumination.value.x=intensity;
-    ambient.intensity+=(.19*intensity-ambient.intensity)*easing;
-    key.intensity+=(.67*intensity-key.intensity)*easing;
-    scene.environmentIntensity+=(.54*intensity-scene.environmentIntensity)*easing;
-    returnLight.intensity+=(.52*base*(1-.46*scan)-returnLight.intensity)*easing;
+    ambient.intensity+=(.127*intensity-ambient.intensity)*easing;
+    key.intensity+=(.475*intensity-key.intensity)*easing;
+    scene.environmentIntensity+=(.48*intensity-scene.environmentIntensity)*easing;
+    returnLight.intensity+=(.36*base*(1-.46*scan)-returnLight.intensity)*easing;
     fault.position.set(x,height[job.type],fire?.68:.53);
     fault.distance=fire?6.8:4.5;
     fault.color.setHex(colors[job.type]);
@@ -96,14 +112,37 @@ function luminaires(scene, compact, illumination) {
       (step?.53:1)*(1+state.pressure*.66);
     fault.intensity=fire&&boot?0:(on*strength+shock*.45)*(usesVisor(state)&&!fire?.109:1);
     bridge.position.set(x,1.41,.8);
+    bridge.distance=4.2;
     bridge.color.setHex(0xa1eaff);
     bridge.intensity=scan*.91;
+    if(listening&&state.echo.pins.length){
+      const pin=state.echo.pins.at(-1);
+      bridge.position.set(pin.x,.19,pin.z);
+      bridge.color.setHex(state.echo.pins.length===1?0x69ffec:0xffb547);
+      bridge.intensity=.12+.26*(state.reduced?0:Math.max(0,1-(time-pin.time)*1.9));
+    }
+    if(state.plant) {
+      const p=state.plant;
+      const [loop,fan]=p.sites;
+      fault.position.set(state.jobs[0][1]*.8+.4,.57,.59);
+      fault.color.setHex(0x64dcff);
+      fault.intensity=loop.done||p.trip?0:loop.step?.09:.26;
+      const heat=Math.max(0,p.temp-27)/13;
+      bridge.position.set(state.jobs[1][1]*.8+.4,1.84,.48);
+      bridge.color.setHex(p.alert>=2?0xff5421:0xffb457);
+      bridge.intensity=fan.done||p.trip?0:.16+heat*.32;
+      if(!p.trip&&age>=0&&age<2.4){
+        bridge.position.set(-5.2+age*5.5,1.42,1.22);
+        bridge.color.setHex(0x9dd5ff);
+        bridge.intensity=1.7*(1-age/2.4);
+      }
+    }
     if(fire && !scan && !boot) {
       bridge.position.set(x+.14,1.72,.41);
       bridge.color.setHex(0xff5421);
       bridge.intensity=fault.intensity*.254;
     }
-    if(boot && restored<2.7) {
+    if(boot && restored<2.7 && age>=2.4) {
       const center=clamp(x+Math.sin(restored*2)*restored*3.18,-5.4,6.5);
       bridge.position.set(center,1.07,.73);
       bridge.intensity=1.39*Math.max(0,1-restored/2.7);
@@ -133,14 +172,24 @@ function luminaires(scene, compact, illumination) {
       fault.intensity=.5+(grid.bypass?.46:0)+grid.surge*.022;
     }
     for(let n=0;n<36;n++){
-      const distance=Math.abs((n%18)*.8-5.32-x);
+      const u=(n%18)*.8-5.32;
+      const distance=Math.abs(u-x);
       const pulse=boot && restored<2.8 ? Math.exp(-Math.abs(distance-restored*4.7)*1.8) : 0;
       color.setHex(fire?0xf17336:power?0x75ccfc:0x91dddb);
       if(circuit)color.setHex(circuit.energy<.25?0xffa246:0x6cfde4);
       const live=!storm||storm.live[Math.floor(n%18/6)];
-      ticks.setColorAt(n,color.multiplyScalar(live?.25+.46*power+.41*fire+1.56*pulse:.015));
+      if(state.plant?.alert) {
+        const {alert,trip}=state.plant;
+        color.setHex(alert>=3?0xff5123:0xffac35);
+        const sweep=state.reduced||trip?0:.21*Math.cos(u*1.24+time*4.86);
+        ticks.setColorAt(n,color.multiplyScalar(.24+.29*alert+sweep));
+      } else {
+        if(cut)color.setHex(0xffb046);
+        ticks.setColorAt(n,color.multiplyScalar(cut?.93:live?.25+.46*power+.41*fire+1.56*pulse:.015));
+      }
     }
     ticks.instanceColor.needsUpdate=true;
+    return flash>0||age>=0&&age<2.7&&!state.plant?.trip;
   };
 }
 
@@ -161,7 +210,7 @@ function routeLines(scene) {
   }
   return (state,job)=>{
     const {phase,player,parked}=state;
-    root.visible=phase==='route'&&state.inspect==null&&state.station==null;
+    root.visible=!state.hero&&phase==='route'&&state.inspect==null&&state.station==null;
     if(!root.visible) {previous=null;return}
     const signature=[player,parked,job.target].join('/');
     if(signature===previous)return;
@@ -182,7 +231,7 @@ function beacon(marker,lens,canvas) {
   let position;
   let label='';
   let safe;
-  const panels=['systems','tools','overview','dispatch'].map(id=>document.getElementById(id));
+  const panels=['systems','tools','overview','plant','dispatch','move'].map(id=>document.getElementById(id));
   return {
     reset() {safe=null},
     position(state,job) {
@@ -190,21 +239,39 @@ function beacon(marker,lens,canvas) {
         ['ready','route','walk'].includes(state.phase);
       marker.hidden=!visible;
       if(!visible) {position=undefined;return}
-      const remote=job.type==='fire'&&state.phase!=='ready';
-      const x=remote?job.target/60-.23:job.bay*.8+.4;
-      const [u,v]=lens.project(x,remote?1.31:2.22,remote?.5:.02);
+      const goal=state.hero&&objective(state,job);
+      const remote=job.type==='fire'&&(goal||state.phase!=='ready');
+      const x=goal?.targetX??(remote?job.target/60-.23:job.bay*.8+.4);
+      const level=goal?.kind==='take'?1.28:goal?.kind==='park'?.19:remote?1.31:2.22;
+      const [u,v,d]=lens.project(x,level,goal?.targetZ??(remote?.5:.02));
       const w=canvas.clientWidth,h=canvas.clientHeight;
-      const px=clamp(u,48,w-48);
+      const behind=goal&&(d>1||d< -1||Math.abs(goal.bearing)>Math.PI*.55);
+      const edge=goal?Math.min(w/2,91):48;
+      let px=behind?(goal.bearing<0?edge:w-edge):clamp(u,edge,w-edge);
       const stamp=state.phase+':'+w+':'+h;
       if(safe?.stamp!==stamp){
         safe={stamp,boxes:panels.map(p=>p.getBoundingClientRect())};
       }
-      const blocked=safe.boxes.slice(0,3).filter(b=>px>b.left-42&&px<b.right+42);
-      const top=Math.max(8,...blocked.map(b=>b.bottom));
-      const py=clamp(v-15,top+41,Math.min(h-42,safe.boxes[3].top-9));
+      const topAt=x=>Math.max(8,...safe.boxes.slice(0,4).filter(b=>x>b.left-edge&&x<b.right+edge).map(b=>b.bottom));
+      const pad=safe.boxes[5];
+      const low=Math.min(h-42,safe.boxes[4].top-9);
+      const ideal=behind?h*.48:v-15;
+      let py=clamp(ideal,topAt(px)+41,low);
+      if(pad.width&&px<pad.right+edge&&py>pad.top-8&&py<pad.bottom+40){
+        if(pad.top-8>=topAt(px)+41)py=pad.top-8;
+        else {
+          px=pad.right+edge;
+          py=clamp(ideal,topAt(px)+41,low);
+        }
+      }
       position=[px,py-20];
       marker.style.transform='translate3d('+px.toFixed(1)+'px,'+py.toFixed(1)+'px,0) translate(-50%,-100%)';
-      const value=remote?'EXIT':job.rack;
+      const value=goal?goal.label+(goal.close?'':' · '+goal.distance.toFixed(1)+' m'):remote?'EXIT':job.rack;
+      const arrow=goal&&!goal.close?'↑':'!';
+      const flag=marker.firstElementChild;
+      if(flag.textContent!==arrow)flag.textContent=arrow;
+      flag.style.transform=arrow==='↑'?'rotate('+goal.bearing.toFixed(2)+'rad)':'';
+      marker.classList.toggle('near',Boolean(goal?.close));
       if(value!==label) {
         label=value;
         marker.querySelector('span').textContent=label;
@@ -228,10 +295,14 @@ export async function createStage(canvas,map,marker,context) {
   renderer.toneMappingExposure=1.06;
   const scene=new Scene();
   scene.background=new Color(0x535f65);
-  scene.fog=new FogExp2(0x7d919d,.017);
-  scene.environment=lightProbe();
-  scene.environment.mapping=EquirectangularReflectionMapping;
-  scene.environmentIntensity=.85;
+  scene.fog=new FogExp2(0xadb6ac,.013);
+  // Prefiltering the probe in Three requires renderable half-float targets.
+  // The baked hall irradiance and local fittings don't need that extension.
+  if(renderer.extensions.has('EXT_color_buffer_float')) {
+    scene.environment=lightProbe();
+    scene.environment.mapping=EquirectangularReflectionMapping;
+    scene.environmentIntensity=.85;
+  }
   const lens=createLens(canvas);
   scene.add(lens.camera);
   const handset=createHandset(lens.camera);
@@ -247,7 +318,7 @@ export async function createStage(canvas,map,marker,context) {
   const lights=luminaires(scene,compact,illumination);
   const structure=new Group();
   scene.add(structure);
-  const {foreground,otherAisles,exhaust}=createArchitecture(structure,worn);
+  const {foreground,otherAisles,exhaust,extractors,feed}=createArchitecture(structure,worn);
   await yieldFrame();
   const weather=createWeather(scene);
   await yieldFrame();
@@ -271,9 +342,17 @@ export async function createStage(canvas,map,marker,context) {
   const tracks=createTracks(hall);
   const damage=new Group();
   hall.add(damage);
-  const calls=createIncidents(damage,floor.reflection,compact);
+  const second=new Group();
+  second.visible=false;
+  hall.add(second);
+  await yieldFrame();
+  const lead=createRig(second,true);
+  const leadTracks=createTracks(second);
+  const calls=createIncidents(damage,floor.reflection,compact,ceiling.radiance);
   const scanner=createTracer(hall);
   const path=routeLines(hall);
+  const limits=safetyMarks(hall);
+  const echo=echoField(hall);
   const alarm=beacon(marker,lens,canvas);
   const substation=createSubstation(scene);
   const buffer=createBufferBank(scene);
@@ -285,12 +364,13 @@ export async function createStage(canvas,map,marker,context) {
   function resize() {
     const w=canvas.clientWidth,h=canvas.clientHeight;
     const pixels=w*h;
-    upper=Math.min(devicePixelRatio,2,Math.sqrt((compact?1980000:4620000)/pixels));
+    upper=Math.min(devicePixelRatio,2,Math.sqrt((compact?1130000:2880000)/pixels));
     lower=Math.min(upper,Math.max(.62,Math.sqrt(740000/pixels)));
-    ratio=Math.min(upper,Math.sqrt((compact?1130000:2880000)/pixels));
+    ratio=upper;
     frames=late=cool=0;
     renderer.setPixelRatio(ratio);
     renderer.setSize(w,h,false);
+    floor.resize(w,h);
     alarm.reset();
     lens.resize();
   }
@@ -325,8 +405,7 @@ export async function createStage(canvas,map,marker,context) {
   }
   const indirect=indirectLight(scene,ceiling,cabinets);
   await yieldFrame();
-  if(bounce)await bounce.prepare(scene);
-  else await renderer.compileAsync(scene,lens.camera);
+  await bounce.prepare(scene);
   await yieldFrame();
   const textures=new Set();
   scene.traverse(({material})=>{
@@ -346,42 +425,68 @@ export async function createStage(canvas,map,marker,context) {
     const search=state.sweep;
     // Keep the alarm, dimmed lamps and fault geometry latent until tagged.
     if(search)Object.assign(job,{bay:inspect,type:'thermal'});
+    if(phase==='listen')Object.assign(job,{bay:-30,type:'thermal'});
     const fixed=phase==='clear'||phase==='done'||state.grid?.phase==='stable';
     const time=reduced?0:ms/1000;
     const restored=fixed?reduced?10:Math.max(0,time-(state.restoredAt??time)):Infinity;
     const circuit=substation(state,time,dt);
+    tip=null;
     buffer.update(state);
     if(circuit) {
       const pressing=circuit.pulse>0&&circuit.pulse<1;
       crew.update({...state,grid:state.grid??state.storm,phase:pressing?'work':'repair',progress:circuit.pulse,step:0},
         {type:'fire',target:state.player,action:'Suppress',control:state.grid?.focus??state.focus??1},time,dt);
-    } else crew.update(state,job,time,dt);
-    const moving=lens.follow(state,job,time,cameraDt,crew.visor);
+    } else tip=crew.update(state,job,time,dt);
+    second.visible=!!state.partner;
+    if(second.visible){
+      const frame={...state.partner,index:0,jobs:state.jobs,order:state.order,signals:state.signals,
+        alternate:state.alternate,measured:true,replaying:true,reduced,plant:state.plant,
+        route:null,history:state.history};
+      const task=incident(frame);
+      // A held take uses the original garment and stance time, while the
+      // chronograph reads the shared plant. It never advances either solver.
+      const at=frame.clock+Math.max(0,state.plant.time-state.plant.finishAt);
+      lead.update(frame,task,at,0,state);
+      leadTracks.update(frame,task,at,0);
+    }
+    const {rotation:{x:pitch,y:yaw},fov}=lens.camera;
+    const moving=lens.follow(state,job,time,cameraDt,crew.visor,lead.visor);
     const eye=Boolean(state.patrol)&&!lens.transitioning();
-    const interior=eye||usesVisor(state)||lens.watchLevel();
+    const direct=inAisle(state);
+    const insert=state.replayAngle===westWindow||state.replayAngle===returnRun||state.replayAngle===spray;
+    const interior=eye||direct||usesVisor(state)||lens.watchLevel()||state.replayAngle===4||state.replayAngle===6||insert;
+    const twoShot=state.replayAngle===5;
     const ceilingVisible=interior||state.replayAngle===1&&station==null;
     if(ceilingVisible)lens.camera.layers.enable(2);
     else lens.camera.layers.disable(2);
     if(eye)lens.camera.layers.enable(3);
     else lens.camera.layers.disable(3);
     handset.update(state,job,time,dt);
-    if(!state.replaying&&!reduced&&(phase==='walk'||phase==='work'||state.storm?.remaining>0||state.patrol?.speed>.1))adapt(dt);
+    if(!state.replaying&&!reduced&&((direct?state.speed>.01:phase==='walk')||phase==='work'||state.storm?.remaining>0||state.patrol?.speed>.1))adapt(dt);
     mainRow.visible=station==null;
     hall.visible=mainRow.visible&&!search;
-    exhaust.visible=Boolean(state.patrol);
+    exhaust.visible=Boolean(state.patrol||direct||state.replayAngle===4||state.replayAngle===6||insert);
     damage.visible=!circuit;
-    foreground.visible=interior||!lens.transitioning()&&station==null && lens.camera.position.y>2.26 && !(job.type==='fire'&&
+    foreground.visible=interior||!twoShot&&!lens.transitioning()&&station==null && lens.camera.position.y>2.26 && !(job.type==='fire'&&
       (phase==='repair'||phase==='work'));
-    otherAisles.visible=interior||!lens.transitioning()&&station==null && lens.camera.position.y>3.84 &&
+    otherAisles.visible=interior||!twoShot&&!lens.transitioning()&&station==null && lens.camera.position.y>3.84 &&
       !(inspect!=null||phase==='repair'||phase==='work'||phase==='walk');
     const scan=scanner(state,job,time,dt);
-    lights(state,job,time,dt,restored,scan,circuit,lens.camera);
-    floor.update(state,job,time,state.replaying||moving||phase==='walk'||phase==='work'||state.storm?.remaining>0);
+    const changingLight=lights(state,job,time,dt,restored,scan,circuit,lens.camera);
+    const {hero,partner}=state;
+    // Direct play stays in walk at rest. Dragging turns the lens without setting a key or aim.
+    const looking=direct&&(lens.camera.fov!==fov||lens.camera.rotation.x!==pitch||lens.camera.rotation.y!==yaw);
+    const fullRate=state.replaying||moving||phase==='work'||state.storm?.remaining>0||changingLight||
+      (direct?looking||state.speed>.01||hero.aim!=null||hero.keys.size>0||
+        partner?.speed>.01||partner?.phase==='work':phase==='walk');
+    floor.update(state,job,time,fullRate);
     cabinets.update(state,job,time,restored,circuit);
+    feed(cabinets.returnPower);
     ceiling.update(state,job,time,dt);
     weather.update(state,job,time,dt);
     looms.update(state,job,time,dt);
     service.update(state,job,time,dt);
+    extractors(state,job,time,dt);
     handover.update(state,job,time,dt);
     indirect(illumination.value.x,state);
     if(!circuit&&!search) {
@@ -389,6 +494,8 @@ export async function createStage(canvas,map,marker,context) {
       calls.update(state,job,time,dt);
     }
     path(state,job);
+    limits(state,job,time);
+    echo(state,time,canvas.height);
     alarm.position(state,job);
     current=job.bay;
     if(search&&!state.replaying) {
@@ -398,13 +505,20 @@ export async function createStage(canvas,map,marker,context) {
     if(search&&state.infrared){
       imager??=createImager(renderer,lens.camera);
       imager(scene,state);
-    } else if(bounce)bounce.draw(scene,damage.visible&&hall.visible?calls:null);
-    else renderer.render(scene,lens.camera);
+    } else bounce.draw(scene,damage.visible&&hall.visible?calls:null,state,job,time);
     const markerPosition=state.patrol?state.patrol.x*60:player;
     const selected=state.patrol?state.patrol.selected:inspect;
-    const key=[Math.round(markerPosition),job.bay,fixed,selected,!!search,state.grid?.event,state.storm?.live.join('')].join('/');
+    const pilot=state.hero&&!state.patrol&&station==null&&inspect==null;
+    const other=state.partner&&operatorPosition(state.partner);
+    const key=[Math.round(markerPosition),job.bay,fixed,selected,!!search,state.grid?.event,state.storm?.live.join(''),
+      phase==='listen'&&state.echo.pins.length,phase==='listen'&&state.echo.field,
+      state.plant&&state.plant.sites.map(site=>site.done?2:site.step).join(''),
+      other&&Math.round(other[0]*60),other&&Math.round(other[1]*60),
+      pilot&&Math.round(state.lane),pilot&&Math.round(state.hero.yaw*32),pilot&&state.collecting,
+      pilot&&state.hero.pushing,pilot&&Math.round(state.hero.cartYaw*20)].join('/');
     if (lastMap!==key) {
-      overview(map,markerPosition,job.bay,fixed||circuit||search,selected,state.grid||state.storm);
+      if(pilot)aisleMap(map,state,job,fixed||phase==='listen');
+      else overview(map,markerPosition,job.bay,fixed||circuit||search,selected,state.grid||state.storm);
       lastMap=key;
     }
     return moving;
@@ -418,14 +532,17 @@ export async function createStage(canvas,map,marker,context) {
     const point=lens.onFloorTile(x,y);
     return damage.visible&&hall.visible&&point&&calls.splashAt(...point,1.47,true);
   }
-  const pin=new Vector3();
+  let tip;
+  const fallback=new Vector3();
   function contact(state,job) {
-    controlPoint(pin,state,job);
+    // Track the working end, not the camera target. A brush sweeps across a fixed grille.
+    const pin=tip && job.solution!=='Clear vent' ? tip : controlPoint(fallback,state,job);
     const point=lens.project(pin.x,pin.y,pin.z);
     if(Math.abs(point[2])<=1&&point[0]>=0&&point[0]<=canvas.clientWidth&&point[1]>=0&&point[1]<=canvas.clientHeight)return point;
   }
   return {
-    draw, resize, pickRack, contact, ripple, orbit:lens.orbit, home:lens.home,tug:looms.tug,
+    draw, resize, pickRack, contact, ripple, orbit:lens.orbit, home:lens.home,tug:looms.tug,resetMarker:alarm.reset,
+    pickCable:(x,y)=>looms.pick(lens.camera,2*x/canvas.clientWidth-1,1-2*y/canvas.clientHeight),
     hitsRack:(x,y)=>alarm.hit(x,y)||pickRack(x,y)===current,
   };
 }

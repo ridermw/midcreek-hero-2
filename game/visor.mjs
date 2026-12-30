@@ -66,9 +66,26 @@ export function createVisor(camera) {
     const small=camera.aspect<.8;
     const sway=walk&&!reduced?.016*Math.sin(state.cycle):0;
     face.copy(head);
+    if(state.hero?.free) {
+      const h=state.hero;
+      bearing=h.yaw;
+      dip=h.pitch;
+      spin=tilt=0;
+      eye.copy(face);
+      camera.rotation.set(dip,-bearing,reduced?0:.003*state.speed*Math.sin(state.cycle),'YXZ');
+      camera.fov=clamp((small?87:65)/state.zoom,small?64:45,102);
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      return false;
+    }
     if(operating&&job.type==='thermal') {
       face.y+=.037;
       face.z+=.06;
+    }
+    if(!operating&&!consoleDesk){
+      const direction=snap?Math.atan2(job.bay*.8+.4-head.x,head.z):bearing;
+      face.x+=.08*Math.sin(direction);
+      face.z-=.08*Math.cos(direction);
     }
     if(snap)eye.copy(face);
     else eye.lerp(face,1-Math.exp(-dt*(walk?24:18)));
@@ -90,7 +107,7 @@ export function createVisor(camera) {
       if(consoleDesk)goal.set(-5.94,1.16,.56);
       goal.y-=.032;
     } else {
-      goal.set(x,job.type==='coolant'?.77:1.22,.13);
+      goal.set(x,job.type==='coolant'?1.03:1.22,.13);
     }
     const horizontal=Math.hypot(goal.x-eye.x,goal.z-eye.z);
     let yaw=Math.atan2(goal.x-eye.x,eye.z-goal.z);
@@ -106,7 +123,7 @@ export function createVisor(camera) {
     turnTo(yaw,pitch,dt,snap);
     const hand=reduced?0:.0019*Math.sin(seconds*2.1);
     camera.rotation.set(dip+hand,-bearing,.24*sway,'YXZ');
-    const wide=small?88:68;
+    const wide=small?88:60;
     const lens=clamp((wide+(operating?6:0)-release*14)/state.zoom,small?64:45,102);
     camera.fov=snap?lens:lerp(camera.fov,lens,1-Math.exp(-dt*9));
     camera.updateProjectionMatrix();
@@ -118,5 +135,9 @@ export function createVisor(camera) {
     return !reduced&&(Math.abs(wrap(yaw-bearing))+Math.abs(pitch-dip)>.005||settling||Math.abs(lens-camera.fov)>.03);
   }
   function reset(){previous=null}
-  return {follow,reset};
+  function hold(){
+    const pose={bearing,dip,previous,time,spin,tilt};
+    return ()=>{({bearing,dip,previous,time,spin,tilt}=pose)};
+  }
+  return {follow,reset,hold};
 }

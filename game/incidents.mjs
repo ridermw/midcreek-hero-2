@@ -3,9 +3,14 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { seeded } from './fabrication.mjs';
 import { finishes, pressureAngle, stampUV } from './faceplates.mjs';
+import { instrumentGlass } from './crystal.mjs';
 import { createPlume, fireOutput } from './plume.mjs';
-import { createRipples } from './ripples.mjs';
+import { bank, createRippleReader, createRipples } from './ripples.mjs';
 import { createJet } from './jet.mjs';
+import { jetContacts } from './deflection.mjs';
+import { pumpSpeed, sites } from './cascade.mjs';
+import { valveStroke } from './drive.mjs';
+import { shoreline } from './spill.mjs';
 
 const tau = Math.PI * 2;
 const { sin, cos, sqrt } = Math;
@@ -249,24 +254,28 @@ const trail = `
   point.xy += vec2(axis.y, -axis.x) * center.w * p.x + axis * (d + center.w) * p.y;
 `;
 
-const vapor = `
-  float s = sin(shape.y), c = cos(shape.y);
-  point.xy += mat2(c,s,-s,c) * vec2(p.x,p.y * shape.x) * center.w;
+// A camera-facing confirmation light would cut across the hub at visor range.
+const tracer = `
+  if (seed < 0.) {
+    point.xyz += mat3(modelViewMatrix) * vec3(p * center.w, 0.);
+    tint.a *= .31;
+  } else { ${trail} }
 `;
 
-// Integrate three slices of a noisy sphere, packed into a single RGB sample.
-const smoke = `
+const tumble = `
+  float s = sin(shape.y), c = cos(shape.y);
+  point.xy += mat2(c,s,-s,c) * vec2(p.x,p.y * shape.x) * center.w;
+  tint.rgb *= .46 + .78*shape.z;
+`;
+
+const flake = `
   void main() {
-    float r = dot(p,p);
-    if (r > 1.) discard;
-    vec2 uv = p * .31 + seed;
-    vec2 twist = texture2D(field, uv * .64 + clock * .035).rg - .5;
-    vec3 n = texture2D(field, uv + twist * .27 - vec2(0., clock * .056)).rgb;
-    vec3 depth = vec3(.64, .92, .64) - r + (n - .5)*1.23;
-    vec3 density = smoothstep(vec3(.01), vec3(.62), depth);
-    float column = dot(density, vec3(.51, .8, .54)) * (1.-smoothstep(.54,1.,r));
-    float light = .57 + .88*n.g + .43*(density.b - density.r) + .36*r;
-    gl_FragColor = vec4(tint.rgb * light, 1.-exp(-column*tint.a));
+    vec3 grain=texture2D(field,p*vec2(.09,.18)+seed).rgb;
+    vec2 bent=vec2(p.x,p.y+(p.x*p.x-.29)*(seed-.5));
+    float edge=length(bent*vec2(.84,1.04))+.71*(grain.b-.5);
+    float aa=clamp(fwidth(edge),.07,.66);
+    float cover=1.-smoothstep(.67-aa,.81+aa,edge);
+    gl_FragColor=vec4(tint.rgb*(.41+1.16*grain.g+.39*p.y),cover*tint.a);
 `;
 
 const spark = `
@@ -278,9 +287,14 @@ const spark = `
 const drop = `
   void main() {
     float r = dot(p,p);
-    float glint = smoothstep(.32,.92,1. - 2.1 * length(p + vec2(.32,.17)));
-    vec3 water = mix(tint.rgb, vec3(1.36,1.71,1.82), glint + smoothstep(.52,1.,r) * .32);
-    gl_FragColor = vec4(water, tint.a * (1. - smoothstep(.52,1.,r)));
+    float z=sqrt(max(0.,1.-r));
+    float light=dot(vec3(p,z),vec3(-.36,.54,.76));
+    float fresnel=.0204+.9796*pow(1.-z,5.);
+    float glint=smoothstep(.923,.997,light);
+    float lower=exp(-14.*dot(p-vec2(.14,-.56),p-vec2(.14,-.56)));
+    vec3 water=tint.rgb*(.28+.41*lower+.23*z)+vec3(1.44,1.66,1.84)*(glint+.31*lower+.51*fresnel);
+    float aa=clamp(fwidth(r),.025,.74);
+    gl_FragColor=vec4(water,tint.a*(.48+.42*glint+.38*fresnel)*(1.-smoothstep(1.-aa,1.,r)));
 `;
 
 const spill = `
@@ -289,6 +303,14 @@ const spill = `
     uniform mat4 mirrorPose;
     uniform sampler2D mirrorImage;
   #endif
+  // Match tileMap's 11 x 4 rounded slots in the rack-side 600 mm panel.
+  float drainGap(vec2 pos) {
+    vec2 tile = mod(pos,vec2(1.2,4.8));
+    vec2 pitch = vec2(.05,.136);
+    vec2 offset = tile-vec2(.05,.096);
+    vec2 slot = pitch*clamp(floor(offset/pitch+.5),vec2(0.),vec2(10.,3.));
+    return length(max(abs(offset-slot)-vec2(.005,.051),vec2(0.)))-.005;
+  }
   void main() {
     vec2 q = p * vec2(1.08,-.7);
     vec4 n = texture2D(field, q * .72 + .42);
@@ -305,6 +327,12 @@ const spill = `
     float aa = clamp(fwidth(bank),.0015,.015);
     float mask = smoothstep(-aa,aa,edge);
     mask *= 1.-smoothstep(.86,.99,max(abs(p.x),abs(p.y)));
+    vec3 eye = normalize(cameraPosition-world);
+    // Project the 7 mm film back to the floor so the cuts stay registered
+    // with the plate even in the low, oblique aisle view.
+    float gap = drainGap(world.xz-eye.xz*world.y/max(.04,eye.y));
+    float lip = clamp(.6*fwidth(gap),.001,.009);
+    mask *= smoothstep(-lip,lip,gap-.001);
     vec2 rimNormal = vec2(dFdx(edge),dFdy(edge));
     vec2 wind = texture2D(field,q*1.15+vec2(clock*.044,0.)).rg-.5;
     if (mask < .001) discard;
@@ -314,85 +342,107 @@ const spill = `
     float meniscus = rim * smoothstep(.36,.74,n.g+.24*(n.b-.5));
     slope += .088*meniscus*normalize(q+vec2(.001));
     vec3 normal = normalize(vec3(slope.x, 1., slope.y));
-    vec3 eye = normalize(cameraPosition - world);
-    vec3 reflected = reflect(-eye, normal);
-    float fresnel = pow(1.-clamp(dot(normal,eye),0.,1.), 3.);
-    float gloss = .45 + .33*fresnel;
-    vec3 liquid = vec3(.018,.046,.061);
+    // Air / coolant, IOR 1.33. Separate absorption in the film from the
+    // reflected hall: a nearly vertical view should see the tile underneath.
+    float fresnel = .0204+.9796*pow(1.-clamp(dot(normal,eye),0.,1.),5.);
+    vec3 reflection;
     #ifdef FLOOR_REFLECTION
       vec2 offset = world.xz + .46*slope;
       vec4 projected = mirrorPose * vec4(offset.x,-offset.y,0.,1.);
       vec2 uv = projected.xy / max(.001,projected.w);
-      vec3 hall = textureLod(mirrorImage,clamp(uv,.001,.999),.16+length(slope)*2.).rgb;
-      liquid = vec3(.003,.010,.014) + min(hall,vec3(3.))*vec3(.85,.965,1.);
-      gloss += .14;
+      vec3 hall = textureLod(mirrorImage,clamp(uv,.001,.999),.13+length(slope)*2.).rgb;
+      reflection = hall*vec3(.85,.965,1.);
     #else
+      vec3 reflected = reflect(-eye, normal);
       float panel = pow(abs(cos(reflected.x*7. + reflected.z*4.)), 92.);
-      liquid += vec3(.14,.19,.22)*(panel+fresnel);
+      reflection = vec3(.14,.19,.22)*(panel+fresnel);
     #endif
-    float crest = smoothstep(.023,.125,length(slope));
+    float crest = smoothstep(.013,.074,length(surface));
+    float sheen = crest*(.31+.69*smoothstep(-.026,.043,dot(surface,vec2(-.45,.89))));
     float glint = meniscus * smoothstep(-.4,.88,rimNormal.y/max(.0001,length(rimNormal)));
+    float opacity = mix(.39+.16*rim+.15*crest,1.,fresnel);
+    vec3 liquid = mix(vec3(.006,.063,.084),reflection,fresnel/opacity);
     liquid *= .54+.46*smoothstep(0.,aa+.01,edge);
-    liquid += vec3(.68,.91,1.)*(glint*.53+crest*crest*.48);
-    float opacity = gloss * (1.-wear*.5) + .18*rim + .15*crest;
-    gl_FragColor = vec4(liquid,mask*min(.94,opacity));
+    liquid += vec3(.68,.91,1.)*(glint*.53+sheen*.39);
+    gl_FragColor = vec4(liquid,mask*(1.-clamp(wear,0.,1.)*.5)*min(.94,opacity));
 `;
 
 const cyan = [.061,.33,.42], foam = [.54,.89,1.03];
 const gravity = 9.81;
 const flight = (h, vy) => (vy + sqrt(vy * vy + 2 * gravity * h)) / gravity;
 
-// A wet sole makes a travelling wave only when it plants, not every frame
-// while it is standing in the puddle. Keep the strike fixed in world space.
+// The two pivot lugs of each boot touch down separately as the sole rolls.
+// Follow the rubber, not the pelvis or the wetness carried out of the spill.
 function wetSteps(scene) {
-  const strikes = [new THREE.Vector4(0,0,0,0), new THREE.Vector4(0,0,0,0)];
   const crew = scene.parent?.getObjectByName('Technician') ?? scene;
-  const shoes = crew.getObjectsByProperty('name', 'Boot');
-  const point = new THREE.Vector3();
-  let planted = 0, shift;
-  return (state, t, dt) => {
-    if (state.reduced || state !== shift) {
-      shift = state;
-      planted = 0;
-      for (const hit of strikes) hit.w = 0;
+  const partner=scene.parent?.getObjectByName('Relay lead');
+  const lugs = [crew,partner].flatMap(actor=>(actor?.getObjectsByProperty('name','Boot')??[]).flatMap(boot =>
+    [-.063,.189].map(offset => ({ boot, offset, point:new THREE.Vector3(), remote:actor===partner }))));
+  const local = new THREE.Matrix4(), contacts = [];
+  let lastStep;
+  return (state, dt, reset) => {
+    contacts.length = 0;
+    if (state.reduced || state.frozen || state.inspect != null || state.station != null) {
+      for (const lug of lugs) lug.down = undefined;
+      lastStep = undefined;
+      return contacts;
     }
-    if (state.reduced || dt <= 0 || state.frozen || state.inspect != null || state.station != null) return strikes;
-    for (let i=0; i<strikes.length; i++) {
-      const hit = strikes[i];
-      if (t-hit.z > .72) hit.w = 0;
-      if (!state.wet) {
-        planted = 0;
-        continue;
-      }
-      const shoe = shoes[i];
-      if (shoe) shoe.localToWorld(point.set(0,0,.08));
-      else if (!i && !shoes.length && Number.isFinite(state.player+state.lane)) point.set(state.player/60, 0, state.lane/60);
-      else continue;
-      if (point.y > .026) planted &= ~(1 << i);
-      if (point.y < .012 && !(planted & (1 << i))) {
-        hit.set(point.x,point.z,t,state.wet);
-        planted |= 1 << i;
-      }
+    if (!reset && !dt) return contacts;
+    scene.updateWorldMatrix(true,false);
+    local.copy(scene.matrixWorld).invert();
+    for (const lug of lugs) {
+      if(lug.remote&&!state.partner){lug.down=undefined;continue}
+      const {boot,offset,point,down} = lug;
+      const {x,y,z} = point;
+      boot.localToWorld(point.set(0,0,offset)).applyMatrix4(local);
+      lug.down = Math.abs(point.y) < (down ? .018 : .011);
+      if (reset || down == null || !down && !lug.down) continue;
+      const dx = point.x-x, dz = point.z-z, distance = Math.hypot(dx,dz);
+      if (distance > .42) continue; // A cut, not a scrape.
+      const speed = distance/dt;
+      const plant = !down;
+      if (!plant && speed < .015) continue;
+      // Clip the sweep to the submerged section of a landing or lift.
+      const submerged = .011-Math.min(Math.abs(y),Math.abs(point.y));
+      const slide = down && lug.down ? 1 : THREE.MathUtils.clamp(submerged/Math.abs(point.y-y),0,1);
+      const fling = Math.min(.24,.53/Math.max(.01,speed))/dt;
+      const plantForce = .59+Math.min(1.16,1.27*Math.abs(y-point.y)/dt+.13*speed);
+      const release = !lug.down && speed>.12 ? Math.min(.47,.38*speed) : 0;
+      contacts.push({
+        x:lug.down ? point.x : x+dx*slide, z:lug.down ? point.z : z+dz*slide,
+        dx:dx*slide, dz:dz*slide, vx:dx*fling, vz:dz*fling,
+        amount:plant ? plantForce : release,
+      });
     }
-    return strikes;
+    const p=state.patrol, step=p?Math.floor(p.distance/.68):-1;
+    if (!reset && p && step>0 && step!==lastStep && p.speed>.1) {
+      const side=step%2?.11:-.11;
+      contacts.push({x:p.x+side*cos(p.yaw)+.15*p.vx,z:p.z+side*sin(p.yaw)+.15*p.vz,
+        amount:.92,vx:.2*p.vx,vz:.2*p.vz});
+    }
+    lastStep=step;
+    return contacts;
   };
 }
 
-function splash(kit, hit, t, x, wear) {
-  const age = t-hit.z;
-  if (!hit.w || age > .23) return;
-  const dx = hit.x - x + .115, dz = hit.y - .715;
-  const bank = Math.min(Math.hypot(dx*.75,dz), Math.hypot((dx+.45)*.66,dz-.02)+.2,
-    Math.hypot((dx-.5)*.85,dz-.08)+.21);
-  if (bank > .52-.13*wear) return;
-  for (let i=0; i<24; i++) {
-    const { a, b, c } = kit.seeds[i];
-    const speed = .45+.76*c;
-    const height = .011+age*(speed-.5*gravity*age);
-    if (height < .01) continue;
-    const r = .074+age*(.24+.59*b);
-    kit.drops.emit(hit.x+r*cos(a*tau),height,hit.y+r*sin(a*tau),.003+.005*c,
-      .003*cos(a*tau),.006*(speed-gravity*age),.003*sin(a*tau),0,foam,.78*hit.w);
+function splash(kit, hit, t, previous, strike) {
+  const age = t-hit.time;
+  const force = sqrt(hit.amount);
+  const count = Math.min(18,Math.ceil(14*hit.amount));
+  for (let i=0; i<count; i++) {
+    const { a, b, c, d } = kit.seeds[i];
+    const vy = (.38+.66*c)*force, flight = 2*vy/gravity;
+    const landed = age >= flight;
+    if (landed && (!strike || c<.72 || previous-hit.time>=flight)) continue;
+    const ux = cos(a*tau), uz = sin(a*tau);
+    const speed = (.19+.57*b)*force;
+    const vx = hit.vx+speed*ux, vz = hit.vz+speed*uz;
+    const dt = Math.min(age,flight), radius = .04+.034*d;
+    const x = hit.x+ux*radius+vx*dt, z = hit.z+uz*radius+vz*dt;
+    // The larger beads kick the film once, where their arcs actually end.
+    if (landed) strike(x,z,.19*force);
+    else kit.drops.emit(x,.009+age*(vy-.5*gravity*age),z,(.0025+.004*c)*force,
+      .005*vx,.005*(vy-gravity*age),.005*vz,0,foam,.76*force);
   }
 }
 
@@ -403,6 +453,7 @@ function spray(drops, x, t, impact, seeds, landing, jet) {
     let vx, vy, vz, age, size, sx = x, y = .46, z = .21;
     let pressure=impact.speed;
     if (rebound) {
+      if(jet.stop<impact.age)continue;
       sx += landing.x;
       z = landing.y;
       y = .009;
@@ -420,7 +471,7 @@ function spray(drops, x, t, impact, seeds, landing, jet) {
       vz = (1.7 + spread * (c - .5)) * pressure;
       size = .0014 + .0045 * c;
     }
-    if(pressure<.04)continue;
+    if(pressure<.04||!rebound&&age>jet.stop)continue;
     const drag = .0035 * b;
     const sway = .019 * age * sin(72 * (t - age));
     drops.emit(sx + vx * age + sway, y + age * (vy - gravity * .5 * age), z + vz * age,
@@ -444,24 +495,47 @@ function coolant(parent, kit) {
   body.cylinder(copper, 0, 0, .184, .081, .042, 8);
   body.cylinder(copper, 0, 0, .207, .062, .012, 16);
   body.cylinder(steel, 0, 0, .208, .042, .049, 6);
-  for (const dy of [-.125, -.214]) body.cylinder(steel, 0, dy, .181, .052, .048, 8, true);
+  const nut = [
+    [.036,-.024],[.047,-.024],[.051,-.022],[.052,-.018],
+    [.052,.018],[.051,.022],[.047,.024],[.036,.024],
+  ].map(([r,y]) => new THREE.Vector2(r,y));
+  for (const dy of [-.125, -.214]) {
+    const flats = new THREE.LatheGeometry(nut,8).rotateY(tau/16);
+    const { position, uv } = flats.attributes;
+    for (let i=0; i<position.count; i++) {
+      uv.setXY(i,.5+position.getX(i)/.104,.5+position.getY(i)/.048);
+    }
+    if (dy<-.17) flats.rotateY(tau/2);
+    body.add(flats, steel, 0, dy, .181, 'union');
+  }
   body.cylinder(black, 0, -.17, .181, .045, .042, 16, true);
+  for (const y of [-.153,-.187]) {
+    body.add(new THREE.TorusGeometry(.045,.0024,5,24).rotateX(tau/4),0x56706c,0,y,.181);
+  }
+  for (const [x,y,r] of [[-.014,-.201,.0017],[-.011,-.207,.0027],[.015,-.222,.0015],[.009,-.204,.0011]]) {
+    const bead = new THREE.SphereGeometry(r,8,5).scale(1,1.38,.77);
+    stampUV(bead,'alloy',4);
+    body.add(bead,0x93cbd0,x,y,.229);
+  }
   body.cylinder(rubber, .182, .101, .157, .081, .012, 32);
-  body.turned(nickel, .182, .101, .18, [[.076,-.02],[.076,.018]],40);
+  body.turned(nickel, .182, .101, .18, [[.076,-.02],[.076,.018]],44);
   body.turned(steel, .182, .101, .19, [
-    [.076,.005],[.078,.009],[.077,.015],[.072,.019],[.069,.018],[.067,.013],
-  ],40);
-  body.turned(black, .182, .101, .202, [[.068,.003],[.065,.0005]],40);
-  body.disc('dial', .182, .101, .203, .066, 40);
+    [.076,.005],[.078,.008],[.0786,.011],[.0781,.014],[.0766,.017],[.0745,.019],
+    [.072,.0197],[.070,.0194],[.068,.018],[.067,.016],[.067,.013],
+  ],44);
+  body.turned(black, .182, .101, .19, [
+    [.068,.015],[.066,.016],[.065,.015],[.065,.006],[.064,.005],
+  ],44);
+  body.disc('dial', .182, .101, .197, .066, 44);
   const needle = new Assembly();
-  const tip = new THREE.BoxGeometry(.057,.006,.0015);
+  const tip = new RoundedBoxGeometry(.057,.006,.0015,1,.0006);
   const p = tip.attributes.position;
   for (let i=0; i<p.count; i++) if (p.getX(i)>0) p.setY(i,p.getY(i)*.23);
   needle.add(tip, red, .0285, 0, 0);
   needle.box(black, -.009, 0, 0, .014, .007, .002);
-  needle.cylinder(black, 0, 0, 0, .007, .006, 12);
-  needle.cylinder(steel, 0, 0, .003, .0037, .002, 10);
-  const gauge = needle.build(valve, kit.finish, .182, .101, .207);
+  needle.turned(black, 0, 0, 0, [[.007,-.003],[.007,.001],[.0065,.0025],[.005,.003],[.003,.003]],24);
+  needle.cylinder(steel, 0, 0, .003, .0037, .002, 20);
+  const gauge = needle.build(valve, kit.finish, .182, .101, .201);
   body.box(nickel, .17, -.098, .156, .151, .059, .009, .004);
   body.box(black, .17, -.098, .161, .134, .044, .008);
   const status = lamp(valve, kit, .17, -.098, .167, .114, .026);
@@ -469,8 +543,8 @@ function coolant(parent, kit) {
 
   const grip = new Assembly();
   const arc = tau/48;
-  grip.add(new THREE.TorusGeometry(.109,.016,8,46,46*arc).rotateZ(13*arc), red, 0, 0, 0);
-  grip.add(new THREE.TorusGeometry(.109,.016,8,2,2*arc).rotateZ(11*arc), white, 0, 0, 0);
+  grip.add(new THREE.TorusGeometry(.109,.016,10,51,46*arc).rotateZ(13*arc), red, 0, 0, 0, 'wheel');
+  grip.add(new THREE.TorusGeometry(.109,.016,10,3,2*arc).rotateZ(11*arc), white, 0, 0, 0);
   for (let i = 0; i < 5; i++) {
     const a = tau * i / 5;
     const spoke = new RoundedBoxGeometry(.024,.087,.018,1,.004);
@@ -478,7 +552,9 @@ function coolant(parent, kit) {
     for (let j=0; j<v.count; ++j) v.setX(j,v.getX(j)*(1-v.getY(j)*6));
     grip.add(spoke.rotateZ(a),red,-.064*sin(a),.064*cos(a),0);
   }
-  grip.cylinder(red, 0, 0, 0, .038, .034, 20);
+  grip.turned(red, 0, 0, 0, [
+    [.038,-.017],[.038,.011],[.037,.014],[.035,.016],[.032,.017],[.027,.017],
+  ]);
   grip.cylinder(black, 0, 0, .017, .028, .004, 16);
   grip.cylinder(steel, 0, 0, .021, .024, .009, 6);
   grip.cylinder(rubber, 0, 0, .026, .011, .002, 6);
@@ -492,6 +568,9 @@ function coolant(parent, kit) {
   collar.box(steel, 0, 0, 0, .155, .046, .021, .005);
   const seal = collar.build(valve, kit.finish, 0, -.17, .181);
   const park = parkable(valve, kit.finish);
+  // The transparent cover must not be flattened into the parked opaque batch.
+  const { geometry, material } = kit.crystal ??= instrumentGlass();
+  mount(valve, new THREE.Mesh(geometry,material), .182, .101, .204);
   const slick = film(parent, kit, 2.16, 1.4, -.115, .007, .715, spill, true);
   const water = slick.material.uniforms;
   const reflection = kit.reflection;
@@ -505,57 +584,78 @@ function coolant(parent, kit) {
     };
   }
   const landing = new THREE.Vector2();
-  const jet=createJet(parent,kit.flow.clock,Boolean(reflection));
-  const ripples = createRipples();
-  const touch = new THREE.Vector4();
+  const jet=createJet(parent,kit.flow.clock,Boolean(reflection),kit.flow.field.value,kit.tubes);
+  const ripples = createRipples(), read = createRippleReader();
+  const drags = [];
   water.ripples = {value:ripples.map};
-  let center,previous=-1,drip=-1,shore;
-  function strike(x,z,amount,tap=false) {
-    const u=x-center,v=z-.715;
-    const bank=Math.min(Math.hypot(.75*u,v),Math.hypot(.66*(u+.45),v-.02)+.2,Math.hypot(.85*(u-.5),v-.08)+.21);
-    if(!(bank<shore))return false;
+  let center, previous=-1, drip=-1, shore, hits=Object.freeze([]);
+  function strike(x,z,amount,tap=false,vx=0,vz=0,time=previous) {
+    const u=x-center,v=z-slick.position.z;
+    if (!(bank(u,v)<shore && amount>0 && Number.isFinite(amount))) return false;
     ripples.strike(u,v,amount);
-    if(tap)touch.set(x,z,previous,amount);
+    if (tap) {
+      const hit = Object.freeze({x,z,time,vx,vz,amount:Math.min(2,amount)});
+      hits = Object.freeze([...hits.slice(-3),hit]);
+    }
     return true;
   }
   function animate({ state, bay, a, b, t, dt, x, errors, archive, alternate, bar = alternate ? 4.6 : 2.8, pressure: strain, reset }) {
-    if(reset||center!==x+slick.position.x||t<previous) {
+    const recorded=state.rippleFrames?.[bay];
+    if(!state.replaying && (!recorded||reset||center!==x+slick.position.x||t<previous)) {
       center=x+slick.position.x;
       ripples.reset();
       previous=drip=-1;
-      touch.w=0;
+      hits=Object.freeze([]);
     }
-    const close = ramp(.18, .74, a);
+    const {closed:close}=valveStroke(a);
     const fit = ramp(.22, .74, b);
-    wheel.rotation.z = .49 - tau * 1.23 * close;
-    gauge.rotation.z = pressureAngle(bar * (1-close));
+    wheel.rotation.z = .49 - 4.64*close;
+    const head=bar*pumpSpeed(state.plant)**2;
+    gauge.rotation.z = pressureAngle(head * (1-close)**2);
     seal.position.z = .181 + (alternate ? .023 : .122) * (1 - fit);
     seal.rotation.y = (alternate ? -.59 : 1.2) * (1 - fit);
     seal.rotation.z = alternate ? -.18*(1-fit) : 0;
-    const pressure = (1 - ramp(.26, .83, a)) * (1 + .17 * strain) * sqrt(bar/2.8);
+    const pressure = (1-close) * (state.plant?1:1 + .17 * strain) * sqrt(head/2.8);
     const impact=jet.update(t,pressure,state,bay);
+    if(!state.reduced&&((!archive&&(pressure>.02||impact.speed>.02))||state.wash?.bay===bay))
+      kit.wash.collect(state,t,dt,bay,x,jet,impact);
     const {range}=impact;
     landing.set(-.35 * range, .21 + 1.7 * range);
-    water.strength.value = impact.speed;
-    water.wear.value = ramp(.25, 1, b) * (1 - .12 * errors);
-    shore=.46-.13*water.wear.value;
-    for (const hit of kit.strikes) {
-      if(hit.w&&hit.z>previous)strike(hit.x,hit.y,hit.w*1.5);
-      splash(kit,hit,t,x,water.wear.value);
-    }
-    if(touch.w)splash(kit,touch,t,x,water.wear.value);
+    water.strength.value = jet.stop<impact.age?0:impact.speed;
+    water.wear.value = state.plant ? (.46-shoreline(state.plant))/.13 : ramp(.25, 1, b) * (1 - .12 * errors);
     if (a >= .83 && fit < .64 && impact.speed<.02) {
       const age = Math.max(0,t%1.14-.18);
       const fall = flight(.45,0);
       if (age < fall) kit.drops.emit(x-age*.121, .46-.5*gravity*age*age, .23+age*.52,
         .003+.007*ramp(0,.18,t%1.14), 0, -.004-.029*age, .001, 0, foam, .91);
-      else if(drip!==Math.floor(t/1.14)) {
+      else if(!state.replaying && dt>0 && drip!==Math.floor(t/1.14)) {
         drip=Math.floor(t/1.14);
         ripples.strike(-fall*.121-slick.position.x,.23+fall*.52-slick.position.z,.42);
       }
     }
-    ripples.update(dt,landing.x-slick.position.x,landing.y-slick.position.z,impact.speed);
-    previous=t;
+    if (state.replaying) {
+      water.ripples.value=read(recorded?.normal);
+      for (const hit of recorded?.hits ?? []) splash(kit,hit,t);
+    } else {
+      shore=.46-.13*water.wear.value;
+      drags.length=0;
+      for (const contact of kit.contacts) {
+        const {x,z,amount,vx,vz,dx,dz}=contact;
+        if (amount) strike(x,z,amount,true,vx,vz,t);
+        const u=x-center, v=z-slick.position.z;
+        if ((dx || dz) && bank(u,v)<shore) drags.push({x:u,z:v,dx,dz});
+      }
+      for (const hit of hits) splash(kit,hit,t,previous,strike);
+      if (hits.length && t-hits[0].time>.31) hits=Object.freeze(hits.filter(hit=>t-hit.time<=.31));
+      ripples.update(dt,landing.x-slick.position.x,landing.y-slick.position.z,
+        jet.stop<impact.age?0:impact.speed,drags);
+      previous=t;
+      water.ripples.value=ripples.map;
+      const normal=ripples.frame;
+      if (recorded?.normal!==normal || recorded?.hits!==hits) {
+        state.rippleFrames=Object.freeze({...state.rippleFrames,[bay]:Object.freeze({normal,hits})});
+      }
+    }
     status.setHex(fit > .9 ? good : close > .85 ? yellow : bad);
     if (pressure>0||impact.speed>0) {
       kit.jet=jet;
@@ -568,17 +668,83 @@ function coolant(parent, kit) {
   return animate;
 }
 
+function impeller(fan, field) {
+  // One sector per vane, from the trailing hem over the crown and rolled
+  // leading edge. The margins meet behind the blade to carry the shutter.
+  const pitch = tau/7, spans = 28, parts = [];
+  const profile = [[null,.173],[1,.179],[.97,.182],[.9,.184],[.55,.194],
+    [0,.204],[-.5,.21],[-.86,.211],[-.94,.21],[-.98,.208],[-1,.201],[null,.173]];
+  for (let i=-3; i<=3; i++) {
+    const vane = new THREE.PlaneGeometry(1,1,spans,profile.length-1);
+    const { position, uv } = vane.attributes;
+    for (let j=0; j<position.count; j++) {
+      const s = uv.getX(j), r = .055+.182*s;
+      const [u, z] = profile[Math.floor(j/(spans+1))];
+      const chord = .14+.12*sin(2.84*s)+.07*sqrt(1-s**12);
+      const angle = i*pitch + (u === null ? (uv.getY(j)-.5)*pitch : u*chord);
+      const bend = .08+s*(1.06-s*(.69+.56*s));
+      position.setXYZ(j,r*cos(angle+bend),r*sin(angle+bend),z);
+      uv.setXY(j,angle,chord);
+    }
+    vane.computeVertexNormals();
+    parts.push(vane);
+  }
+  const shutter = { value:0 };
+  const material = new THREE.MeshStandardMaterial({ roughness:.48, metalness:.16 });
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, { shutter, field });
+    const varyings = 'uniform float shutter; varying vec2 disc, blade; varying vec3 swept; varying float blur;\n';
+    shader.vertexShader = varyings + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      disc=position.xy/.238;
+      blade=uv;
+      swept=normalMatrix*vec3(-.22*disc.y,.22*disc.x,1.);
+      blur=smoothstep(.018,.23,shutter);
+      transformed.z=mix(position.z,.194,blur);
+    `);
+    shader.fragmentShader = varyings + 'uniform sampler2D field;\n' +
+      shader.fragmentShader.replace('#include <color_fragment>', `
+        const float pitch=6.2831853/7.;
+        float r=length(disc);
+        float angle=blade.x, chord=blade.y;
+        float vane=mod(angle+.5*pitch,pitch)-.5*pitch;
+        float aperture=min(.41,shutter+length(fwidth(disc))/max(.18,r));
+        float sector=1.-smoothstep(-aperture,aperture,abs(vane)-chord);
+        float next=1.-smoothstep(-aperture,aperture,pitch-abs(vane)-chord);
+        float coverage=sector+next;
+        float indexVane=1.-smoothstep(-aperture,aperture,abs(angle)-chord);
+        vec3 enamel=mix(vec3(.31,.428,.46),vec3(.003,.343,.354),indexVane/max(.001,coverage));
+        vec3 grain=texture2D(field,disc*1.74).rgb-.5;
+        float lip=1.-smoothstep(.005,.022+aperture,abs(vane+.9*chord));
+        float polish=1.+(.26*grain.b+.12*grain.r+.54*lip+.33*cos(7.*vane+.82))*(1.-blur)/(1.+14.*shutter);
+        diffuseColor.rgb=enamel*polish*(1.-.48*smoothstep(.83,1.,r));
+      `).replace('#include <normal_fragment_maps>', `
+        normal=normalize(mix(normal,swept,blur));
+      `).replace('#include <opaque_fragment>', `
+        if(coverage<.001)discard;
+        outgoingLight=mix(vec3(.003,.006,.008),outgoingLight,coverage);
+        #include <opaque_fragment>
+      `);
+  };
+  const wheel = mount(fan, new THREE.Mesh(mergeGeometries(parts), material));
+  wheel.receiveShadow = true;
+  return (angle, speed, spin) => {
+    shutter.value = speed * (.008 + .018*spin);
+    wheel.rotation.z = angle + .5*shutter.value;
+  };
+}
+
 const lint = `
   void main() {
     vec4 n = texture2D(field, p * .51);
     float radius = length(p);
+    vec4 grit = texture2D(field, p * vec2(1.16,2.7) + .18*n.r);
     float dirt = n.r + n.g*.35 + .42*n.b + .18*radius - p.x*.095 - p.y*.22;
-    float clump = smoothstep(.84,1.14,dirt - strength*(.85 + n.r));
-    float fibre = texture2D(field, p * vec2(.61,2.3) + .12*n.r).a;
-    vec3 dust = vec3(.53,.405,.265) * (.13 + .92*fibre + n.b * .36);
-    float veil = wear * (.27+.17*radius) * smoothstep(.23,.32,radius);
-    float opacity = (clump + veil) * (1.-smoothstep(.91,.97,radius));
-    gl_FragColor = vec4(mix(dust,vec3(.109,.234,.28),wear),opacity);
+    float mat = dirt - strength*(.74 + .79*n.r) + .29*(grit.b-.5);
+    float fibre = smoothstep(.55,.83,grit.a+.51*(grit.r-.5));
+    float clump = smoothstep(.81,1.13,mat+.19*(fibre-.39));
+    vec3 dust = vec3(.54,.392,.244) * (.095 + .51*fibre + n.b*grit.g);
+    gl_FragColor = vec4(dust,clump*(1.-smoothstep(.91,.97,radius)));
 `;
 
 const specks = `
@@ -589,28 +755,75 @@ const specks = `
     gl_FragColor = vec4(vec3(.054,.032,.02), edge * debris * strength * (1.+.23*wear));
 `;
 
-const dirt = [.43,.31,.18], warm = [.81,.34,.089], draft = [.39,.69,.74];
+const dirt = [.16,.09,.043], straw = [.78,.53,.286], lintGrey = [.52,.436,.382];
+const warm = [.84,.46,.13], draft = [.32,.68,.78];
+const sweeps = 12, flakes = 16, motes = 40;
+
+function brushDust(kit, state, bay, x, t, progress) {
+  // Only crossings belong to the stroke. Flight continues on the scene clock
+  // through a regrip. Replace the short list so recorded frames keep their own.
+  let times = state.brushDust?.bay === bay ? state.brushDust.times : [];
+  const count = Math.min(sweeps, Math.floor((progress-.18)*20)+1);
+  if (!state.replaying && progress < 1 && count > times.length) {
+    times = times.concat(Array(count-times.length).fill(t));
+    state.brushDust = { bay, times };
+  }
+  for (let k=0; k<times.length; k++) {
+    const age = t-times[k];
+    if (age<0 || age>2.12) continue;
+    const fade = 1-ramp(1.48,2.12,age);
+    const stroke = .18+.05*k;
+    const dx = .11*cos(stroke*tau*2), dy = .12*sin(stroke*tau*3);
+    const sweep = -sin(stroke*tau*2), lift = cos(stroke*tau*3);
+    for (let i=0; i<flakes; i++) {
+      const {a,b,c,d} = kit.seeds[flakes*k+i];
+      const drag = .83+3.24*b*b;
+      const origin = 1.48+dy+.106*(c-.5);
+      const speed = .53*lift+.99*(d-.24);
+      // Rational drag gives a terminal speed and a quadratic tile contact.
+      const landing = flight(origin-.006,speed+drag*(origin-.006));
+      const air = Math.min(age,landing);
+      const glide = air/(1+drag*air);
+      const height = origin+(speed-.5*gravity*air)*glide;
+      const landed = age>=landing;
+      const roll = a*tau+air*(6+17*d);
+      const flutter = b*.046*sin(roll)*glide;
+      const horizontal = dx+.204*(a-.5)+(.52*sweep+1.94*(a-.5))*glide+flutter;
+      const z = .242+(.17+.57*c)*glide;
+      const thin = Math.abs(cos(roll));
+      kit.debris.emit(x+horizontal,height,z,(.0015+.0056*d*d)*(1-.31*b),
+        landed ? .23 : .21+.66*thin,landed ? 0 : roll,landed ? .31 : thin,c,
+        i%3===0 ? dirt : i%3===1 ? straw : lintGrey,fade*.93);
+    }
+  }
+}
+
 function airflow(kit, x, t, spin, heat, after) {
-  // Thermal plumes curl up the side rails. As the intake recovers, the same
-  // suspended motes turn inwards and accelerate into the swept blades.
-  for (let i=0; i<21; ++i) {
-    const { a, b, c } = kit.seeds[i];
-    const u = (t*(.69+.18*a)+c)%1;
-    const lane = i%3-1;
-    const w = 6.2*u+2.7*lane+1.31*t;
-    const dx = lane*.151+.033*sin(w)+.054*(a-.5);
-    const y = 1.69+.698*u;
-    const z = .202+.051*cos(w)+.13*u;
-    const fade = sin(Math.PI*u)*(1-ramp(.53,1.25,after));
-    if (spin < 1) kit.cloud.emit(x+dx,y,z,.029+.048*u,2.63,-.24*cos(w),0,
-      b,warm,.088*fade*(1-spin)*heat);
-    const radius = .112+.24*(1-u*u)+.072*b;
-    const turn = a*tau+2.4*u*u;
-    const vx = spin*(radius*cos(turn)-dx);
-    const vy = spin*(1.48+radius*sin(turn)-y);
-    const vz = spin*(.24+.55*(1-u*u)-z);
-    kit.sparks.emit(x+dx+vx,y+vy,z+vz,.003+.004*b,-.009*spin*sin(turn),.012-.009*spin,
-      -.046*spin*u,0,spin > .45 ? draft : warm,fade*(.39+.16*heat));
+  const gain = 1-ramp(.53,1.25,after);
+  for (let i=0; i<motes; ++i) {
+    const {a,b,c,d} = kit.seeds[sweeps*flakes+i];
+    const u = (t*(.53+.37*a)+c)%1;
+    const w = 7.2*u+tau*b+1.31*t;
+    const lift = 1-(1-u)**2;
+    const dx = (i%2 ? .21 : -.21)+.039*sin(w)+.099*(a-.5);
+    const y = .12+.64*lift+.026*cos(w);
+    const z = .242+.034*cos(w)+.11*u;
+    const pull = .21*u+.79*u*u*u;
+    const radius = .274+.119*b-(.197+.066*b)*pull;
+    const turn = a*tau-1.42*pull;
+    const ca = cos(turn), sa = sin(turn);
+    const px = x+dx+spin*(radius*ca-dx);
+    const py = 1.48+y+spin*(radius*sa-y);
+    const pz = z+spin*(.485+.092*d-(.27+.092*d)*pull-z);
+    const fade = gain*ramp(0,.19,u)*(1-ramp(.83,1,u));
+    const cool = spin>.21+.64*d;
+    kit.debris.emit(px,py,pz,.0016+.0021*d,.31+.32*b,w,.62+.31*sin(w),d,
+      cool?lintGrey:straw,fade*.88);
+    if (i%2===0) {
+      const length = spin*(.001+.015*u*u);
+      kit.sparks.emit(px,py,pz,.0017+.0017*d,length*(sa-.47*ca),
+        .004*(1-spin)*(1-u)-length*(ca+.47*sa),-length,0,cool?draft:warm,fade*heat*.54);
+    }
   }
 }
 
@@ -644,22 +857,8 @@ function thermal(parent, kit) {
   body.build(fan, kit.finish).castShadow = true;
   const status = lamp(fan, kit, .115, -.319, .168, .18, .02);
   const park = parkable(fan, kit.finish);
-  const rotor = new Assembly();
-  const blade = new THREE.Shape();
-  blade.moveTo(.035, .008);
-  blade.bezierCurveTo(.072,.064, .117,.137, .202,.122);
-  blade.bezierCurveTo(.219,.104, .234,.045, .234,.011);
-  blade.bezierCurveTo(.118,.067, .123,-.011, .035,-.03);
-  blade.closePath();
-  const vane = new THREE.ExtrudeGeometry(blade, {
-    depth:.007, curveSegments:7, bevelSegments:1, bevelThickness:.003, bevelSize:.002,
-  });
-  const { position, uv } = vane.attributes;
-  for (let i=0; i<uv.count; ++i) uv.setXY(i,(position.getX(i)-.03)/.21,(position.getY(i)+.04)/.19);
-  vane.rotateX(-.16);
-  for (let i=0; i<7; ++i) rotor.add(vane.clone().rotateZ(tau*i/7), i ? 0xa9c2c7 : blue, 0, 0, 0);
-  const wheel = rotor.build(fan, kit.finish, 0, 0, .192);
-  const filter = film(fan, kit, .51, .51, 0, 0, .21, lint);
+  const rotate = impeller(fan, kit.flow.field);
+  const filter = film(fan, kit, .51, .51, 0, 0, .216, lint);
   const cartridge = new Assembly();
   for (const s of [-1,1]) {
     cartridge.box(nickel, s*.258, 0, 0, .021, .5, .024);
@@ -679,32 +878,28 @@ function thermal(parent, kit) {
   const residue = film(parent, kit, 1.05, .59, 0, .006, .451, specks, true);
   return ({ state, bay, a, b, t, dt, x, errors, reduced, archive, alternate, pressure, after }) => {
     const clear = ramp(.17, .8, a), spin = ramp(.23, .84, b);
+    const speed = (1 - clear) * (1.54 + 1.12*sin(6*t)) + spin * 11;
     // The mesh is pooled by fault type; the unwrapped angle belongs to the bay.
     if (!state.replaying) {
       const fans = state.rackFans ??= {};
-      const speed = (1 - clear) * (1.54 + 1.12*sin(6*t)) + spin * 11;
       fans[bay] = (fans[bay] ?? 0) - dt * speed;
     }
-    wheel.rotation.z = state.rackFans?.[bay] ?? 0;
-    drawer.visible = alternate && clear<1;
+    rotate(state.rackFans?.[bay] ?? 0, reduced ? 0 : speed, spin);
+    // Keep the cartridge under the fingertips until they release the lip.
+    drawer.visible = alternate && a<.88;
     drawer.position.y = -.39*clear;
     drawer.position.z = .263+.095*clear;
     drawer.rotation.x = -.26*clear;
-    filter.visible = (!alternate && clear < 1) || spin > 0 && !reduced && !archive;
+    filter.visible = !alternate && clear < 1;
     filter.material.uniforms.strength.value = clear;
-    filter.material.uniforms.wear.value = spin;
     residue.visible = clear > 0;
     residue.material.uniforms.strength.value = .68 * clear;
     residue.material.uniforms.wear.value = errors;
     status.setHex(spin > .68 ? good : clear > .92 ? yellow : bad);
     park(archive);
-    if (!archive && after < 1.25) airflow(kit,x,t,spin,1+.46*pressure,after);
-    if (!alternate && !reduced && clear > 0 && a < 1) for (let i = 0; i < 31; i++) {
-      const { a: side, b: depth, c } = kit.seeds[i];
-      const u = (a - .15 - c*.46)*2.45;
-      if (u < 0 || u > 1) continue;
-      kit.cloud.emit(x+(side-.5)*(.41+u*.48), 1.54+.12*c-1.48*u*u, .25+u*depth*.52,
-        .014+.042*u, .88, 3*u, 0, c, dirt, .59*(1-u));
+    if (!archive && !reduced && after < 1.25) {
+      airflow(kit,x,t,spin,1+.46*pressure,after);
+      if (!alternate && clear>0) brushDust(kit,state,bay,x,t,a);
     }
   };
 }
@@ -821,8 +1016,13 @@ function remote(parent, kit) {
   body.box(black, .079, 1.22, .481, .09, .048, .006);
   body.label('CUT', -.115, 1.113, .481, .083, .038);
   body.label('GAS', .115, 1.113, .481, .083, .038);
-  body.turned(nickel, 0, 1.113, .481, [[.074,-.002],[.074,.006],[.069,.011],[.053,.012]]);
-  body.turned(yellow, 0, 1.113, .49, [[.067,-.001],[.066,.006],[.061,.009],[.051,.008],[.05,.003]]);
+  body.turned(steel, 0, 1.113, .481, [
+    [.074,-.002],[.074,.004],[.073,.007],[.071,.0095],[.068,.011],[.053,.012],
+  ],38);
+  body.turned(yellow, 0, 1.113, .49, [
+    [.067,-.001],[.067,.003],[.066,.006],[.064,.008],[.061,.009],
+    [.054,.009],[.052,.008],[.0505,.006],[.05,.003],
+  ],38);
   body.cylinder(black, 0, 1.113, .489, .053, .018, 24);
   for (let i=0; i<=4; ++i) {
     const a = tau*i/16;
@@ -839,14 +1039,15 @@ function remote(parent, kit) {
   const plunger = new Assembly();
   plunger.cylinder(black, 0, 0, -.017, .033, .04);
   plunger.turned(red, 0, 0, 0, [
-    [.038,-.014],[.047,-.014],[.05,-.009],[.05,.01],[.047,.016],[.041,.017],[.037,.014],
-  ]);
-  plunger.cylinder(0xd42614, 0, 0, 0, .039, .029, 28);
+    [.038,-.014],[.045,-.014],[.048,-.013],[.0495,-.011],[.05,-.008],[.05,.01],
+    [.049,.013],[.0475,.015],[.045,.0165],[.042,.017],[.039,.016],[.037,.014],
+  ],38);
+  plunger.add(new THREE.CylinderGeometry(.038,.038,.029,48).rotateX(tau/4),0xe6301c,0,0,0,'thumb');
   for (let i=0; i<12; ++i) {
     const a = i*tau/12;
-    plunger.box(0xa3281c, -.05*sin(a), .05*cos(a), 0, .005, .002, .017, 0, a);
+    plunger.cylinder(0xa3281c, -.049*sin(a), .049*cos(a), 0, .002, .017, 8);
   }
-  plunger.box(0xa3281c, 0, 0, .014, .024, .062, .006, 0, 0, 'grip');
+  plunger.box(0xa3281c, 0, 0, .014, .024, .062, .006, .002, 0, 'grip');
   plunger.box(white, 0, 0, .017, .006, .053, .004);
   for (const sign of [-1,1]) plunger.box(white, .005*sign, .022, .017, .004, .015, .003, 0, .75*sign);
   const button = plunger.build(stand, kit.finish, 0, 1.113, .521);
@@ -913,39 +1114,43 @@ const stations = { coolant, thermal, power, fire };
 const points = { coolant:.63, thermal:1.48, power:1.16, fire:1.12 };
 const locked = [.11,1.71,1.32], inspection = [.04,.65,1.23];
 
-export function createIncidents(scene, reflection, compact) {
+export function createIncidents(scene, reflection, compact, tubes) {
   const group = mount(scene, new THREE.Group());
   const flow = { field: { value: turbulence() }, clock: { value: 0 } };
   const random = seeded(4771);
   const steps = wetSteps(scene);
   const kit = {
-    finish: finishes(), flow, reflection, compact,
+    finish: finishes(), flow, reflection, compact, tubes, wash:jetContacts(scene),
     seeds: Array.from({length:232}, () => ({a:random(), b:random(), c:random(), d:random()})),
-    cloud: particles(group, flow, 64, vapor, smoke, 2),
-    sparks: particles(group, flow, 32, trail, spark, 4, true),
-    drops: particles(group, flow, 280, trail, drop, 5),
+    debris: particles(group, flow, sweeps*flakes+motes, tumble, flake, 2),
+    sparks: particles(group, flow, 32, tracer, spark, 4, true),
+    drops: particles(group, flow, 384, trail, drop, 5),
   };
-  const layers = [kit.cloud, kit.sparks, kit.drops];
+  const layers = [kit.debris, kit.sparks, kit.drops];
   const pool = [];
-  let lastTime = 0, lastShift, held=false, lastStep=-1;
+  let lastTime = 0, lastShift, held=false, replaying=false;
 
   function splashAt(x,z,amount=1.47,tap=false) {
-    if(held)return false;
+    if(held || replaying)return false;
     return pool.some(p=>p.root.visible&&p.animate.strike?.(x,z,amount,tap));
   }
 
   function update(state, job, time, dt) {
-    const reduced = state.reduced;
+    const reduced = !!state.reduced;
+    replaying = !!state.replaying;
     const t = reduced ? 1.25 : time;
-    const delta = reduced ? 0 : Math.min(dt, Math.max(0, time - lastTime));
+    const delta = reduced || replaying ? 0 : Math.min(dt, Math.max(0, time - lastTime));
     const reset=lastShift!==state||time<lastTime||held!==reduced;
-    lastShift=state;
-    held=reduced;
-    lastTime = time;
+    if (!replaying) {
+      lastShift=state;
+      held=reduced;
+      lastTime=time;
+      if (reset) state.rippleFrames=undefined;
+      kit.contacts=steps(state,delta,reset);
+    }
     flow.clock.value = t;
     kit.jet=null;
     kit.plume = null;
-    kit.strikes = steps(state,t,delta);
     const done = state.phase === 'clear' || state.phase === 'done';
     const progress = state.phase === 'work' ? state.progress : 0;
     for (const part of pool) part.root.visible = false;
@@ -961,37 +1166,37 @@ export function createIncidents(scene, reflection, compact) {
         pool.push(part);
       }
       const x = (bay*48+24)/60;
-      const fixed = !active || done;
+      const fixed = state.plant ? item.done : !active || done;
+      const step = item.step??state.step;
+      const travel = active?progress:item.progress??0;
       part.root.visible = true;
       part.root.position.x = x;
       if (!fixed) part.restored = null;
       else part.restored ??= active ? state.restoredAt ?? time : -Infinity;
       part.animate({
-        state, bay, x, t, dt:delta, reduced, reset, target:item.target, alternate:item.alternate, archive:!active,
+        state, bay, x, t, dt:delta, reduced, reset, target:item.target, alternate:item.alternate, archive:!active&&fixed,
         bar:item.sample?.target,
-        a:fixed || state.step ? 1 : progress,
-        b:fixed ? 1 : state.step ? progress : 0,
+        a:fixed || step ? 1 : travel,
+        b:fixed ? 1 : step ? travel : 0,
         after:fixed ? reduced ? Infinity : Math.max(0, time-part.restored) : 0,
         errors:Math.min(4, item.errors ?? state.jobErrors ?? 0),
-        pressure:active ? state.pressure ?? 0 : 0,
+        pressure:active||state.plant ? state.pressure ?? 0 : 0,
       });
-      if (!fixed && (state.scan || state.precision || state.shock > 0)) {
+      if (active && !fixed && (state.scan || state.precision || state.shock > 0)) {
         const remote = type === 'fire';
         const tint = state.precision ? locked : state.scan ? inspection : orange;
         const intensity = state.precision || state.scan ? .28 : .31*state.shock;
         kit.sparks.emit(remote ? item.target/60-.23 : x, points[type], remote ? .54 : .259,
-          remote ? .177 : .303, 0, 0, 0, 0, tint, intensity);
+          remote ? .177 : .303, 0, 0, 0, type==='thermal' ? -1 : 0, tint, intensity);
       }
     }
-    for (const item of state.history ?? []) if (item.bay !== job.bay) show(item, false);
-    show(job, true);
-    const p=state.patrol;
-    const step=p?Math.floor(p.distance/.68):-1;
-    if(p&&step>0&&step!==lastStep&&p.speed>.1){
-      const side=step%2?.11:-.11;
-      splashAt(p.x+side*cos(p.yaw)+.15*p.vx,p.z+side*sin(p.yaw)+.15*p.vz,.92,true);
+    if(state.plant) {
+      for(const item of sites(state))show(item,item.index===state.index);
+    }else{
+      for (const item of state.history ?? []) if (item.bay !== job.bay) show(item, false);
+      if(state.phase!=='listen')show(job, true);
     }
-    lastStep=step;
+    kit.wash.show(state,t,delta,kit.drops,splashAt);
     for (const layer of layers) layer.flush();
   }
   return { update, splashAt, get plume(){return kit.plume}, get jet(){return kit.jet} };

@@ -4,7 +4,7 @@
 
 ## First call
 
-Turn on the speaker for sound. Choose Jo or Max, tap the red alarm or **Go to rack**, and pick **On foot**. At B07, close the valve before fitting the seal. Watch the pressure needle drop and the last of the water hit the tiles. Try the same repair with **Visor** (`H`) and **Manual tools** enabled in the pause menu.
+Turn on the speaker for sound. Choose Jo or Max, select **Dispatch** and **On foot**, then walk to B07. Press `R` to face the objective and `Space` to work when close. Close the valve before fitting the seal. Watch the pressure needle drop and the last of the water hit the tiles. Try the same repair with **Visor** (`H`) and **Manual tools** enabled in the pause menu.
 
 The four Practice calls cover cooling, airflow, power and remote suppression. Fire routes use the outer aisle to reach the exit console, not the burning rack. Practice has unlimited retries. **New shift** replaces the current run; **Resume** does not.
 
@@ -15,10 +15,11 @@ The four Practice calls cover cooling, airflow, power and remote suppression. Fi
 | Dispatch or select an action | Tap the button, press its number (`1` to `4`), or use Tab and Enter. |
 | Pause or return | Menu or Escape. Escape backs out of inspection, Floor, replay or a dialog first. |
 | Inspect or tour | Magnifier, then tap a rack or use Left and Right. **Tour** visits the entrance, cooling plant and perimeter. Neither costs energy. |
-| Change the view | Drag to orbit, use the zoom buttons or wheel, and tap the percentage to recenter. |
+| Walk (3D) | Use WASD or the pad, even before dispatch. Drag to look or use Left/Right to turn and Q/E to tilt. `L` toggles the lamp. Walk away between tools to leave the fixture without losing a completed step. |
+| Field cart | Face the handle and press `Space` to take it. Steer into the mint parking area, brake with `Space`, then approach the fixture on foot. |
+| Change the view | `H` switches between shoulder and Visor on the move. `M` opens the map, instruments and zoom controls. For automatic routes, enable **Guided travel** before starting a new Practice or Challenge. |
 | Trace | `T` highlights systems. Inspect the active fault with Trace on for a diagnosis at the cost of that call's direct mark. |
 | Floor (3D) | `F` enters and leaves the aisle. Move with WASD or the pad. Drag to look, use Left/Right to turn and Q/E to tilt. `L` switches the lamp. Sample the alarm to widen its Challenge lock band without spending a mark. |
-| Visor (3D) | `H` toggles the technician's helmet view. The technician follows the selected route. Use Floor instead to walk freely. |
 | Timed repair | Pick the tool, then press Lock or Space when the marker reaches the mint band. The step completes even if you miss. |
 | Manual repair | Drag the projected grip in the indicated direction, or hold the action button or Space. Release in the mint band. Let go early to regrip. Enter on the tool button advances in steps. Auto finishes without a lock. |
 | Untimed repair | Select **Setpoint** before each tool and choose a value using the clue. Untimed is automatic with system reduced motion. |
@@ -33,6 +34,16 @@ Read the measurements, not the button positions. After isolation, collar play ov
 
 **Heat hunt** hides the alarm. Send a pulse through four cabinets, then compare the same tray across the row. Select a cabinet by tapping it or using the arrows. `T` switches the infrared and visible views. The graph shows the response over time and the text gives the measured change. Tag the cabinet matching the clue and perform the repair. A wrong tag costs the direct mark; repeating the sweep does not.
 
+## Field shifts (3D)
+
+**Echo shift:** Place a receiver with `Space`, walk at least 1.6 m along the row, then place the second. Compare the rings, approach the cabinet at their intersection and face it to verify. `T` toggles the waves. The meter works without sound.
+
+**Cascade:** Three faults share a clock. Select water, heat or cell with `Z`, `X` or `C`. The valve stops the leak, the seal restores cooling, and the fan cools the room but draws charge. Use `V` to shed or restore load, even mid-repair. Untimed play advances the plant on travel and tool use instead of wall time.
+
+**Relay:** In Cascade, record yourself repairing B07. Swap technicians and fix B09 and B03 alongside your first performance. Retrying the second pass preserves that recording. You control the load on this pass.
+
+**Squall:** Toggle before solo or Relay. Utility power cuts at 9 plant seconds and returns at 23. Try shedding load first, then B07, B09 and B03. Check the map for the forecast under both loads. The cell recharges only with B09 and the grid online.
+
 ## Power scenarios
 
 - **Black start** is real-time practice with no grade. Isolate the two lines that did not return exactly one echo. Start the generator, cool the hall, then stage the banks or spend reserve on the bypass. Watch inrush, not just steady demand. Return to the main bus and sync at 480 V and 60 Hz. Three trips end either grid mode.
@@ -41,7 +52,9 @@ Read the measurements, not the button positions. After isolation, collar play ov
 
 ## Replay and compatibility
 
-Open the menu and select **Replay** to review up to 18 seconds. Scrub or play at quarter, half or full speed. In 3D, `C` cycles Follow, Trackside, Cutaway and Visor. **Back** resumes the live shift. Save a PNG or, on compatible browsers, **Make clip** and save the MP4 or WebM. Clips start at the playhead (or rewind at the end) and last up to 18 real seconds. Enable sound before replay for synthesized game audio where supported. The game does not capture the microphone, browser chrome or desktop. Leaving replay cancels an unfinished take.
+Open **Menu → Replay** to revisit up to 18 seconds. Scrub or play at quarter, half or full speed. In direct play, **Auto cut** (`D`) picks shots from your recorded actions. Tap or move the pointer to reveal the controls. `C` returns to manual cycling: Follow, Trackside, Cutaway, Visor, Detail and, in Relay, Crew and Lead cam. **Back** resumes the live shift.
+
+Save a PNG or, on compatible browsers, choose **Make clip** and save the MP4 or WebM. Clips start at the playhead (or rewind at the end) and last up to 18 real seconds. Select 1× to fit the full take. Enable sound before replay for synthesized game audio where supported. The game does not capture the microphone, browser chrome or desktop. Pausing or seeking ends a take; leaving replay cancels an unfinished one.
 
 WebGL2 draws the 3D hall. The [illustrated Canvas version](https://ridermw.github.io/midcreek-hero-2/?classic) is also available with `?classic` and takes over if WebGL is unavailable. The shift rules and control buttons still work; free movement, first-person views and direct 3D grips require WebGL. These are fictional game mechanics, not facility operating procedures.
 
