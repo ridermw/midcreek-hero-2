@@ -2220,8 +2220,9 @@ const dockYaw = barAngle(dock);
 function steer(cart,p,state,walk,reset,contact,dt) {
   const yaw = state.hero?.cartYaw ?? (p.push ? walk?.bar ?? barAngle(state.offset??dock) : dockYaw);
   const frame = cart.frame;
-  const recorded = state.hero?.free && state.footing;
-  const rotation = turn(yaw-(recorded ? cart.liveYaw : frame.rotation.y));
+  const heroReplay = state.replaying && state.hero;
+  const recorded = state.hero?.free ? state.footing : heroReplay && state.casterPose;
+  const rotation = turn(yaw-(state.hero ? cart.liveYaw : frame.rotation.y));
   if (!state.replaying) cart.liveYaw=yaw;
   frame.rotation.y = yaw;
   if (state.hero) frame.position.set(state.hero.cartX,0,state.hero.cartZ);
@@ -2231,6 +2232,8 @@ function steer(cart,p,state,walk,reset,contact,dt) {
     frame.position.copy(base).add(v(.87*sin(yaw),0,.87*cos(yaw)));
   }
   contact(2,frame.position.x,frame.position.z,.97,1.09,yaw);
+  // Parked heroes have no footing sample to carry their caster angles.
+  const parked = state.hero && !state.hero.free && !state.replaying ? [] : null;
   cart.wheels.forEach(({fork,wheel,last},i)=>{
     const current = onBone(frame,fork.position.clone());
     const dx = current.x-last.x, dz = current.z-last.z;
@@ -2238,11 +2241,11 @@ function steer(cart,p,state,walk,reset,contact,dt) {
     // On a scrub, use the captured angles. On resuming live play, resume
     // from its last sample, not the location of the replay playhead.
     if (recorded) {
-      const index=recorded.length-10-2*(cart.wheels.length-i);
+      const index=state.hero.free ? recorded.length-10-2*(cart.wheels.length-i) : 2*i;
       fork.rotation.y=recorded[index];
       wheel.rotation.x=recorded[index+1];
     }
-    if (!(recorded && state.replaying) && !reset && distance>.00001) {
+    if (!heroReplay && !reset && distance>.00001) {
       // A trailing axle follows d(angle)/ds = sin(error)/trail. Integrate
       // over travel and bound the fork speed through abrupt reversals.
       fork.rotation.y -= rotation;
@@ -2253,10 +2256,12 @@ function steer(cart,p,state,walk,reset,contact,dt) {
       fork.rotation.y += steering;
       wheel.rotation.x += (dx*sin(heading)+dz*cos(heading))/tyre;
     }
-    if (!state.replaying || !state.hero) last.copy(current);
+    if (!heroReplay) last.copy(current);
+    if (parked) parked.push(fork.rotation.y,wheel.rotation.x);
     const hub = onBone(frame,onBone(fork,wheel.position.clone()));
     contact(3+i,hub.x,hub.z,.125,.172,yaw+fork.rotation.y);
   });
+  if (state.hero && !state.replaying) state.casterPose=parked && Object.freeze(parked);
   return yaw;
 }
 

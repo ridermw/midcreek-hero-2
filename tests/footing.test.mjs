@@ -5,6 +5,7 @@ import { createTracks } from '../game/tracks.mjs';
 import { createRig } from '../game/rig.mjs';
 import { createShift, incident } from '../game/shift.mjs';
 import { enableHero, heroStep, stepAway } from '../game/hero.mjs';
+import { flightRecorder } from '../game/playback.mjs';
 
 const dt=1/60;
 function technician(jo) {
@@ -148,6 +149,38 @@ test('scrubbing back to a captured step restores the limbs, caster roll and cont
   assert.ok(Object.isFrozen(saved.footing) && saved.footing.every(Number.isFinite));
   rig.update(saved,job,time,0);
   assert.deepEqual(snapshot(),expected);
+});
+
+test('paused repairs and work restore the parked casters without steering the live cart',()=>{
+  const {state,hero,rig,tick,cart}=technician(true), recorder=flightRecorder();
+  const tyres=cart.getObjectsByProperty('name','Tyre');
+  const angles=()=>tyres.flatMap(wheel=>[wheel.parent.rotation.y,wheel.rotation.x]);
+  state.phase='walk';
+  hero.pushing=true;
+  for(let i=0;i<30;i++)tick(.3,1.2,.6);
+  hero.pushing=hero.free=false;
+  state.phase='repair';
+  const repair=tick(), parked=angles();
+  recorder.remember(state,repair);
+  state.phase='work';
+  const work=tick();
+  recorder.remember(state,work);
+  state.phase='walk';
+  hero.free=hero.pushing=true;
+  for(let i=0;i<30;i++)tick(-1,0,-1);
+  const end=tick(), live=angles();
+  recorder.remember(state,end);
+  assert.notDeepEqual(live,parked);
+
+  recorder.open(false);
+  for(const time of [repair,repair,work,end,work,repair]) {
+    recorder.seek(time-repair);
+    const sample=recorder.sample();
+    rig.update(sample.state,sample.job,sample.time,0);
+    assert.deepEqual(angles(),time===end?live:parked);
+  }
+  tick();
+  assert.deepEqual(angles(),live);
 });
 
 test('the kneeling leg clears the falling jet without losing either valve grip',()=>{
