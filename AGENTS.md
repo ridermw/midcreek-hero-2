@@ -35,7 +35,7 @@ External models, animation, textures, music, voice and sound effects are allowed
 
 Do not use an asset if:
 
-- it has no license, or its origin is unknown
+- its origin is unknown, or it is someone else's work and has no license
 - its license forbids modified versions (ND) or commercial use (NC)
 - its terms forbid shipping it in the game or storing the file in this public repository
 
@@ -43,7 +43,7 @@ The owner has approved work already used in earlier projects for this game and r
 
 Every asset, whether found, generated or built by hand, must:
 
-- have its source, license and any required credit recorded in the repository
+- have its source recorded in the repository, plus the license and any required credit if it is someone else's work
 - match the Cel Shift art style
 - pass the `game-lab` frame-time limits in active play at 1280×720: median 16.7 ms or less, 95th percentile 25 ms or less
 - work in the offline build, with the change in `dist/Cel-Shift.html` size from `main` reported in the PR for the owner to judge
