@@ -25,7 +25,7 @@
 2. **Keep images out of the parent context:**
    - Capture inspection screenshots as **JPEG (`q=85`, `<=1280px` wide)** or stitched **2×2 / 3×2 contact sheets** — avoid full-resolution DPR-2 PNGs for intermediate checks.
    - Delegate visual inspection to **short-lived reviewer subagents** that return concise structured text findings so raw image payloads do not accumulate in the parent orchestrator's context.
-3. **Rolling capture retention (`files/lab/`):** Keep only `baseline`, `best` (best-known working build), and the **last 2 candidate rounds**. Delete older raw `.png`, `.mp4`, and `.webm` captures immediately after scoring so session disk stays under ~2 GB.
+3. **Rolling capture retention (`files/lab/`):** Preserve `baseline`, `best` (best-known working build), and the **last 2 candidate rounds**. Aim to keep captures under ~2 GB. After scoring, list any older raw `.png`, `.mp4`, and `.webm` files proposed for removal and their total size. Ask for approval before deleting anything. Without approval, keep the files.
 4. **Right-sized parallel builders:**
    - Assign **1–2 explicit files per builder** (*"ONLY edit your named modules; no commits or pushes"*).
    - Include the exact exported API signatures the builder needs in the dispatch prompt so it does not re-read `main.mjs` or `rig.mjs`.
