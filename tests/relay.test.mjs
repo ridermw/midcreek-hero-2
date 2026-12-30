@@ -6,6 +6,7 @@ import { arrive, incident, respond, calibrate } from '../game/shift.mjs';
 import { flightRecorder } from '../game/playback.mjs';
 import { Scene } from 'three';
 import { createRig } from '../game/rig.mjs';
+import { dragStroke, driveFor, valveStroke } from '../game/drive.mjs';
 import { recordLead, handOver, startRelay, startPartner, advanceRelay } from '../game/relay.mjs';
 
 function lead() {
@@ -48,6 +49,38 @@ function follow() {
   startPartner(second);
   return second;
 }
+
+test('a recorded reverse stroke carries the hands but not the valve, without steering the live key',()=>{
+  const state=createCascade(true,()=>.33);
+  startRun(state);
+  startRelay(state);
+  state.hero.free=false;
+  state.player=incident(state).target;
+  arrive(state);
+  respond(state,incident(state).solution);
+  const drive=driveFor(incident(state),.16),grip={},recorder=flightRecorder();
+  function turn(t,radians){
+    dragStroke(drive,grip,0,0,radians);
+    advanceTool(state,drive.travel,.1);
+    state.ratchet=drive.ratchet;
+    recordLead(state,t);
+    recorder.remember(state,t);
+    return valveStroke(state.progress,state.ratchet);
+  }
+  const a=turn(0,.9),b=turn(.1,-.4);
+  assert.ok(a.angle>b.angle&&b.closed===a.closed);
+  assert.equal(state.leadTape.poses.at(-1).ratchet.angle,b.angle);
+  const live=turn(.2,.5);
+  recorder.open(false);
+  for(const t of [.05,.1,.05]){
+    recorder.seek(t);
+    const sample=recorder.sample().state;
+    assert.ok(Object.isFrozen(sample.ratchet));
+    assert.ok(Math.abs(sample.ratchet.angle-(a.angle+(b.angle-a.angle)*t/.1))<1e-7);
+    assert.equal(sample.ratchet.closed,a.closed);
+    assert.equal(drive.ratchet,live);
+  }
+});
 
 test('lead and partner share a fresh incident, not free repairs or two copies of the service case',()=>{
   const s=follow();

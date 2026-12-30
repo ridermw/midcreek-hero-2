@@ -124,6 +124,20 @@ function leak() {
   return {state,boot,draw,splash:calls.splashAt};
 }
 
+test('closing the collar drains the skirt into the grate but leaves a wet contact under the coupling',()=>{
+  const {state,draw,splash}=leak();
+  Object.assign(state,{phase:'work',step:1,progress:.2});
+  draw(0,0);
+  assert.ok(splash(.285,1.032));
+  state.progress=.99;
+  draw(.1,.1);
+  assert.equal(splash(.285,1.032),false);
+  assert.ok(splash(.285,.715));
+  state.phase='clear';
+  draw(.2,.1);
+  assert.equal(splash(.285,1.032),false);
+});
+
 test('heel and toe of the animated boot strike separately, settle under load and drag the film', () => {
   const {state,boot,draw,splash} = leak();
   state.phase = 'clear'; // Residual coolant, with the jet and drip shut off.

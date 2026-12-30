@@ -1,6 +1,8 @@
 export const floorField={x:-7.6,z:-5.4,span:17.6,depth:11.6,width:528,height:348};
 export const fittingHeight=3.934;
 export const tubeRange=16;
+export const supplyBays=[-4,-2,0,2];
+export const galleryInset=.126;
 export const rows=[-4.64,-2.32,0,2.32,4.64];
 export const runs=Array.from({length:6},(_,i)=>{
   const left=-9.6+i*3.28;

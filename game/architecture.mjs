@@ -3,6 +3,7 @@ import { fabricate, seeded, stencil } from './fabrication.mjs';
 import { frameWindows, westWall, windowSill } from './weather.mjs';
 import { returnPanels, wireDoor } from './returns.mjs';
 import { createExtractors, extractorOffsets } from './extractors.mjs';
+import { galleryInset } from './lighting-layout.mjs';
 
 const alloy = 0x919fa6;
 const charcoal = 0x172934;
@@ -10,6 +11,7 @@ const yellow = 0xf5b23d;
 const teal = 0x34777c;
 const porcelain = 0xf5f5e9;
 const frost = 0xe5f1ef;
+const galleryPaint = 0xc0d0d2;
 const seaGlass = 0x23bfaa;
 const supply = 0x16988f;
 const copper = 0xb85f38;
@@ -138,13 +140,14 @@ function frontage(f,x,z,east) {
 function returnBay(f,face,x,z,type,shut,east=false) {
   const {angle,rail}=frontage(f,x,z,east);
   const y=east?1.125:1.085, h=east?2.006:1.916, w=east?.714:.646;
-  const shell=east?.852:.781, stile=(shell-w)/2-.017;
-  const key=east?yellow:seaGlass, paint=east?porcelain:frost;
+  const shell=east?.852:.781, stile=(shell-w)/2-(east?.034:.017);
+  const key=east?yellow:seaGlass, paint=east?galleryPaint:frost;
   rail(0,y,-.016,w+.024,h+.016,.028,charcoal);
   face(shut?'shutter':type,x,y,z,w,h,angle);
   for(const s of [-1,1]) {
     rail(s*(shell-stile)/2,y,-.004,stile,h+.01,.05,paint);
-    rail(s*(w/2+.009),y,.011,.026,h+.01,.005,0x8caeb6,f.enamel,-s*.82);
+    if(east)rail(s*(w/2+.017),y,.011,.04,h+.01,.005,0x718c97,f.enamel,-s*.49);
+    else rail(s*(w/2+.009),y,.011,.026,h+.01,.005,0x8caeb6,f.enamel,-s*.82);
   }
   const crown=east?2.235:2.1015;
   rail(0,crown,-.006,shell,east?.214:.117,.044,paint);
@@ -168,9 +171,12 @@ function returnBay(f,face,x,z,type,shut,east=false) {
 function observationBay(f,{glass,face},x,z,width,height,east=false) {
   const {angle,rail}=frontage(f,x,z,east);
   const foot=east?.43:.64, head=height-.11;
-  rail(0,height/2,-.014,width,height-.005,.018,charcoal);
-  f.panel(x,(foot+head)/2,z,width-.133,head-foot,glass,angle);
-  rail(0,foot/2,.01,width-.12,foot,.018,porcelain);
+  const inset=east?galleryInset:0, paint=east?galleryPaint:porcelain;
+  // Sink the east glass into its four carcasses; keep the crash bar and
+  // front edges at the aisle line. The shaded returns close the reveal.
+  rail(0,height/2,-.014-inset,width,height-.005,.018,charcoal);
+  f.panel(x+inset,(foot+head)/2,z,width-.133,head-foot,glass,angle);
+  rail(0,foot/2,.01-inset/2,width-.12,foot,.018+inset,east?0x9db5bc:paint);
   rail(0,.064,.022,width,.128,.024,charcoal);
   rail(0,.127,.026,width-.206,.041,.019,east?yellow:seaGlass);
   const grilles=east?4:3, pitch=(width-.22)/grilles;
@@ -178,13 +184,18 @@ function observationBay(f,{glass,face},x,z,width,height,east=false) {
     const u=(k-(grilles-1)*.5)*pitch;
     face('vent',x-(east?.022:u),.07+foot/2,z+(east?u:-.022),pitch-.14,foot-.26,angle);
   }
-  rail(0,foot,.026,width-.14,.052,.028,porcelain);
-  rail(0,height-.056,.023,width,.112,.035,porcelain);
+  rail(0,foot,.026,width-.14,.052,.028,paint);
+  rail(0,height-.056,.023-inset/2,width,.112,.035+inset,paint);
+  if(east) {
+    rail(0,head-.019,-.056,width-.21,.052,.154,0x4c626f);
+    rail(0,foot+.021,-.056,width-.21,.044,.156,0x829ca7);
+  }
   for(const s of [-1,1]){
     const u=s*(width/2-.052);
-    rail(u,height/2,.023,.103,height,.041,porcelain);
+    rail(u,height/2,.023-inset/2,.103,height,.041+inset,paint);
     rail(u,height-.057,.043,.103,.114,.01,east?yellow:seaGlass);
     rail(u-s*.047,(foot+head)/2,.018,.028,head-foot,.019,0x14222c);
+    if(east)rail(u-s*.08,(foot+head)/2,-.054,.173,head-foot,.024,0x6a8490,f.enamel,-s*1.165);
     for(const y of [.19,.776,head-.1])rail(u,y,.044,.027,.027,.009,alloy,f.metal);
   }
   const cross=east?.817:1.014;
@@ -231,7 +242,8 @@ function gallery(f, panels) {
   for (const x of [-9, 10, 13]) {
     for(let j=-4;j<8;j++){
       const z = j*.89;
-      f.box(x,1.171,z,1.15,2.342,.852,x===10?porcelain:0x4b5760);
+      const inset=x===10 && j>=1 && j<=4 ? galleryInset : 0;
+      f.box(x+inset/2,1.171,z,1.15-inset,2.342,.852,x===10?0x9db5bc:0x4b5760);
       if (x===10&&(j<1||j>4)) {
         const type=j<1?[2,0,3,1,3][j+4]:[2,1,0][j-5];
         const shut=j===-3||j===0||j===6;

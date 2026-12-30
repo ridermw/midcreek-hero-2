@@ -66,6 +66,7 @@ function motionPreference() {
     if(state.plant)for(const site of state.plant.sites)site.prepared=false;
   }
   if(untimed()&&animation?.drive)animation.drive.finish=true;
+  if(untimed())state.handJob=null;
   state.reduced=reduced.checked;
   if(state.plant) {
     state.plant.untimed=untimed();
@@ -281,8 +282,9 @@ function positionGrip(job) {
   hand.hidden=!center;
   if(hand.hidden)return;
   const travel=drive?.travel??state.progress;
-  hand.style.left=center.x+'px';
-  hand.style.top=center.y+'px';
+  const turning=dragging?.tool&&drive?.kind==='turn';
+  hand.style.left=(turning?dragging.cx:center.x)+'px';
+  hand.style.top=(turning?dragging.cy:center.y)+'px';
   hand.style.setProperty('--diameter',center.diameter?center.diameter+'px':'11vmin');
   hand.style.setProperty('--turn',travel*360+'deg');
   hand.style.setProperty('--give',1-.067*(drive?.load??0));
@@ -299,6 +301,7 @@ function releaseTool(auto=false) {
   drive.held=false;
   if(!auto&&drive.travel<animation.band.start)return;
   drive.finish=true;
+  if(auto)state.handJob=null;
   state.handsOn=false;
   const button=el('actions').firstElementChild;
   if(!auto) {
@@ -383,6 +386,7 @@ function frame(time) {
     const detent=animation.drive?.detent;
     const {drive,duration}=animation;
     if(drive)driveStep(drive,dt);
+    state.ratchet=drive?.ratchet;
     if(drive&&drive.travel>=.87)releaseTool();
     // Hold the plunger in its pre-release travel. Letting go starts the
     // discharge clock; it cannot pan the camera away from a live grip.
@@ -400,6 +404,7 @@ function frame(time) {
     else if(!untimed())progressMeter();
     if (t===1) {
       state.handsOn=false;
+      state.ratchet=undefined;
       if(state.plant) {
         const previousCount=state.history.length;
         finishOperation(state);
@@ -600,6 +605,7 @@ function act(choice,bay) {
       const job=incident(state);
       if(choice==='engage') {
         if(!requestUse(state,job))return;
+        releasePad();
         feedback('menu');
       } else if(choice==='face')faceGoal(state,job);
       else {
@@ -714,7 +720,7 @@ function act(choice,bay) {
       const zone=el('meter').firstElementChild;
       zone.style.left=band.start*100+'%';
       zone.style.width=(band.end-band.start)*100+'%';
-      const manual=el('manual').checked;
+      const manual=el('manual').checked||state.handJob===state.index;
       if(!untimed()&&(manual||world.contact&&choice!=='Suppress')){
         const tool=driveFor(incident(state));
         if(manual) {
@@ -1022,13 +1028,14 @@ function stopMoving() {
   if(animation?.drive)animation.drive.held=false;
   stopPatrol(state.patrol);
   stopHero(state);
-  el('move').firstElementChild.style.transform='';
+  releasePad();
   dragging=null;
   canvas.classList.remove('pullable');
 }
 const pad=el('move');
+let padPointer=null;
 function thumb(e) {
-  if(replaying||!pad.hasPointerCapture(e.pointerId)||(!state.patrol&&!inControl()))return;
+  if(replaying||e.pointerId!==padPointer||!pad.hasPointerCapture(e.pointerId)||(!state.patrol&&!inControl()))return;
   const box=pad.getBoundingClientRect();
   const x=e.clientX-(box.x+box.width/2),y=e.clientY-(box.y+box.height/2);
   const scale=Math.max(box.width*.34,Math.hypot(x,y));
@@ -1039,12 +1046,28 @@ function thumb(e) {
   pad.firstElementChild.style.transform=`translate(${x/scale*24}px,${y/scale*24}px)`;
   invalidate();
 }
-pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);thumb(e)};
-pad.onpointermove=thumb;
-pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=()=>{
+function releasePad(e) {
+  if(e&&e.pointerId!==padPointer)return;
+  if(padPointer!=null&&pad.hasPointerCapture(padPointer))pad.releasePointerCapture(padPointer);
+  padPointer=null;
   if(state.patrol)state.patrol.axis=[0,0];
   if(state.hero)state.hero.axis=[0,0];
   pad.firstElementChild.style.transform='';
+}
+pad.onpointerdown=e=>{
+  if(padPointer!=null)return;
+  padPointer=e.pointerId;
+  pad.setPointerCapture(padPointer);
+  thumb(e);
+};
+pad.onpointermove=thumb;
+pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=releasePad;
+// Only the primary touch gets a compatibility click. A second thumb can
+// work the deck while the first steers, but must lift on its original key.
+el('actions').onpointerup=e=>{
+  if(e.pointerType!=='touch'||e.isPrimary||!e.target.hasPointerCapture(e.pointerId))return;
+  const button=e.target.closest('button');
+  if(button&&button.value!=='drive'&&button.contains(document.elementFromPoint(e.clientX,e.clientY)))button.click();
 };
 function bindScene() {
   canvas.onpointerdown=e=>{
@@ -1061,6 +1084,7 @@ function bindScene() {
         animation.drive=driveFor(job,state.progress);
         animation.offer=null;
         state.handsOn=true;
+        state.handJob=state.index;
         controls();
       }
       dragging={id:e.pointerId,x:e.clientX,y:e.clientY,tool:true,cx,cy,radius};

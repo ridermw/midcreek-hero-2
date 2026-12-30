@@ -116,7 +116,7 @@ function luminaires(scene, compact, illumination) {
     fault.color.setHex(colors[job.type]);
     if(state.precision&&!fire)fault.color.setHex(0x7effc7);
     const progress=phase==='work'?state.progress:0;
-    const flow=job.type==='coolant'&&!step?1-valveStroke(progress).closed:0;
+    const flow=job.type==='coolant'&&!step?1-valveStroke(progress,state.ratchet).closed:0;
     const strength=fire ? 14.1*fireOutput(step?1:progress,step?progress:0,state.pressure,state.reduced?1.25:time).flux :
       (job.type==='coolant'?.14+.49*flow:job.type==='power'?.67:1.14)*(.9+.12*Math.sin(time*4))*
       (step?.53:1)*(1+state.pressure*.66);
@@ -554,9 +554,10 @@ export async function createStage(canvas,map,marker,context) {
   let tip;
   const fallback=new Vector3();
   function contact(state,job) {
-    // A turning grip pivots on the fixed hub, not the travelling socket.
+    // The key turns about the hub; the spanner carries the collar in.
     const valve=job.action==='Close valve';
-    const fixed=job.type==='coolant'||job.solution==='Clear vent';
+    if(job.action==='Fit seal'&&state.progress<.16)return;
+    const fixed=valve||job.solution==='Clear vent';
     const pin=tip&&!fixed?tip:controlPoint(fallback,state,job);
     if(valve)pin.z=.241;
     const [x,y,depth]=lens.project(pin.x,pin.y,pin.z);

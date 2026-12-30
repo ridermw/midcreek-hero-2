@@ -5,6 +5,7 @@ import {
 import { bays } from './hall.mjs';
 import { createDressing } from './dressing.mjs';
 import { liveBays } from './loom.mjs';
+import { supplyBays } from './lighting-layout.mjs';
 import { fabricate, painted, seeded, stencil } from './fabrication.mjs';
 import { couplers, lampCenters } from './mill.mjs';
 import { gridDown, returnAge, supplyLevel } from './squall.mjs';
@@ -251,11 +252,35 @@ export function serviceCovers(group) {
   };
 }
 
+// The supply and return share a saddle under the basket. Land them on
+// the front lip of the crown, clear of the fan deck and the rear looms.
+function supplyPair(f, x, compact) {
+  f.box(x,2.814,-.598,.524,.054,.132,boot,f.matte);
+  for (const side of [-1,1]) {
+    // Stagger the knees so the two hoses separate in the view down the aisle.
+    const u=x+side*.196, lift=side*.06;
+    const key=side<0 ? 0x26bca8 : saffron;
+    f.box(u,2.208,-.03,.138,.038,.09,boot,f.matte);
+    f.pipe([u,2.224,-.03],[u,2.328,-.03],.052,steel);
+    f.pipe([u,2.255,-.03],[u,2.299,-.03],.059,key,f.enamel);
+    f.box(u,2.769,-.598,.119,.053,.114,key);
+    f.cable([[u,2.307,-.03],[u,2.38+lift,-.03],[u,2.466+lift,-.064],
+      [u,2.506+lift,-.14],[u,2.576+lift,-.488],[u,2.616+lift,-.564],
+      [u,2.702+lift,-.598],[u,2.774,-.598]],.041,sheath,compact ? 10 : 13);
+  }
+}
+
 function wireway(f, left, width) {
   const center = left + width / 2;
   for (const z of [-.998,-.595]) {
     for (const y of [2.85,2.995]) f.box(center,y,z,width,.026,.024,steel,f.metal);
-    for (let u = 0; u < width; u += .12) f.box(left+u,2.917,z,.014,.15,.014,0x687884,f.metal);
+    if (left<0 && z===-.595) {
+      f.box(center,2.893,z,width,.083,.03,saffron,f.matte);
+      f.box(center,2.937,z,width,.012,.034,0xffdc80);
+      for (let u=left+.32;u<left+width;u+=.8) f.box(u,2.915,-.579,.047,.165,.018,boot,f.matte);
+    } else {
+      for (let u = 0; u < width; u += .12) f.box(left+u,2.917,z,.014,.15,.014,0x687884,f.metal);
+    }
   }
   const colors = [0xec9e25,0xcc761d,0x244e54,0x65b9b4,0x29789e,0x1a252c,0xb9c7ca,0x147c8a];
   for (let i = 0; i < 8; i++) {
@@ -431,6 +456,7 @@ export function rackRow(group, worn, compact, inserts) {
     for (let i = 0; i < 3; i++) leds.push({x:x-railX,y:.496+i*.575,z:.034,bay,section:'rail'});
     dressing.fit(x,bay,kind);
     if (kind === 2) plumbing(f,x,bay);
+    if (supplyBays.includes(bay)) supplyPair(f,x,compact);
   }
   const sign = new MeshStandardMaterial({map:stencil('B / 01','#203542','#ecede3',256,108)});
   for (const [left,width] of [[-4.8,7.2],[3.2,4.8]]) {

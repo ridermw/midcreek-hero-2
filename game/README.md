@@ -20,7 +20,7 @@ The four Practice calls cover cooling, airflow, power and remote suppression. Fi
 | Change the view | `H` switches between shoulder and Visor on the move. `M` opens the map, instruments and zoom controls. For automatic routes, enable **Guided travel** before starting a new Practice or Challenge. |
 | Trace | `T` highlights systems. Inspect the active fault with Trace on for a diagnosis at the cost of that call's direct mark. |
 | Floor (3D) | `F` enters and leaves the aisle. Move with WASD or the pad. Drag to look, use Left/Right to turn and Q/E to tilt. `L` switches the lamp. Sample the alarm to widen its Challenge lock band without spending a mark. |
-| Timed repair | Pick the tool, then press Lock or Space when the marker reaches the mint band. Or grab the ring on the moving tool to take over the stroke by hand. Once suppression fires it cannot be taken over. |
+| Timed repair | Pick the tool, then press Lock or Space when the marker reaches the mint band. Or grab the moving tool's ring to take over by hand for this call. Turn the valve clockwise; reverse to reset your grip without reopening the line. Auto hands the work back. To operate the suppression plunger by hand, take over at isolation or enable Manual tools first. |
 | Manual repair | Drag the projected grip in the indicated direction, or hold the action button or Space. Release in the mint band. Let go early to regrip. Enter on the tool button advances in steps. Auto finishes without a lock. |
 | Untimed repair | Select **Setpoint** before each tool and choose a value using the clue. Untimed is automatic with reduced motion. |
 

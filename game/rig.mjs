@@ -2593,7 +2593,7 @@ function workHands(root,tools,p,state,target,pelvis,job) {
   switch (p.tool) {
     case 'Close valve': {
       tip.z=.264;
-      q.multiply(rot(0,0,valveStroke(t).angle));
+      q.multiply(rot(0,0,valveStroke(t,state.ratchet).angle));
       grip.set(-.111,0,-.092);
       paired = true;
       break;
@@ -2711,9 +2711,9 @@ function workHands(root,tools,p,state,target,pelvis,job) {
 
 // Load the shoulder before the detent and let it settle beyond centre. Use
 // mechanism travel, not a clock, so a paused manual stroke stays under load.
-function resistance(tool,t,angle) {
+function resistance(tool,t,angle,ratchet) {
   switch(tool) {
-    case 'Close valve': return valveStroke(t).effort;
+    case 'Close valve': return valveStroke(t,ratchet).effort;
     case 'Use backup': return ease(.15,.38,t)-1.32*ease(.46,.62,t)+.32*ease(.62,.78,t);
     case 'Isolate rack': return ease(.13,.29,t)-1.24*ease(.35,.48,t)+.24*ease(.48,.64,t);
     case 'Boot switch': return ease(.24,.43,t)-ease(.52,.67,t);
@@ -3000,7 +3000,7 @@ export function createRig(scene,recorded=false) {
       : velocity*(.015+.018*(1-cos(2*cycle))+.017*(1-forward*forward));
     const transfer = free?.transfer ?? cos(cycle)*velocity*(plan?.first??1);
     const support = state.grid ? 0 : .27*(walk?weight:1)*(legs[0].lift-legs[1].lift);
-    const force=resistance(tool,state.progress,p.angle);
+    const force=resistance(tool,state.progress,p.angle,state.ratchet);
     const effortShift=reach*(reduced?0:sin(state.progress*tau*1.5));
     const braceWeight=!tool||reduced?0:reach*ease(.04,.27,state.progress)*(1-ease(.65,.93,state.progress));
     const leanIn=pulling?-.048:tool==='Clear vent'&&job.alternate?-.056:.041;

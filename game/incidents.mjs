@@ -9,8 +9,8 @@ import { bank, createRippleReader, createRipples } from './ripples.mjs';
 import { createJet } from './jet.mjs';
 import { jetContacts } from './deflection.mjs';
 import { pumpSpeed, sites } from './cascade.mjs';
-import { collarStroke, valveStroke } from './drive.mjs';
-import { shoreline } from './spill.mjs';
+import { collarStroke, valveStroke, valveSweep } from './drive.mjs';
+import { poolRadius, shoreline } from './spill.mjs';
 
 const tau = Math.PI * 2;
 const { sin, cos, sqrt } = Math;
@@ -362,10 +362,12 @@ const spill = `
     float glint = meniscus * smoothstep(-.4,.88,rimNormal.y/max(.0001,length(rimNormal)));
     float depth = smoothstep(.0,.26,edge)*(.72+.28*n.r);
     float opacity = mix(.37+.17*depth+.16*rim+.15*crest,1.,fresnel);
-    vec3 coolant = mix(vec3(.016,.125,.151),vec3(.009,.353,.315),depth);
+    float drained = smoothstep(.14,1.29,wear);
+    vec3 coolant = mix(vec3(.016,.125,.151),vec3(.006,.394,.358),depth);
+    coolant=mix(coolant,vec3(.038,.066,.077),drained);
     vec3 liquid = mix(coolant,reflection,fresnel/opacity);
     liquid *= .54+.46*smoothstep(0.,aa+.01,edge);
-    liquid += vec3(.68,.97,1.)*(glint*.74+sheen*.55+rim*.08);
+    liquid += vec3(.68,.97,1.)*(glint*.74+sheen*.55+rim*mix(.26,.05,drained));
     gl_FragColor = vec4(liquid,mask*(1.-clamp(wear,0.,1.)*.5)*min(.94,opacity));
 `;
 
@@ -627,9 +629,9 @@ function coolant(parent, kit) {
       previous=drip=-1;
       hits=Object.freeze([]);
     }
-    const {closed:close}=valveStroke(a);
+    const {closed:close}=valveStroke(a,archive?null:(state.partner??state).ratchet);
     const {fit,z,angle}=collarStroke(b,alternate);
-    wheel.rotation.z = .49 - 4.64*close;
+    wheel.rotation.z = .49 - valveSweep*close;
     const head=bar*pumpSpeed(state.plant)**2;
     gauge.rotation.z = pressureAngle(head * (1-close)**2);
     const carried=!alternate&&b>0&&b<.16&&kit.spanner?.visible;
@@ -652,7 +654,8 @@ function coolant(parent, kit) {
     const {range}=impact;
     landing.set(-.35 * range, .21 + 1.7 * range);
     water.strength.value = jet.stop<impact.age?0:impact.speed;
-    water.wear.value = state.plant ? (.46-shoreline(state.plant))/.13 : ramp(.25, 1, b) * (1 - .12 * errors);
+    const extent=state.plant?shoreline(state.plant):poolRadius(b,errors);
+    water.wear.value=(.46-extent)/.13;
     if (a >= .83 && fit < .64 && impact.speed<.02) {
       const age = Math.max(0,t%1.14-.18);
       const fall = flight(.45,0);
@@ -667,7 +670,7 @@ function coolant(parent, kit) {
       water.ripples.value=read(recorded?.normal);
       for (const hit of recorded?.hits ?? []) splash(kit,hit,t);
     } else {
-      shore=.46-.13*water.wear.value;
+      shore=extent;
       drags.length=0;
       for (const contact of kit.contacts) {
         const {x,z,amount,vx,vz,dx,dz}=contact;

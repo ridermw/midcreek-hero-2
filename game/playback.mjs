@@ -9,7 +9,7 @@ const slots=fps*seconds+1;
 const period=1/fps;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const fields=['player','lane','cycle','progress','speed','distance','pressure','shock','wet','heading','elapsed','clock',
-  'rotorTurns','pulse','traceGain','busLight','tagAngle','soundPan','soundDistance'];
+  'rotorTurns','pulse','traceGain','busLight','tagAngle','soundPan','soundDistance','routeCheck'];
 const patrolFields=['x','z','vx','vz','pitch','yaw','speed','cycle','distance','draw','dial','sway','bob'];
 const heroFields=['vx','vz','pitch','yaw','bodyYaw','cartX','cartZ','cartYaw','front','kick'];
 const gridFields=['spin','power','frequency','voltage','temp','charge','surge','demand'];
@@ -107,6 +107,11 @@ function interpolate(a,b,keys,k) {
 
 export function interpolatePose(frame,b,k) {
   interpolate(frame,b,fields,k);
+  if(frame.ratchet&&b.ratchet&&frame.ratchet!==b.ratchet) {
+    const key={...frame.ratchet};
+    interpolate(key,b.ratchet,['angle','closed','travel','effort'],k);
+    frame.ratchet=Object.freeze(key);
+  }
   if(frame.hero&&b.hero)interpolate(frame.hero,b.hero,heroFields,k);
   if(frame.footing&&b.footing)frame.footing=frame.footing.map((n,i)=>n+(b.footing[i]-n)*k);
   if(frame.servicePose&&b.servicePose)frame.servicePose=frame.servicePose.map((n,i)=>{

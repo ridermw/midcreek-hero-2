@@ -1037,13 +1037,13 @@ export function createScene(ctx,output=ctx.destination) {
     return {gain:path.gain,grain:voice(path,620,-29,0,{q:2.3,loops}),edge:voice(path,2150,-32,0,{q:.72,loops})};
   }
   const contact=surface(rack);
-  function friction(job,t,speed,marks,path=contact) {
+  function friction(job,t,speed,marks,path=contact,ratchet) {
     let load=0, body, tip;
     if (marks && speed>.025 && t>=marks[0] && t<marks.at(-1)) {
       const angle=t*6*Math.PI;
       switch (job.solution) {
         case 'Close valve': {
-          const stroke=valveStroke(t), loaded=stroke.effort>0;
+          const stroke=valveStroke(t,ratchet), loaded=stroke.effort>0;
           load=.08+(loaded ? .45 : .24)*Math.abs(stroke.effort);
           body=loaded ? 470-208*stroke.closed : 1080+310*stroke.angle;
           tip=loaded ? 1240 : 2710-570*stroke.angle;
@@ -1082,6 +1082,13 @@ export function createScene(ctx,output=ctx.destination) {
     if (load || path.sliding) set(path.gain,load*clamp(1.8*(speed-.025),0,1.16),.016);
     path.sliding=load>0;
   }
+  function pawl(out,delay=0) {
+    voice(out,2670,-22,.046,{q:5,to:1960,shape:chatter,delay});
+    voice(out,1270,-23,.049,{q:6.3,to:1670,attack:.001,hold:.004,delay:delay+.01});
+  }
+  function freewheel(from,to,out) {
+    if(from?.effort>=0&&to?.effort<0&&to.angle<from.angle)pawl(out);
+  }
   function tool(job,beat,delay=0,reduced=false,remote) {
     const out=remote??rack;
     const valveMark=job.solution==='Close valve'&&!reduced ? contacts[job.solution][beat] : null;
@@ -1093,8 +1100,7 @@ export function createScene(ctx,output=ctx.destination) {
         else if (!beat) {
           voice(out,342,-32,.11,{q:1.8,to:220,delay});
         } else if (!valveStops.includes(valveMark)) {
-          voice(out,2670,-22,.046,{q:5,to:1960,shape:chatter,delay});
-          voice(out,1270,-23,.049,{q:6.3,to:1670,attack:.001,hold:.004,delay:delay+.01});
+          pawl(out,delay);
         } else {
           // The stem loads up as the valve closes. Its short knock excites
           // the longer steel mode; the pawl alone never drives the stem.
@@ -1166,9 +1172,10 @@ export function createScene(ctx,output=ctx.destination) {
     }
   }
 
-  function crossContacts(job,marks,from,to,remote) {
+  function crossContacts(job,marks,from,to,remote,ratchet) {
     let delay=0;
     for (let i=0;i<marks.length;i++) if (from<marks[i] && to>=marks[i]) {
+      if(ratchet&&i&&marks[i]<=ratchet.travel&&!valveStops.includes(marks[i]))continue;
       tool(job,i,delay,false,remote);
       delay+=.016;
     }
@@ -1205,12 +1212,13 @@ export function createScene(ctx,output=ctx.destination) {
       }
     }
     const travel=p.progress-a.progress;
+    if(forward&&p.phase==='work')freewheel(a.ratchet,p.ratchet,lead.tools);
     if(forward&&p.phase==='work'&&travel>0&&travel<.24) {
       const task={solution:p.step?'Fit seal':'Close valve',alternate:state.alternate[0]};
       const marks=contacts[task.solution];
-      crossContacts(task,marks,a.progress,p.progress,lead.tools);
+      crossContacts(task,marks,a.progress,p.progress,lead.tools,p.ratchet);
       lead.drag??=surface(lead.tools,lead.loops);
-      friction(task,p.progress,travel/(p.clock-a.clock),marks,lead.drag);
+      friction(task,p.progress,travel/(p.clock-a.clock),marks,lead.drag,p.ratchet);
     }else if(lead.drag?.sliding)friction(null,0,0,null,lead.drag);
     seed=saved;
   }
@@ -1363,7 +1371,7 @@ export function createScene(ctx,output=ctx.destination) {
 
   const serviceRooms=[[.09,1750],[.92,5900],[.56,3750]];
   let nextDetail=0, nextMix=0, previousTime=0, lastSoak, nextSoak=0, lastGlass;
-  let previousFault, previousBeat, previousTurn=0, previousProgress, pushing=false, lastDrip, previousWalker;
+  let previousFault, previousBeat, previousTurn=0, previousProgress, previousKey, pushing=false, lastDrip, previousWalker;
   function update(state,job,time,dt) {
     const {phase,step,cycle=0,progress=0}=state;
     selectMode(state);
@@ -1418,7 +1426,7 @@ export function createScene(ctx,output=ctx.destination) {
     const weight=(state.patrol ? !state.ponytail : state.ponytail) ? 1.04 : .93;
     if (time<previousTime) {
       nextSoak=nextDetail=effort=breathEnd=nextBreath=nextMix=0;
-      previousBeat=previousProgress=undefined;
+      previousKey=previousBeat=previousProgress=undefined;
       sole.fill(0);
     }
     if (walker!==previousWalker) {
@@ -1455,8 +1463,10 @@ export function createScene(ctx,output=ctx.destination) {
     const delta=progress-(previousProgress??progress);
     const travel=working && running && delta<.24 ? clamp(delta/dt,0,2.1) : 0;
     const marks=working && contacts[job.solution];
-    if (marks && travel>0) crossContacts(job,marks,previousProgress,progress);
-    friction(job,progress,travel,marks);
+    if (working&&running)freewheel(previousKey,state.ratchet,rack);
+    previousKey=working?state.ratchet:null;
+    if (marks && travel>0) crossContacts(job,marks,previousProgress,progress,null,state.ratchet);
+    friction(job,progress,travel,marks,contact,state.ratchet);
 
     // Match rig.walkFoot's .26 cycle offset. Compensate for the fraction
     // of the frame since heel contact when placing toe and fabric sounds.
@@ -1552,7 +1562,7 @@ export function createScene(ctx,output=ctx.destination) {
 
     const work=working ? progress : 0;
     const a=step ? 1 : work, b=step ? work : 0;
-    const isolated=type==='coolant' ? valveStroke(a).closed : type==='thermal' ? ramp(.17,.8,a) :
+    const isolated=type==='coolant' ? valveStroke(a,state.ratchet).closed : type==='thermal' ? ramp(.17,.8,a) :
       type==='fire' ? ramp(.34,.52,a) : ramp(.31,.62,a);
     const repaired=type==='fire' ? ramp(.33,.71,b) : ramp(.23,.84,b);
     const strain=1+.24*(state.pressure??0)+.18*(state.shock??0);
@@ -1641,7 +1651,7 @@ export function createScene(ctx,output=ctx.destination) {
       set(spill.gain,0,.009);
       set(runoff.gain,0,.009);
       frontTime=undefined;
-      lastGlass=lastSoak=lastDrip=previousProgress=undefined;
+      lastGlass=lastSoak=lastDrip=previousKey=previousProgress=undefined;
       nextSoak=0;
       leaveLead();
       // The menu can resume into Hunt. Keep the previous rack quiet until
@@ -1679,7 +1689,7 @@ export function createScene(ctx,output=ctx.destination) {
     }
     local.gain.cancelScheduledValues(ctx.currentTime);
     local.gain.setValueAtTime(coupled?0:1,ctx.currentTime);
-    lastGlass=lastSoak=lastDrip=previousBeat=previousProgress=previousFault=undefined;
+    lastGlass=lastSoak=lastDrip=previousKey=previousBeat=previousProgress=previousFault=undefined;
     nextSoak=nextMix=effort=breathEnd=nextBreath=0;
     sole.fill(0);
   }

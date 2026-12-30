@@ -23,6 +23,28 @@ async function phone(t,reducedMotion='no-preference') {
 
 const action=value=>`#actions button[value="${value}"]`;
 
+test('Repair accepts a second thumb and ignores drift from the old walking contact while kneeling',async t=>{
+  const page=await phone(t);
+  for(const id of [action('dispatch'),action('foot'),action('face')])await page.tap(id);
+  const cdp=await page.context().newCDPSession(page);
+  const fingers=(type,...touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
+  const pad=await page.locator('#move').boundingBox();
+  const left={x:pad.x+pad.width*.5,y:pad.y+pad.height*.12,id:1};
+  await fingers('touchStart',left);
+  await page.waitForSelector(action('engage')+'[aria-disabled=false]');
+  const repair=await page.locator(action('engage')).boundingBox();
+  const right={x:repair.x+repair.width*.5,y:repair.y+repair.height*.5,id:2};
+  await fingers('touchStart',left,right);
+  await fingers('touchEnd',right);
+  await page.waitForSelector(action('Close valve'),{timeout:2600});
+  await fingers('touchMove',{...left,x:left.x+11});
+  await fingers('touchEnd');
+  assert.ok(await page.isVisible(action('Close valve')),'leftover walking input cancelled repair');
+  const back=await page.locator('#move').boundingBox();
+  await page.touchscreen.tap(back.x+back.width*.5,back.y+back.height*.9);
+  assert.ok(await page.isVisible(action('engage')),'a fresh pad gesture should leave the fixture');
+});
+
 test('lifting a thumb after a tool reaches the stop cannot click the next job',async t=>{
   const page=await phone(t);
   const cdp=await page.context().newCDPSession(page);
@@ -88,4 +110,12 @@ test('dragging the live valve takes over from the timer and finishes without a b
   if(await ring.isVisible())await turn();
   await page.waitForSelector(action('Open valve'),{timeout:2000});
   assert.ok(await page.isVisible(action('Fit seal')));
+  await page.tap(action('Fit seal'));
+  await ring.waitFor({state:'visible'});
+  assert.ok(await page.isVisible(action('drive')),'the second tool dropped back into timed mode');
+  await turn();
+  if(await ring.isVisible())await turn();
+  await page.waitForSelector(action('next'),{timeout:2000});
+  await page.tap(action('next'));
+  assert.equal(await page.isChecked('#manual'),false,'a single repair changed the shift preference');
 });

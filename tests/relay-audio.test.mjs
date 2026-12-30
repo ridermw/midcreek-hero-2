@@ -249,6 +249,19 @@ test('recorded teeth settle lower under load and the pawl catches only on return
   }
 });
 
+test('a hand turn clicks the pawl on reversal, not at the automatic return marker or on a parked grip',()=>{
+  const {frame}=studio();
+  function grip(progress,angle,effort) {
+    return frame({phase:'work',progress,ratchet:{travel:progress,angle,effort,closed:.4}});
+  }
+  grip(.31,-.17,.5);
+  assert.equal(grip(.33,-.14,.5).length,0,'the hand did not reverse');
+  const back=grip(.33,-.21,-.28);
+  assert.ok(back.length>0&&back.every(s=>s.buffer&&panOf(s)<0),'no freewheel at the actual hand');
+  assert.equal(grip(.33,-.25,-.28).length,0);
+  assert.equal(grip(.33,-.25,-.28).length,0);
+});
+
 test('snugging the seal compresses the joint and rubs the lip before the collar clicks home',()=>{
   const {frame}=studio();
   const work=progress=>frame({phase:'work',step:1,event:1,progress});
