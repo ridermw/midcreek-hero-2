@@ -26,8 +26,11 @@ export function createPatrol(state,job) {
 
 export function steer(patrol,code,held) {
   if(!motionKeys.includes(code))return false;
-  if(held)patrol.keys.add(code);
-  else patrol.keys.delete(code);
+  const target=patrol.command&&['KeyW','KeyA','KeyS','KeyD'].includes(code)?patrol.command:patrol;
+  if(held) {
+    target.keys.add(code);
+    if(target.destination)target.destination=null;
+  } else target.keys.delete(code);
   return true;
 }
 
