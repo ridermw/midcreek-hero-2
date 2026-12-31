@@ -6,12 +6,12 @@
   <meta name="theme-color" content="#0c1b23">
   <title>Cel Shift | Midcreek Hero</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c1b23'/%3E%3Cpath d='M12 6h7L11 26H4zm10 0h7l-8 20h-7z' fill='%23ffcc52'/%3E%3C/svg%3E">
-  <script type="module" crossorigin src="/midcreek-hero-2/assets/index-DSSaNao9.js"></script>
-  <link rel="stylesheet" crossorigin href="/midcreek-hero-2/assets/index-DKVSL5LT.css">
+  <script type="module" crossorigin src="/midcreek-hero-2/assets/index-C-2RXJNk.js"></script>
+  <link rel="stylesheet" crossorigin href="/midcreek-hero-2/assets/index-CvS6H8Pp.css">
 </head>
 <body>
   <main aria-busy="true">
-    <canvas id="hall" aria-label="Midcreek data hall. Click the floor, use WASD or the pad to move in 3D. Select the technician or press O for Command view."></canvas>
+    <canvas id="hall" tabindex="0" aria-label="Midcreek data hall. Click to capture the mouse. WASD or pad moves. O for Command. M for floor map."></canvas>
     <div id="beacon" aria-hidden="true" hidden><b>!</b><span></span></div>
     <div id="crosshair" aria-hidden="true" hidden></div>
     <div id="move" role="group" aria-label="Move along the aisle" hidden><i></i></div>
@@ -25,6 +25,33 @@
     </section>
     <span id="plantWarning" role="alert"></span>
     <div id="loading" role="status">Powering up Hall 01</div>
+    <section id="field" aria-label="The Long Aisle" hidden>
+      <div id="location"><b id="district"></b><span id="manifest"></span></div>
+      <div id="caption" role="status" aria-atomic="true"></div>
+      <div id="bearing" hidden></div>
+      <div id="handrail">
+        <div id="reading"></div>
+        <div id="workkeys" aria-label="Nearby actions" role="group"></div>
+      </div>
+      <aside id="radio" aria-label="Crew radio" hidden>
+        <strong id="channel"></strong>
+        <div id="ordersLive"></div>
+        <button id="closeRadio">Back</button>
+      </aside>
+      <aside id="atlas" aria-label="Floor map and work board" hidden>
+        <header><b id="mapTitle">The Long Aisle</b><button id="mapLess" aria-label="Zoom map out">−</button>
+          <button id="mapMore" aria-label="Zoom map in">+</button><button id="closeMap">Back</button></header>
+        <div id="atlasBody">
+          <div id="plan"><canvas id="floorPlan" width="920" height="746" aria-label="North up. Blue arrow: you. Mint arrow: coworker. Gold: cart. Dots: service sides."></canvas>
+            <div id="mapLegend"></div>
+          </div>
+          <div id="dispatchList" aria-label="Destinations"></div>
+        </div>
+        <div id="pin"></div>
+        <footer><button id="walkHere" class="primary">Walk there</button><button id="assignHere">Take this</button>
+          <button id="checkHere">Check it</button><button id="unpin">Clear pin</button></footer>
+      </aside>
+    </section>
     <aside id="review" class="panel" aria-label="Shift replay" hidden>
       <div class="strip"><span>SHIFT REPLAY</span><output id="timecode"></output></div>
       <input id="scrub" type="range" min="0" max="18" step=".01" aria-label="Replay position">
@@ -68,6 +95,10 @@
       <div class="row" id="actions" role="group" aria-label="Actions" tabindex="-1"></div>
     </section>
     <nav id="tools" class="panel" aria-label="Shift tools">
+      <button id="comms" hidden aria-expanded="false" aria-controls="radio" title="Crew radio (V)">Radio</button>
+      <button id="take" hidden title="Delegate the selected job (Y)">Take this</button>
+      <button id="closer" hidden aria-label="Move camera closer">+</button>
+      <button id="further" hidden aria-label="Move camera back">−</button>
       <button id="floor" aria-label="Survey as the other technician" title="Survey with your partner (F)" aria-pressed="false">
         <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="m3 26 8-11h10l8 11M9 26l4-6m10 6-4-6M4 15V5h7m17 10V5h-7"/><circle cx="16" cy="9" r="2.8"/></svg>
         <span>Survey</span>
@@ -124,8 +155,29 @@
           </button>
         </div>
       </header>
+      <section id="fieldModes" aria-label="Start a new Long Aisle shift" hidden>
+        <h3>The Long Aisle <span>New shift replaces this run</span></h3>
+        <label>Technician <select id="technician"><option>Jo</option><option>Max</option></select></label>
+        <div class="shift-modes">
+          <button id="explore" class="primary"><b>Explore</b><span>Walk, listen and take work at your pace.</span></button>
+          <button id="shortest"><b>Challenge · The Shortest Shift</b><span>Clear six calls in any order with your partner.</span></button>
+          <button id="learn"><b>Practice</b><span>Try the selected job or ask for a demonstration.</span></button>
+          <label>Practice job <select id="lesson"></select></label>
+        </div>
+        <div class="fieldPrefs">
+          <label>Look speed <input type="range" id="sensitivity" min=".25" max="2.5" step=".05" value="1"></label>
+          <label><input type="checkbox" id="invert"> Invert Y</label>
+          <label><input type="checkbox" id="dragOnly"> Drag look instead of lock</label>
+          <label><input type="checkbox" id="swift"> Brisk walk</label>
+          <label>Workshop music <input type="range" id="music" min="0" max="1" step=".05" value=".75"></label>
+          <label>Hall effects <input type="range" id="effects" min="0" max="1" step=".05" value=".85"></label>
+          <label id="speechPref" hidden><input type="checkbox" id="speak"> Local radio voice</label>
+        </div>
+        <p>Click to look · WASD / pad to move · Shift brisk · Q/E tilt · Space work/park · R face · V radio · Y delegate · M map · O Command · H Visor · T Trace · L lamp · +/− dolly. Esc releases or goes back.</p>
+        <small id="shiftRecord"></small>
+      </section>
       <section aria-labelledby="new-shift">
-        <h3 id="new-shift">New shift <span>Replaces this run</span></h3>
+        <h3 id="new-shift">Original shifts <span>Timed or untimed · replaces this run</span></h3>
         <label class="pref" id="travelPref">
           <input type="checkbox" id="guided">
           <span>Guided travel<small>Next shift: walk to each job automatically instead of using WASD or the pad</small></span>
@@ -133,11 +185,11 @@
         <div class="shift-modes">
           <button id="practice" aria-label="Restart practice" aria-describedby="practice-rules">
             <svg viewBox="0 0 32 32" aria-hidden="true"><path fill-rule="evenodd" d="M2 3h28v11H2zM6 7v3h4V7zm9 0v3h11V7zM2 18h28v11H2zm4 4v3h4v-3zm9 0v3h11v-3z"/></svg>
-            <b>Practice</b><span id="practice-rules">4 calls<br>Unlimited retries</span>
+            <b>Classic Practice</b><span id="practice-rules">4 calls<br>Unlimited retries</span>
           </button>
           <button id="challenge" aria-label="Start challenge" aria-describedby="challenge-rules">
             <svg viewBox="0 0 32 32" aria-hidden="true"><path fill-rule="evenodd" d="M1 6h26v6h4v8h-4v6H1zm4 4v12h18V10zm3 2h5v8H8zm8 0h4v8h-4z"/></svg>
-            <b>Challenge</b><span id="challenge-rules">6 calls · 32 energy<br>2 cart charges</span>
+            <b>Energy Challenge</b><span id="challenge-rules">6 calls · 32 energy<br>2 cart charges</span>
           </button>
           <button id="grid" aria-label="Black start" aria-describedby="grid-rules">
             <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M12 1h8v8h-2v5h11v8h2v8h-8v-8h2v-4h-7v4h2v8h-8v-8h2v-4H7v4h2v8H1v-8h2v-8h11V9h-2z"/></svg>
@@ -165,6 +217,7 @@
           </button>
         </div>
       </section>
+      <details id="workshopCredit"><summary>Workshop credits</summary><pre id="musicCredit"></pre></details>
       <section aria-labelledby="repair-tools">
         <h3 id="repair-tools">Repair controls</h3>
         <label class="pref">
@@ -188,8 +241,10 @@
         </summary>
         <dl>
           <div><dt>Dispatch</dt><dd>Tap the alarm and choose a kit. <kbd>1–4</kbd> select actions. <kbd>Esc</kbd> pauses or backs out.</dd></div>
-          <div id="heroGuide"><dt>Walk</dt><dd>Click the floor, use <kbd>WASD</kbd> or the pad. Drag to look, use left/right to turn and <kbd>Q/E</kbd> to tilt. <kbd>R</kbd> faces the goal. Approach and press <kbd>Space</kbd> to work. Walk away between steps without paying again. <kbd>L</kbd> toggles your lamp.</dd></div>
-          <div id="commandGuide"><dt>Command <kbd>O</kbd></dt><dd>On desktop, click your technician for an overhead view. Click a tile or rack to walk there. Pan with WASD or drag, scroll to zoom and press <kbd>R</kbd> to center. <kbd>Esc</kbd> stops the order and returns to direct control.</dd></div>
+          <div id="heroGuide"><dt>Explore</dt><dd>Click once to capture. Drag, or use arrows to turn and <kbd>Q/E</kbd> to tilt. <kbd>R</kbd> faces the pin. Wheel or +/− moves the camera. Move with <kbd>WASD</kbd> or the pad. Tap a verb or press its number. <kbd>Space</kbd> works the first action. Drag right on the valve; release to pause. Step away to leave work intact.</dd></div>
+          <div id="commandGuide"><dt>Command <kbd>O</kbd></dt><dd>Use a floor click to walk in overhead view. Pan with WASD or drag, scroll to zoom and press <kbd>R</kbd> to center. <kbd>Esc</kbd> stops the order and returns to direct control. Original shifts also accept a click on your technician.</dd></div>
+          <div><dt>Radio <kbd>V</kbd></dt><dd><kbd>Y</kbd> delegate, <kbd>C</kbd> check, <kbd>P</kbd> demonstrate, <kbd>K</kbd> bring cart, <kbd>N</kbd> help, <kbd>J</kbd> take back, <kbd>F</kbd> status. In the Long Aisle, pin any listed stop with <kbd>M</kbd> and go with <kbd>G</kbd>. Use Radio for swaps and returns.</dd></div>
+          <div><dt>Routing</dt><dd>Restore six calls and sort both returns. Batch spares in two slots or load the four-slot cart. Press Space to park. Compare both trails at the end. No timer, travel costs or penalty for Trace.</dd></div>
           <div id="echoGuide"><dt>Echo shift</dt><dd>In 3D only. Place A, move at least 1.6 m along the row and place B. Each ring shows how far the fault's sound travelled. Walk to their crossing, face the cabinet and Verify. A wrong guess costs the direct mark. <kbd>T</kbd> hides the waves. The meter works with sound off.</dd></div>
           <div id="cascadeGuide"><dt>Cascade</dt><dd>Pick a rack or use <kbd>Z</kbd> Water, <kbd>X</kbd> Heat or <kbd>C</kbd> Cell, then walk there. You can leave between tools. Each turn of the valve saves water; resealing cools the hall. The fan cools but draws charge. Restoring power recharges the cell and adds heat. <kbd>V</kbd> sheds load even during a repair, slowing the pump and reducing service. The estimate assumes no further action. Avoid 40°C and empty reserves. Missed locks cost 2% cell. Scores reward clean repairs, water left, lowest charge, service and speed. In Untimed, only travel and tool use advance the plant clock.</dd></div>
           <div id="relayGuide"><dt>Relay</dt><dd>Record B07, swap technicians to rewind the plant, then fix B09 and B03 alongside your recording. Your partner repeats the valve turns and seal at the same times. You control the load on this pass. Crew time counts both runs. Retry as the second technician to keep the recording and readings; Start over creates a new incident.</dd></div>
@@ -202,7 +257,7 @@
           <div id="visorGuide"><dt>Visor <kbd>H</kbd></dt><dd>Switch between your helmet and third-person view, even while walking. Hold or drag a manual tool to work it at arm's length.</dd></div>
           <div><dt>Manual</dt><dd>Grab the moving ring to take over for this call. Turn the valve clockwise, brush across the vent, or slide a lever. Release on mint. Let go early to regrip. You can also hold the action button or <kbd>Space</kbd>. Auto finishes without a lock.</dd></div>
           <div><dt>Marks</dt><dd>+1 per call without mistakes or Trace. +1 for two mint locks (<kbd>Space</kbd> or Lock) or two correct setpoints. Using any setpoint puts the run in the separate Setpoints record.</dd></div>
-          <div><dt>Challenge</dt><dd>On foot: 2 energy for light kits, 6 for heavy kits. Cart trips cost 3, repair steps 1 and mistakes 2. Need counts all remaining trips and tools at minimum cost. A route marked Short will leave too little to finish.</dd></div>
+          <div><dt>Energy Challenge</dt><dd>On foot: 2 energy for light kits, 6 for heavy kits. Cart trips cost 3, repair steps 1 and mistakes 2. Need counts remaining trips and tools. Borrow before a short route or risky diagnosis to finish unranked. Only the last correct step may spend the final unit.</dd></div>
           <div><dt>Diagnostics</dt><dd>Stop flow first. Over 0.5 mm of play means a loose clamp; otherwise check the seal. Over 100 Pa across a filter means it needs changing; otherwise check the vent. Use the feed showing voltage.</dd></div>
           <div><dt>Heat hunt</dt><dd>Pulse four cabinets together. Tap a rack or use the left and right arrows to compare its temperature change. Tag the one that fits the clue, then repair it. A wrong tag costs the direct mark. <kbd>T</kbd> switches between infrared and visible light during the test.</dd></div>
           <div><dt>Black start</dt><dd>Real-time practice, no grade. Wait for surges to settle or spend reserve on the bypass. Three trips end either grid mode.</dd></div>
