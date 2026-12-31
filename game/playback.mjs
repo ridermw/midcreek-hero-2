@@ -74,7 +74,11 @@ function snapshot(source,target) {
   frame.history=source.history.map(item=>item.marks?{...item,marks:{...item.marks}}:{...item});
   if(source.offset)frame.offset=source.offset.slice();
   if(source.gait)frame.gait={...source.gait};
-  if(source.hero)frame.hero={...source.hero,keys:undefined,axis:undefined};
+  if(source.hero) {
+    const view=source.hero.command;
+    frame.hero={...source.hero,keys:undefined,axis:undefined,destination:undefined,
+      command:view&&{x:view.x,z:view.z}};
+  }
   if(source.plant)frame.plant={...source.plant,sites:source.plant.sites.map(site=>({...site}))};
   frame.grid=g?copyInto(g,grid):null;
   if(g) {

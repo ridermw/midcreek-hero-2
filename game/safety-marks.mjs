@@ -1,9 +1,20 @@
-import { Mesh, PlaneGeometry, ShaderMaterial, Vector2 } from 'three';
+import { Mesh, MeshBasicMaterial, PlaneGeometry, RingGeometry, ShaderMaterial, Vector2 } from 'three';
 import { brakeZone } from './hero.mjs';
 
 // Recessed floor guides mark only the limits of a hazard or a parking bay.
 // They do not prescribe a path between the two.
 export function safetyMarks(scene) {
+  function ring(radius,color) {
+    const rim=new Mesh(new RingGeometry(radius-.035,radius+.035,48),new MeshBasicMaterial({color:0x102634}));
+    const line=new Mesh(new RingGeometry(radius-.019,radius+.019,48),new MeshBasicMaterial({color,toneMapped:false}));
+    rim.rotation.x=-Math.PI/2;
+    line.position.z=.003;
+    rim.add(line);
+    rim.visible=false;
+    scene.add(rim);
+    return rim;
+  }
+  const selected=ring(.42,0x6affd4),destination=ring(.16,0xffcc52);
   const half=new Vector2();
   const material=new ShaderMaterial({
     uniforms:{halfSize:{value:half},fire:{value:0},lit:{value:1}},
@@ -47,6 +58,11 @@ export function safetyMarks(scene) {
   guide.renderOrder=1;
   scene.add(guide);
   return (state,job,time)=>{
+    const order=state.hero?.destination;
+    selected.visible=Boolean(state.hero?.command&&!state.replaying);
+    destination.visible=Boolean(order&&!state.replaying);
+    if(selected.visible)selected.position.set(state.player/60,.025,state.lane/60);
+    if(destination.visible)destination.position.set(order.x,.025,order.z);
     const parking=state.hero?.pushing;
     const fire=job.type==='fire'&&state.phase!=='clear'&&state.phase!=='done';
     guide.visible=Boolean(state.hero?.free&&!state.patrol&&state.inspect==null&&state.station==null&&(parking||fire));

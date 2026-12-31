@@ -1,6 +1,7 @@
 import { clearHall, fireClearance, stopPatrol, walkInput } from './patrol.mjs';
 import { dock } from './motion.mjs';
 import { arrive } from './shift.mjs';
+import { detour } from './walk-path.mjs';
 
 const {sin,cos,atan2,hypot,PI}=Math;
 const units=60;
@@ -70,11 +71,30 @@ export function objective(state,job) {
 export function stopHero(state) {
   if(!state.hero)return;
   stopPatrol(state.hero);
+  state.hero.command?.keys.clear();
+  state.hero.destination=null;
   state.hero.cartVx=state.hero.cartVz=state.hero.cartTime=0;
   state.hero.steerYaw=null;
   state.speed=0;
   state.hero.aim=null;
   state.hero.turnToUse=false;
+}
+
+export function setCommand(state,enabled) {
+  const h=state.hero;
+  if(!h||enabled&&(!h.free||h.pushing||h.align||h.turnToUse))return false;
+  stopHero(state);
+  h.command=enabled?{x:state.player/units,z:state.lane/units,keys:new Set()}:null;
+  if(enabled) {
+    state.visor=false;
+    panCommand(h.command,0,0);
+  }
+  return true;
+}
+
+export function panCommand(view,dx,dz) {
+  view.x=Math.max(-5.1,Math.min(7.4,view.x+dx));
+  view.z=Math.max(-2.1,Math.min(2.8,view.z+dz));
 }
 
 export function faceGoal(state,job) {
@@ -150,18 +170,68 @@ function canRoll(state,job,u,v) {
   return v>.88&&clearHall(u,v,.09)&&fireClearance(u,v,state,job)>=.12;
 }
 
-function canMove(state,job,x,z,other) {
+function canMove(state,job,x,z,other,fromX=state.player/units,fromZ=state.lane/units) {
   const h=state.hero;
   if(!clearHall(x,z))return false;
   if(other) {
     const [u,v]=other;
     const gap=hypot(x-u,z-v);
-    if(gap<crewGap&&gap<hypot(state.player/units-u,state.lane/units-v))return false;
+    if(gap<crewGap&&gap<hypot(fromX-u,fromZ-v))return false;
   }
   if(!h.pushing&&hypot(x-h.cartX,z-h.cartZ)<.72)return false;
   // A fire can start beside us between calls. Allow retreat, not re-entry.
   const gap=fireClearance(x,z,state,job);
-  return gap>=0||gap>=fireClearance(state.player/units,state.lane/units,state,job);
+  return gap>=0||gap>=fireClearance(fromX,fromZ,state,job);
+}
+
+export function walkTo(state,job,x,z,face=false) {
+  const h=state.hero;
+  if(!h?.free||h.pushing||h.align||h.turnToUse||h.keys.size||h.axis[0]||h.axis[1])return false;
+  const other=state.partner&&operatorPosition(state.partner);
+  if(!Number.isFinite(x)||!Number.isFinite(z)||fireClearance(x,z,state,job)<0||!canMove(state,job,x,z,other))return false;
+  const start={x:state.player/units,z:state.lane/units};
+  const bends=detour(start,{x,z},(u,v,a,b)=>canMove(state,job,u,v,other,a,b));
+  if(!bends)return false;
+  h.aim=null;
+  h.destination={x,z,face,bends,best:Infinity,stalled:0};
+  return true;
+}
+
+function approach(state,job,input,tick) {
+  const h=state.hero,order=h.destination;
+  if(h.axis[0]||h.axis[1]||h.keys.size) {
+    h.destination=null;
+    return;
+  }
+  const bend=order.bends.at(-1),target=bend??order;
+  const dx=target.x-state.player/units,dz=target.z-state.lane/units;
+  const distance=hypot(dx,dz);
+  if(bend&&distance<.001) {
+    // Start the next clearance-tested leg without drifting past the bend.
+    h.vx=h.vz=0;
+    order.bends.pop();
+    order.best=Infinity;
+    return;
+  }
+  if(!bend&&distance<.025) {
+    h.destination=null;
+    if(order.face)faceGoal(state,job);
+    return;
+  }
+  if(distance<order.best-.003) {
+    order.best=distance;
+    order.stalled=0;
+  } else if((order.stalled+=tick)>.55) {
+    h.destination=null;
+    return;
+  }
+  const scale=1/Math.max(.32,distance);
+  input.x=dx*scale;
+  input.z=dz*scale;
+  if(h.command) {
+    const turn=wrap(atan2(dx,-dz)-h.yaw);
+    h.yaw+=Math.max(-4.6*tick,Math.min(4.6*tick,turn));
+  }
 }
 
 function glance(h,dx,dz,tick,radius) {
@@ -319,6 +389,13 @@ export function heroStep(state,job,dt) {
     h.knee=low&&!state.reduced?Math.min(1,h.knee+dt/riseTime):0;
     return false;
   }
+  const keys=h.command?.keys;
+  if(keys?.size) {
+    const dx=Number(keys.has('KeyD'))-Number(keys.has('KeyA'));
+    const dz=Number(keys.has('KeyS'))-Number(keys.has('KeyW'));
+    const travel=dt*3.8/(state.zoom*Math.max(1,hypot(dx,dz)));
+    panCommand(h.command,dx*travel,dz*travel);
+  }
   const heavy=state.route==='foot'&&(!!state.plant||job.type==='power'||job.type==='thermal');
   const pace=h.pushing?1.32:heavy?1.33:1.62;
   // Never split a grip impulse across fractional display frames.
@@ -369,7 +446,9 @@ export function heroStep(state,job,dt) {
       h.pitch+=tilt*t;
       if(t===1)h.aim=null;
     }
-    const {x,z}=walkInput(h,tick,state.reduced);
+    const input=walkInput(h,tick,state.reduced);
+    if(h.destination)approach(state,job,input,tick);
+    const {x,z}=input;
     // Side travel opens the hips under a steady gaze. Keep the exact
     // input ray on diagonals, just shorten the stride when backing up.
     const across=x*cos(h.yaw)+z*sin(h.yaw);
@@ -402,7 +481,7 @@ export function heroStep(state,job,dt) {
   state.soundPan=(dx*cos(h.yaw)+dz*sin(h.yaw))/depth;
   h.front=(dx*sin(h.yaw)-dz*cos(h.yaw))/depth;
   h.occluded=state.lane<0;
-  return state.speed>.01||h.keys.size>0||h.aim!=null||h.align||h.kick>.002||
+  return state.speed>.01||h.keys.size>0||!!keys?.size||!!h.destination||h.aim!=null||h.align||h.kick>.002||
     Math.abs(h.turn)+Math.abs(h.tilt)>.002||
     (h.pushing?!!(h.cartVx||h.cartVz||h.axis[0]||h.axis[1]):Math.abs(wrap(PI-h.yaw-h.bodyYaw))>.002);
 }
