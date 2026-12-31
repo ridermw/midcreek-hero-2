@@ -5,7 +5,7 @@ import { bounds, boxes, hitBox, sites } from '../game/aisle-layout.mjs';
 import { dolly, toggleVisor, wheelMetres } from '../game/dolly.mjs';
 import { heroStep, panCommand, setCommand } from '../game/hero.mjs';
 import { createLens } from '../game/lens.mjs';
-import { createAisle, leaveWork, work } from '../game/long-aisle.mjs';
+import { advanceAisle, createAisle, leaveWork, radio, work } from '../game/long-aisle.mjs';
 import { steer } from '../game/patrol.mjs';
 import { flightRecorder } from '../game/playback.mjs';
 import { createRig } from '../game/rig.mjs';
@@ -197,6 +197,26 @@ test('Command can pan to the far edge, fit every hall corner and preserve metre-
     }
   }
 });
+
+for(const [key,step,control] of [
+  ['thermal',0,[-2,1.48,.238]],
+  ['power',1,[1.387,.961,.233]],
+  ['fire',0,[-5.93,1.113,.522]],
+]) {
+  test(`Lead cam centres the delegated ${sites[key].id} control during replay`,()=>{
+    const s=createAisle('practice',key),tape=flightRecorder(),lens=createLens(desktop);
+    assert.ok(radio(s,'take',key));
+    while(s.aisle.time<10&&(s.partner.hero.free||s.partner.step!==step))advanceAisle(s,1/60);
+    assert.ok(!s.partner.hero.free&&s.partner.step===step);
+    tape.remember(s,s.aisle.time);
+    tape.open(false);
+    const {state,job,time}=tape.sample(),p=state.partner;
+    state.replayAngle=6;
+    lens.follow(state,job,time,0,null,new Vector3(p.player/60,1.6,p.lane/60));
+    const [x,y,d]=lens.project(...control);
+    assert.ok(Math.abs(d)<1&&Math.hypot(x-desktop.clientWidth/2,y-desktop.clientHeight/2)<1);
+  });
+}
 
 test('a replay scrub restores the in-flight physical rail and never swaps the two helmets',()=>{
   const s=createAisle(),lens=createLens(desktop),job=incident(s),tape=flightRecorder();

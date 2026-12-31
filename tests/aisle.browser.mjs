@@ -75,6 +75,26 @@ test('lock denial, inaccessible storage and reduced motion leave stepped work pl
   await p.waitForSelector('#command[aria-pressed=false]');
 });
 
+test('Local radio voice defaults off and remembers each choice across reloads',async t=>{
+  const p=await launch(t,{},()=>{
+    window.SpeechSynthesisUtterance=class {};
+    Object.defineProperty(window,'speechSynthesis',{value:{
+      getVoices:()=>[{localService:true,lang:'en-US'}],
+      addEventListener(){},cancel(){},speak(){}
+    }});
+  });
+  const voice=p.getByRole('checkbox',{name:'Local radio voice'});
+  await p.click('#menu');
+  assert.equal(await voice.isChecked(),false);
+  for(const enabled of [true,false]){
+    await voice.setChecked(enabled);
+    await p.reload();
+    await p.waitForSelector('main[aria-busy=false]');
+    await p.click('#menu');
+    assert.equal(await voice.isChecked(),enabled);
+  }
+});
+
 test('touch-only guide and cable work survive a wrong socket',async t=>{
   const p=await launch(t,{isMobile:true,hasTouch:true,viewport:{width:390,height:844}});
   await p.tap('#menu');

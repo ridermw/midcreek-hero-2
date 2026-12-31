@@ -49,12 +49,6 @@ function grille(x,z) {
   return clamp((1.2-row)/.6,0,1);
 }
 
-function waterAt(state,job,x,z,fixed) {
-  if (!state.aisle) return pickup(state,job,x,z,fixed);
-  const leak=state.aisle.tickets.coolant;
-  return leak ? pickup({jobErrors:leak.errors},{type:'coolant',bay:0},x,z,leak.done) : 0;
-}
-
 // Sweep the four fork centres from rig.mjs over the 600 mm floor seams.
 function crossing(previous,x,z,yaw) {
   const c=Math.cos(yaw), s=Math.sin(yaw), a=Math.cos(previous.yaw), b=Math.sin(previous.yaw);
@@ -542,12 +536,12 @@ export function createScene(ctx,output=ctx.destination) {
   }
   function stride(state,job,fixed,side,weight,pace,late,hero,remote) {
     const foot=remote??boots[side], {x,z,yaw}=landing(remote?state.partner:state,hero,side,pace,late);
-    let wet=waterAt(state,job,x,z,fixed), panel=grille(x,z);
+    let wet=pickup(state,job,x,z,fixed), panel=grille(x,z);
     if (hero) {
       // Sample both ends of the sole (tracks.mjs), even in reduced motion.
       for (const d of [-.063,.189]) {
         const u=x+d*Math.sin(yaw), v=z+d*Math.cos(yaw);
-        wet=Math.max(wet,waterAt(state,job,u,v,fixed));
+        wet=Math.max(wet,pickup(state,job,u,v,fixed));
         panel=Math.max(panel,.8*grille(u,v));
       }
     }
@@ -1075,7 +1069,7 @@ export function createScene(ctx,output=ctx.destination) {
       foot.beat=beat;
     }
     const operator=state.partner?.hero?.pushing?state.partner:state, h=operator.hero;
-    const wet=h?.pushing?waterAt(state,null,h.cartX,h.cartZ):0;
+    const wet=h?.pushing?pickup(state,null,h.cartX,h.cartZ):0;
     if (live&&h?.pushing) rollCart(h,wet,elapsed,operator===state?'player':'partner',true);
     else stopWheels();
     if (time<nextMix) return;

@@ -1,6 +1,7 @@
 import { MathUtils, PerspectiveCamera, Ray, Vector3 } from 'three';
 import { clearHall, patrolView } from './patrol.mjs';
 import { controlPoint, createVisor, usesVisor } from './visor.mjs';
+import { incident } from './shift.mjs';
 import { operatorPosition } from './hero.mjs';
 import { returnRun, spray, westWindow } from './director.mjs';
 import { returnAge } from './squall.mjs';
@@ -173,7 +174,8 @@ export function createLens(canvas) {
     }
     if(p.hero.free)camera.rotation.set(p.hero.pitch,-p.hero.yaw,0,'YXZ');
     else {
-      target.set(.4,p.step?.46:.61,.245);
+      if(state.aisle)controlPoint(target,p,incident(p));
+      else target.set(.4,p.step?.46:.61,.245);
       camera.lookAt(target);
     }
     camera.fov=camera.aspect<.85?92:70;

@@ -427,7 +427,7 @@ export function fieldControls({current,scene,active,start,pause,clear,redraw,zoo
   };
   for(const key of lessons)el('lesson').add(new Option(`${address(key)} · ${sites[key].label}`,key));
   el('lesson').add(new Option('B07 · Loose clamp','clamp'));
-  for(const id of ['sensitivity','invert','dragOnly','swift','music','effects']){
+  for(const id of ['sensitivity','invert','dragOnly','swift','music','effects','speak']){
     const pref=el(id),check=pref.type==='checkbox',key='midcreek.aisle.'+id;
     try {
       const value=localStorage.getItem(key);

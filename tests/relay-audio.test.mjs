@@ -154,6 +154,25 @@ test('the sound of B07 follows the partner closing the valve while the observer 
   assert.equal(spray.gain.value,0);
 });
 
+test('boot and wheel splashes at the B07 edge follow the shared seal progress',()=>{
+  function splashes(seal) {
+    const {render}=studio(), s=createAisle('practice',seal?'coolant':'fan');
+    if(seal)Object.assign(s.aisle.tickets.coolant,seal);
+    const h=s.partner.hero;
+    Object.assign(h,{pushing:true,cartZ:1.2,cartYaw:0,cartVx:3.1,vx:3.1});
+    function cross(beat,x) {
+      s.footing=[beat,1,.285,1.2,0,.02,0,.485,1.2,0,0,0];
+      s.aisle.cart.x=h.cartX=x;
+      return render(s,.02).some(n=>n.out.frequency?.target===3370);
+    }
+    cross(.94,.30);
+    return {boot:cross(1.03,.362),wheel:cross(1.03,.424)};
+  }
+  assert.deepEqual(splashes({step:1,progress:.3}),{boot:true,wheel:true});
+  assert.deepEqual(splashes({step:1,progress:.85}),{boot:false,wheel:false});
+  assert.deepEqual(splashes(null),{boot:false,wheel:false});
+});
+
 test('a brisk partner cart knocks on a floor joint but never when rejoining or stationary',()=>{
   const {render,tyres}=studio(), s=createAisle('shortest');
   const h=s.partner.hero;
