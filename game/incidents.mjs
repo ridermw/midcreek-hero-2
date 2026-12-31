@@ -629,7 +629,8 @@ function coolant(parent, kit) {
       previous=drip=-1;
       hits=Object.freeze([]);
     }
-    const {closed:close}=valveStroke(a,archive?null:(state.partner??state).ratchet);
+    const ticket=state.aisle?.tickets.coolant;
+    const close=ticket?ticket.step||ticket.done?1:ticket.progress:valveStroke(a,archive?null:(state.partner??state).ratchet).closed;
     const {fit,z,angle}=collarStroke(b,alternate);
     wheel.rotation.z = .49 - valveSweep*close;
     const head=bar*pumpSpeed(state.plant)**2;
@@ -1297,9 +1298,10 @@ export function createIncidents(scene, reflection, compact, tubes) {
         pool.push(part);
       }
       const x = (bay*48+24)/60;
-      const fixed = state.plant ? item.done : !active || done;
-      const step = item.step??state.step;
-      const travel = active?progress:item.progress??0;
+      const ticket=state.aisle?.tickets[type];
+      const fixed = ticket?ticket.done:state.plant ? item.done : !active || done;
+      const step = ticket?.step??item.step??state.step;
+      const travel = ticket?.progress??(active?progress:item.progress??0);
       part.root.visible = true;
       part.root.position.x = x;
       if (!fixed) part.restored = null;

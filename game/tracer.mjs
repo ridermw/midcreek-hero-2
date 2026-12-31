@@ -195,9 +195,9 @@ function instrument(root,uniforms) {
   root.add(plate);
   const c=map.image.getContext('2d');
   let previous;
-  return (job,phase,grip,trip)=>{
+  return (job,phase,grip,trip,occupied=false)=>{
     const {type,sample}=job;
-    const key=job.rack+'/'+sample.caption+'/'+phase+'/'+trip;
+    const key=job.rack+'/'+sample.caption+'/'+phase+'/'+trip+'/'+occupied;
     if(key===previous)return;
     previous=key;
     const stable=phase===2;
@@ -209,7 +209,7 @@ function instrument(root,uniforms) {
     const tint=stable?'#7bffd4':link?'#78ceff':type==='thermal'?'#ff9f4c':type==='coolant'?'#32ffdc':type==='fire'?'#ff744f':'#ffcc35';
     const status=stable?'#79ffbd':phase?'#ffb92d':'#ff4928';
     const y={coolant:1.206,thermal:.886,power:1.775,fire:1.5};
-    plate.position.set(type==='fire'?grip.x-.214:job.bay*.8+.37,y[type],type==='fire'?.448:.351);
+    plate.position.set(type==='fire'?grip.x-.214:job.bay*.8+.37,occupied?1.89:y[type],type==='fire'?.448:.351);
     c.clearRect(0,0,560,192);
     c.fillStyle='#071822fa';
     c.beginPath();
@@ -262,7 +262,8 @@ export function createTracer(scene) {
   const panels=cabinets(root,uniforms);
   const meter=instrument(root,uniforms);
   return (state,job,time,dt)=>{
-    const hidden=state.sweep||state.phase==='hunt'||state.phase==='listen'||state.grid||state.storm;
+    const ticket=state.aisle?.tickets[job.type];
+    const hidden=state.sweep||state.phase==='hunt'||state.phase==='listen'||state.grid||state.storm||state.aisle&&!ticket;
     const scanning=Boolean(state.scan&&state.station==null&&!hidden);
     if(!state.replaying) {
       if(state.traceOn!==scanning) {
@@ -277,7 +278,7 @@ export function createTracer(scene) {
     uniforms.gain.value=gain;
     uniforms.clock.value=state.reduced||state.replaying||state.frozen?0:time;
     const {plant}=state;
-    const phase=state.phase==='clear'||state.phase==='done'||plant?.sites[state.index].done?2:state.step;
+    const phase=state.phase==='clear'||state.phase==='done'||plant?.sites[state.index].done||ticket?.done?2:state.step;
     const {type}=job;
     controlPoint(grip,state,job);
     const circuit=type==='fire'?4:type==='power'?(phase?3:0):type==='thermal'?2:1;
@@ -301,7 +302,12 @@ export function createTracer(scene) {
     if(plant?.trip){supply.setScalar(0);flow.setScalar(0)}
     taps(job,grip);
     panels(state,job);
-    meter?.(job,phase,grip,plant?.trip);
+    if(ticket&&type==='coolant'&&phase===0) {
+      const bar=job.sample.target*(1-ticket.progress)**2;
+      const reading=bar.toFixed(1)+' bar';
+      flow.y=Math.sqrt(bar/2.8);
+      meter?.({...job,sample:{...job.sample,reading,caption:reading,deflection:bar/6}},phase,grip,null,ticket.owner==='partner');
+    }else meter?.(job,phase,grip,plant?.trip,ticket?.owner==='partner');
     return gain;
   };
 }

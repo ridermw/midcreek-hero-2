@@ -11,7 +11,7 @@ const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const fields=['player','lane','cycle','progress','speed','distance','pressure','shock','wet','heading','elapsed','clock',
   'rotorTurns','pulse','traceGain','busLight','tagAngle','soundPan','soundDistance','routeCheck'];
 const patrolFields=['x','z','vx','vz','pitch','yaw','speed','cycle','distance','draw','dial','sway','bob'];
-const heroFields=['vx','vz','pitch','yaw','bodyYaw','cartX','cartZ','cartYaw','front','kick'];
+const heroFields=['vx','vz','pitch','yaw','bodyYaw','cartX','cartZ','cartYaw','front','kick','boom'];
 const gridFields=['spin','power','frequency','voltage','temp','charge','surge','demand'];
 const stormFields=['time','remaining','flash','rain','charge','power','temp','flywheel','loss','service'];
 const plantFields=['time','charge','low','water','temp','peak','deficit'];
@@ -63,6 +63,19 @@ function snapshot(source,target) {
   const frame=copyInto(source,target);
   delete frame.leadTape;
   if(source.partner)frame.partner={...source.partner,hero:{...source.partner.hero}};
+  if(source.aisle?.tickets){
+    // Keep physical changes, not path searches or the accumulating trail.
+    const {tickets,cart,patch,time,mode,selected,focus,sound,serial,message}=source.aisle;
+    frame.aisle={time,mode,selected,focus,sound,serial,message,
+      tickets:Object.fromEntries(Object.entries(tickets).map(([key,value])=>[key,{...value}])),
+      cart:{...cart,items:cart.items.slice()},patch:patch&&{...patch,notes:patch.notes.slice()}};
+    frame.carrying=source.carrying.slice();
+    frame.partner.carrying=source.partner.carrying.slice();
+    frame.stowed=source.stowed?.slice();
+    frame.partner.stowed=source.partner.stowed?.slice();
+    frame.partner.aisle={tickets:frame.aisle.tickets};
+    frame.partner.replaying=true;
+  }
   if(source.rackFans)frame.rackFans={...source.rackFans};
   if(source.jetFlows) {
     frame.jetFlows={};

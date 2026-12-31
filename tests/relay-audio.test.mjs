@@ -8,6 +8,7 @@ import { createShift, incident } from '../game/shift.mjs';
 import { dragStroke, driveFor, driveStep, valveStops } from '../game/drive.mjs';
 import { createFlow } from '../game/jet.mjs';
 import { cutAt, returnAt } from '../game/squall.mjs';
+import { createAisle, advanceAisle, radio } from '../game/long-aisle.mjs';
 
 // Keep the signal paths and scheduled starts, not a second audio renderer.
 function studio() {
@@ -117,6 +118,58 @@ function panOf(node) {
   while(node&&!node.pan)node=node.out;
   return node?.pan.value;
 }
+
+test('a live coworker has independent heel contacts, not a Relay tape or a second local gait',()=>{
+  const {render}=studio(), s=createAisle('practice','fan');
+  function step(beat) {
+    s.partner.footing=[beat,1,17.9,1.4,0,.02,0,18.1,1.4,0,0,0];
+    return render(s,.05);
+  }
+  s.hero.yaw=0;
+  step(.94);
+  const right=step(1.03);
+  assert.ok(right.length&&right.every(node=>panOf(node)>0));
+  assert.equal(step(1.03).length,0);
+  s.hero.yaw=Math.PI;
+  step(1.96);
+  const left=step(2.03);
+  assert.ok(left.length&&left.every(node=>panOf(node)<0));
+});
+
+test('the sound of B07 follows the partner closing the valve while the observer stands still',()=>{
+  const {render,starts}=studio(), s=createAisle();
+  render(s,.05);
+  const spray=starts.find(n=>n.out?.frequency?.value===3470).out.out.out;
+  const initial=spray.gain.value, location=s.player;
+  assert.ok(initial>0);
+  assert.ok(radio(s,'take','coolant'));
+  let throttled=false;
+  for (let i=0;i<400&&!s.aisle.tickets.coolant.done;i++) {
+    advanceAisle(s,.05);
+    render(s,.05);
+    throttled||=spray.gain.value<initial*.7&&spray.gain.value>initial*.2;
+  }
+  assert.ok(throttled&&s.aisle.tickets.coolant.done);
+  assert.equal(s.player,location);
+  assert.equal(spray.gain.value,0);
+});
+
+test('a brisk partner cart knocks on a floor joint but never when rejoining or stationary',()=>{
+  const {render,tyres}=studio(), s=createAisle('shortest');
+  const h=s.partner.hero;
+  Object.assign(h,{pushing:true,cartZ:2,cartYaw:0,cartVx:3.1,vx:3.1});
+  function axle(x) {
+    s.aisle.cart.x=h.cartX=x;
+    return render(s,.02).filter(source=>{
+      for(let n=source;n;n=n.out) if(n===tyres)return true;
+    });
+  }
+  assert.equal(axle(.30).length,0);
+  assert.equal(axle(.362).length,0);
+  assert.ok(axle(.424).length,'the right casters have crossed the 600 mm seam');
+  assert.equal(axle(.424).length,0);
+  assert.equal(axle(7).length,0);
+});
 
 test('a transferred feed still runs on the inverter through a squall; only crossing the cut sounds thunder',()=>{
   const {state,render,scene}=studio();

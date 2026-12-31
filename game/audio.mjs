@@ -2,10 +2,27 @@ import { pickup } from './spill.mjs';
 import { leakage, loopFlow } from './cascade.mjs';
 import { valveStops, valveStroke } from './drive.mjs';
 import { frontWeather, gridDown, supplyLevel } from './squall.mjs';
+import { createWorkshop } from './workshop/sound.mjs';
+export { workshopCredits } from './workshop/NOTICE.mjs';
 
 const db = level => 10 ** (level/20);
 const clamp = (x,min,max) => Math.max(min,Math.min(max,x));
-let scene, enabled=false, paused=false;
+let scene, enabled=false, paused=false, focused=true;
+let musicLevel=1, effectsLevel=1;
+const audible=()=>enabled&&!paused&&focused;
+
+export function setMix(music,effects) {
+  if (Number.isFinite(music)) musicLevel=clamp(music,0,1);
+  if (Number.isFinite(effects)) effectsLevel=clamp(effects,0,1);
+  scene?.setMix(musicLevel,effectsLevel);
+}
+
+function focusSound(value) {
+  focused=value;
+  if (enabled&&!paused) scene.gate(focused,false);
+}
+globalThis.addEventListener?.('blur',()=>focusSound(false));
+globalThis.addEventListener?.('focus',()=>focusSound(true));
 
 function ramp(start,end,value) {
   const t=clamp((value-start)/(end-start),0,1);
@@ -32,6 +49,22 @@ function grille(x,z) {
   return clamp((1.2-row)/.6,0,1);
 }
 
+function waterAt(state,job,x,z,fixed) {
+  if (!state.aisle) return pickup(state,job,x,z,fixed);
+  const leak=state.aisle.tickets.coolant;
+  return leak ? pickup({jobErrors:leak.errors},{type:'coolant',bay:0},x,z,leak.done) : 0;
+}
+
+// Sweep the four fork centres from rig.mjs over the 600 mm floor seams.
+function crossing(previous,x,z,yaw) {
+  const c=Math.cos(yaw), s=Math.sin(yaw), a=Math.cos(previous.yaw), b=Math.sin(previous.yaw);
+  for (const u of [-.212,.212]) for (const v of [-.27,.27]) {
+    if (Math.floor((previous.x+u*a+v*b)/.6)!==Math.floor((x+u*c+v*s)/.6) ||
+        Math.floor((previous.z-u*b+v*a)/.6)!==Math.floor((z-u*s+v*c)/.6)) return true;
+  }
+  return false;
+}
+
 function openScene(Audio, deferred) {
   let context;
   try {
@@ -41,14 +74,14 @@ function openScene(Audio, deferred) {
       // Opening the default device in the constructor can block the main thread.
       // Hold the clock so the opening notes wait for the real output.
       context.suspend().then(()=>context.setSinkId('')).then(()=>{
-        if (enabled && !paused) next.gate(true,false);
+        if (audible()) next.gate(true,false);
       },()=>{
         // A browser may support the silent sink but reject output switching.
         context.close().catch(()=>{});
         scene=enabled ? openScene(Audio,false) : undefined;
         if (!scene) enabled=false;
         else {
-          scene.gate(!paused,false);
+          scene.gate(audible(),false);
           cue('on');
         }
       });
@@ -68,7 +101,7 @@ export function toggleSound() {
     if (!scene) return false;
   }
   enabled=!enabled;
-  scene.gate(enabled && !paused,!enabled);
+  scene.gate(audible(),!enabled);
   if (enabled) cue('on');
   return enabled;
 }
@@ -76,7 +109,7 @@ export function toggleSound() {
 export function pauseSound(value) {
   if (paused===value) return;
   paused=value;
-  if (enabled) scene.gate(!paused,false);
+  if (enabled) scene.gate(audible(),false);
 }
 
 export function changeShift(state) {
@@ -84,11 +117,11 @@ export function changeShift(state) {
 }
 
 export function updateSound(state,job,time,dt) {
-  if (enabled && !paused) scene.update(state,job,time,dt);
+  if (audible()) scene.update(state,job,time,dt);
 }
 
 export function cue(event,state,job) {
-  if (enabled && !paused) scene.play(event,state,job);
+  if (audible()) scene.play(event,state,job);
 }
 
 export function createScene(ctx,output=ctx.destination) {
@@ -128,10 +161,16 @@ export function createScene(ctx,output=ctx.destination) {
     return Math.abs(x)<=.7 ? x : Math.sign(x)*(.7+.18*Math.tanh((Math.abs(x)-.7)/.18));
   });
   guard.connect(master);
-  const mix=filter(gain(guard,db(4.5)),'highpass',28,0);
+  const sum=filter(gain(guard,db(4.5)),'highpass',28,0);
+  // Match the room's input trim on the dry stems without adding hall reverb.
+  const trim=db(4), mix=gain(sum,effectsLevel), music=gain(sum,trim*musicLevel);
   const ui=gain(mix,db(-2));
-  const roomBus=gain(mix,db(4)), hall=gain(roomBus);
+  const roomBus=gain(mix,trim), hall=gain(roomBus);
   const set=(param,value,tau=.055)=>param.setTargetAtTime(value,ctx.currentTime,tau);
+  function setMix(musicValue,effectsValue) {
+    set(music.gain,trim*clamp(musicValue,0,1),.014);
+    set(mix.gain,clamp(effectsValue,0,1),.014);
+  }
   function fade(param,open) {
     const now=ctx.currentTime, level=param.value;
     param.cancelScheduledValues(now);
@@ -246,7 +285,7 @@ export function createScene(ctx,output=ctx.destination) {
     return frequency;
   }
 
-  const air=gain(hall), banks=gain(air);
+  const equipment=gain(hall), air=gain(equipment), banks=gain(air);
   const left=pan(banks,-.78), right=pan(banks,.74);
   voice(pan(air,-.64),1210,-43,0,{q:.52});
   voice(pan(air,.64),1860,-44,0,{q:.56});
@@ -333,8 +372,8 @@ export function createScene(ctx,output=ctx.destination) {
     }
   }
 
-  const planar=gain(hall), rackPan=pan(planar), occlusion=filter(rackPan,'lowpass',12000,0);
-  const direct=gain(hall,0);
+  const planar=gain(equipment), rackPan=pan(planar), occlusion=filter(rackPan,'lowpass',12000,0);
+  const direct=gain(equipment,0);
   let binaural;
   try {
     const panner=ctx.createPanner?.();
@@ -347,7 +386,7 @@ export function createScene(ctx,output=ctx.destination) {
     }
   } catch { /* Leave the stereo path live on partial Web Audio implementations. */ }
   const rack=gain(occlusion,0);
-  const westImage=reflection(rack,hall,.032), eastImage=reflection(rack,hall,.052);
+  const westImage=reflection(rack,equipment,.032), eastImage=reflection(rack,equipment,.052);
   const local=gain(rack);
   const fan=gain(local), spill=gain(local,0), flame=gain(rack,0), stall=gain(local,0);
   const blade=voice(fan,685,-42,0,{q:2.5});
@@ -428,7 +467,8 @@ export function createScene(ctx,output=ctx.destination) {
   }
 
   const crew=pan(hall), boots=[pan(crew,-.13),pan(crew,.13)];
-  const cart=pan(crew,-.2), tyres=gain(cart,0);
+  const cart=pan(crew,-.2), cover=filter(cart,'lowpass',rate*.49,0);
+  const wheels={stereo:cart,cover,out:gain(cover)}, tyres=gain(wheels.out,0);
   const spray=gain(tyres,0);
   const rumble=voice(tyres,175,-31,0,{q:1.5});
   const whirr=voice(tyres,740,-39,0,{q:1.7});
@@ -481,7 +521,7 @@ export function createScene(ctx,output=ctx.destination) {
     if (wet>.44) bead(out,random(1110,1830),level-6,random(.091,.174));
     voice(out,random(397,519),level-4,.124,{q:4.7,to:1160,delay:random(.16,.23)});
   }
-  const sole=[0,0];
+  const sole=[0,0], mateSole=[0,0];
   let airborne=0;
   function landing(state,hero,side,pace,late) {
     // footing.mjs records the solved [x,z,angle,lift,pitch] of each boot
@@ -502,24 +542,25 @@ export function createScene(ctx,output=ctx.destination) {
   }
   function stride(state,job,fixed,side,weight,pace,late,hero,remote) {
     const foot=remote??boots[side], {x,z,yaw}=landing(remote?state.partner:state,hero,side,pace,late);
-    let wet=pickup(state,job,x,z,fixed), panel=grille(x,z);
+    let wet=waterAt(state,job,x,z,fixed), panel=grille(x,z);
     if (hero) {
       // Sample both ends of the sole (tracks.mjs), even in reduced motion.
       for (const d of [-.063,.189]) {
         const u=x+d*Math.sin(yaw), v=z+d*Math.cos(yaw);
-        wet=Math.max(wet,pickup(state,job,u,v,fixed));
+        wet=Math.max(wet,waterAt(state,job,u,v,fixed));
         panel=Math.max(panel,.8*grille(u,v));
       }
     }
-    if (remote) wet=Math.max(wet,state.partner.wet??0);
+    if (remote && !state.aisle) wet=Math.max(wet,state.partner.wet??0);
     else if (hero || state.patrol) {
-      wet=Math.max(wet,sole[side]);
-      sole[side]=Math.max(0,wet-(hero ? .25 : .34));
+      const tread=remote?mateSole:sole;
+      wet=Math.max(wet,tread[side]);
+      tread[side]=Math.max(0,wet-(hero ? .25 : .34));
     } else wet=Math.max(wet,clamp(state.wet??0,0,1));
     const metal=panel*(1-.58*wet);
     const pitch=random(.89,1.12)*weight*(side ? 1.04 : .97);
     const lateral=hero ? Math.abs((hero.vx??0)*Math.cos(yaw)-(hero.vz??0)*Math.sin(yaw)) : 0;
-    const load=random(-1.7,.65)-5*(1-pace)-2*lateral;
+    const load=random(-1.7,.65)-5*(1-pace)-2*lateral-(state.aisle?5.5:0);
     const toe=Math.max(.01,random(.043,.071)-late);
     voice(foot,154*pitch,load-19-2*wet,.185,{q:1.35,to:89});
     voice(foot,103*pitch,load-24,.17,{q:3.1,to:72,delay:.011});
@@ -535,7 +576,7 @@ export function createScene(ctx,output=ctx.destination) {
       voice(foot,random(1280,2040),load-29,.123,{q:1.1,to:910,shape:folds,delay:toe});
     }
     tread(foot,wet*(.64+.36*pace),true,!!remote);
-    if(!remote)fabric(toe+random(.036,.106),load-random(30,34),boots[1-side]);
+    if(!remote)fabric(toe+random(.036,.106),load-random(30,34)-(state.aisle?3:0),boots[1-side]);
   }
   function clack(out,hz,level,delay=0) {
     const pitch=hz*random(.93,1.07);
@@ -555,12 +596,12 @@ export function createScene(ctx,output=ctx.destination) {
     set(rumble,175);
     set(whirr,740);
   }
-  function rollCart(h,wet,elapsed,replay) {
+  function rollCart(h,wet,elapsed,replay,field=false) {
     const {cartX:x,cartZ:z,cartYaw:yaw,cartVx:vx,cartVz:vz,hit,vx:ux=0,vz:uz=0}=h;
     const speed=Math.hypot(vx,vz);
     const distance=caster?Math.hypot(x-caster.x,z-caster.z):0;
     // Anchor a seek or a return; a jump is never a wheel revolution.
-    if(!caster||caster.replay!==replay||distance>.016+1.8*elapsed) {
+    if(!caster||caster.replay!==replay||distance>.016+(field?4.2:1.8)*elapsed) {
       stopWheels();
       caster={x,z,yaw,hit,replay,arc:0,scrub:0,still:0};
       return;
@@ -568,6 +609,7 @@ export function createScene(ctx,output=ctx.destination) {
     const turn=yaw-caster.yaw;
     const angle=Math.abs(Math.atan2(Math.sin(turn),Math.cos(turn)));
     const glance=hit>caster.hit&&h.contact==='cart'&&speed>.32;
+    const joint=field&&speed>.18&&distance>0&&crossing(caster,x,z,yaw);
     caster.x=x;caster.z=z;caster.yaw=yaw;caster.hit=hit;
     // Displays faster than the 120 Hz solver can repeat a pose.
     const span=caster.still+elapsed;
@@ -578,7 +620,7 @@ export function createScene(ctx,output=ctx.destination) {
     }
     if(caster.still)return;
     const shots=caster.shots??=gain(tyres);
-    const pace=Math.min(1,speed/1.32);
+    const pace=Math.min(1,speed/(field?2.6:1.32));
     const load=Math.min(1,2.5*Math.hypot(ux-vx,uz-vz));
     const arc=caster.arc+distance/.057;
     set(tyres.gain,pace*(.84+.13*Math.cos(arc)+.21*load),.017);
@@ -596,7 +638,11 @@ export function createScene(ctx,output=ctx.destination) {
       voice(shots,1150+220*load,-30,.102,{to:850,attack:.012,hold:.009});
       voice(shots,2150,-34,.12,{q:15,to:1620,shape:folds});
       caster.squeak=true;
-    } else if(arc>=2*Math.PI&&pace>.18&&braced) {
+    } else if(joint) {
+      voice(shots,random(175,223),-27,.093,{q:2.1,to:117});
+      voice(shots,random(610,780),-35+(h.cargo??0),.058,{q:6,delay:.009});
+      tread(shots,wet*pace,false);
+    } else if(!field&&arc>=2*Math.PI&&pace>.18&&braced) {
       tread(shots,wet*pace,false);
       voice(shots,random(184,232),-28,.083,{q:1.7});
     }
@@ -970,6 +1016,80 @@ export function createScene(ctx,output=ctx.destination) {
 
   let island, watch, onGrid=false, lastGridEvent=0, currentStorm=null, stormTime=0;
   let squall,frontTime;
+  let workshop, recordings;
+  const fieldFeet=[{},{}];
+  function resetField(restart=false) {
+    for (const foot of fieldFeet) foot.beat=undefined;
+    mateSole.fill(0);
+    nextMix=0;
+    workshop?.reset(restart);
+  }
+  function fieldMode(active) {
+    if (!!workshop===active) return;
+    if (active) {
+      recordings??=ctx.decodeAudioData ? import('./workshop/recordings.mjs')
+        .then(m=>m.decodeWorkshop(ctx)).catch(()=>{ console.warn('Workshop recordings unavailable.'); return {}; })
+        : Promise.resolve({});
+      workshop=createWorkshop(ctx,{music,hall,ui,wheels,gain,pan,filter,set,voice,clack,bead,fabric,random,space,flutter},recordings);
+    } else {
+      workshop.leave();
+      workshop=undefined;
+      set(wheels.cover.frequency,rate*.49);
+      set(wheels.out.gain,1);
+    }
+    set(equipment.gain,active?0:1,.012);
+    resetField();
+    stopWheels();
+    sole.fill(0);
+    previousBeat=previousFault=previousWork=undefined;
+    nextMix=nextBreath=breathEnd=effort=0;
+  }
+
+  // Both live operators own a gait clock. There is no recorded Relay pose
+  // or plant clock in the long aisle, and either operator can move the cart.
+  function updateField(state,time,dt) {
+    const elapsed=time-previousTime;
+    const live=!state.frozen&&dt>0&&dt<=.11&&elapsed>0&&elapsed<=.11;
+    if (elapsed<0) {
+      resetField(true);
+      sole.fill(0);
+      nextBreath=breathEnd=effort=0;
+    }
+    previousTime=time;
+    workshop.update(state,time,live);
+    const hero=state.hero;
+    for (let i=0;i<2;i++) {
+      const actor=i?state.partner:state, foot=fieldFeet[i];
+      if (!actor?.hero?.free) {
+        foot.beat=undefined;
+        continue;
+      }
+      const pose=actor.footing, beat=pose?.[0]??(actor.cycle??0)/Math.PI+.52;
+      const pace=clamp(pose?.[1]??actor.speed??0,0,1), advance=beat-foot.beat;
+      const strike=Math.floor(beat);
+      if (live&&pace>.01&&advance>0&&advance<1&&strike>Math.floor(foot.beat)) {
+        stride(state,null,false,pose?foot.raised:strike%2,actor.ponytail?1.04:.93,
+          pace,dt*(beat-strike)/advance,actor.hero,i?workshop.mate:null);
+      }
+      foot.raised=pose?.at(-7)>pose?.at(-2)?0:1;
+      foot.beat=beat;
+    }
+    const operator=state.partner?.hero?.pushing?state.partner:state, h=operator.hero;
+    const wet=h?.pushing?waterAt(state,null,h.cartX,h.cartZ):0;
+    if (live&&h?.pushing) rollCart(h,wet,elapsed,operator===state?'player':'partner',true);
+    else stopWheels();
+    if (time<nextMix) return;
+    nextMix=time+1/30;
+    const load=hero?.free?(state.speed??0)*(hero.pushing?1:.84):.24;
+    effort+=(load-effort)*(1-Math.exp(-(load>effort?3.2:.53)/30));
+    if (live) breathe(time,state.ponytail?1.04:.93);
+    const spread=(state.visor?.19:.11)*Math.cos((hero?.bodyYaw??0)+(hero?.yaw??0));
+    set(boots[0].pan,-spread);
+    set(boots[1].pan,spread);
+    set(crew.pan,0);
+    set(breath.gain,db(15*(effort-1)-(state.visor?2:7)),.085);
+    set(spray.gain,wet,.05);
+  }
   function stopFront() {
     if(!squall)return;
     fade(squall.bus.gain,false);
@@ -977,6 +1097,7 @@ export function createScene(ctx,output=ctx.destination) {
     squall=frontTime=undefined;
   }
   function selectMode(state,skip=false) {
+    fieldMode(!!state.aisle?.tickets);
     if(squall&&!state.plant?.squall)stopFront();
     if(coupled!==!!state.plant) {
       coupled=!!state.plant;
@@ -1202,7 +1323,7 @@ export function createScene(ctx,output=ctx.destination) {
   }
   function relaySound(state,job,elapsed,dt) {
     const p=state.partner, a=lead?.pose;
-    if(!p||p.event===2||state.plant.trip||state.frozen||dt<=0||dt>.11||elapsed<=0||elapsed>.11||
+    if(!state.plant||!p||p.event===2||state.plant.trip||state.frozen||dt<=0||dt>.11||elapsed<=0||elapsed>.11||
       a&&(p.t<a.t||p.t-a.t>.11||p.clock<a.clock||p.clock-a.clock>.11))return leaveLead();
     lead??={boots:gain(plantMix.feet),tools:gain(plantMix.loop),loops:[]};
     lead.pose=p;
@@ -1233,6 +1354,7 @@ export function createScene(ctx,output=ctx.destination) {
 
   function play(event,state={},job={}) {
     if (state.phase) selectMode(state,event==='storm:skip');
+    if (workshop && ['dispatch','repair','scan','sample','wrong','miss','clear','done'].includes(event)) workshop.duck();
     if (event.startsWith('storm:')) {
       if (currentStorm) watch.drive(state,event.slice(6));
       nextMix=0;
@@ -1254,6 +1376,7 @@ export function createScene(ctx,output=ctx.destination) {
         pip(659,.025); pip(988,.112); break;
       case 'menu': clack(ui,485,-26); break;
       case 'relay': {
+        if (!state.plant) break;
         const shed=state.plant.shed;
         clack(crew,435,-26);
         clack(plantMix.supply,shed?183:238,-20,.033);
@@ -1345,7 +1468,7 @@ export function createScene(ctx,output=ctx.destination) {
         if(coupled) {
           const {type}=state.history.at(-1);
           restore(type,event==='done',plantMix.source(type));
-        }else restore(job.type,event==='done');
+        }else if(!workshop) restore(job.type,event==='done');
         pip(554,0,.23); pip(831,.118,.28);
         if (event==='done') pip(1108,.234,.39);
         break;
@@ -1383,6 +1506,7 @@ export function createScene(ctx,output=ctx.destination) {
   function update(state,job,time,dt) {
     const {phase,step,cycle=0,progress=0}=state;
     selectMode(state);
+    if (workshop) return updateField(state,time,dt);
     if (currentStorm) {
       if (time>=nextMix || time<previousTime) {
         watch.drive(state);
@@ -1656,6 +1780,7 @@ export function createScene(ctx,output=ctx.destination) {
     const now=ctx.currentTime;
     fade(master.gain,open);
     if (!open) {
+      resetField();
       stopWheels();
       set(spill.gain,0,.009);
       set(runoff.gain,0,.009);
@@ -1681,6 +1806,12 @@ export function createScene(ctx,output=ctx.destination) {
       nextMix=0;
     }
     if (open) ctx.resume().catch(()=>{});
+    else if (workshop) {
+      // Freeze the Web Audio clock now, not on a throttled background timer.
+      // Keep the loop and any in-flight score ramp; drop outstanding contacts.
+      for (const source of playing) source.stop(now);
+      ctx.suspend().catch(()=>{});
+    }
     else suspend=setTimeout(()=>ctx.suspend().catch(()=>{}),60);
   }
   function changeShift(state) {
@@ -1691,6 +1822,7 @@ export function createScene(ctx,output=ctx.destination) {
     leaveLead();
     stopFront();
     selectMode(state);
+    resetField(true);
     plantMix?.reset();
     for(const channel of [spill,runoff,stall,flame,fan,contact,tyres,rack,plantMix?.bus])if(channel) {
       channel.gain.cancelScheduledValues(ctx.currentTime);
@@ -1702,5 +1834,5 @@ export function createScene(ctx,output=ctx.destination) {
     nextSoak=nextMix=effort=breathEnd=nextBreath=0;
     sole.fill(0);
   }
-  return {play,update,gate,changeShift};
+  return {play,update,gate,changeShift,setMix};
 }

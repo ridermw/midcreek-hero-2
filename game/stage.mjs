@@ -20,6 +20,8 @@ import { createService } from './service.mjs';
 import { createIncidents } from './incidents.mjs';
 import { fireOutput } from './plume.mjs';
 import { createArchitecture } from './architecture.mjs';
+import { createDistricts } from './districts.mjs';
+import { createFixtures, patchHit } from './field-fixtures.mjs';
 import { finishPlant, lightProbe, raisedFloor, wear } from './surfaces.mjs';
 import { rackRow } from './rack-row.mjs';
 import { createInserts } from './inserts.mjs';
@@ -70,8 +72,13 @@ function luminaires(scene, compact, illumination) {
   const height={coolant:.51,power:1.16,thermal:1.47,fire:.99};
   return (state,job,time,dt,restored,scan,circuit,camera,helmet)=>{
     const {phase,step,shock,storm}=state;
+    const ticket=state.aisle?.tickets[job.type];
+    const anchorX=state.aisle?Math.round(state.player/60*8)/8:0;
+    const anchorZ=state.aisle?Math.round(state.lane/60*8)/8:0;
+    key.target.position.set(anchorX,0,anchorZ);
+    key.position.set(anchorX+westSun[0]*7.31,westSun[1]*7.31,anchorZ+westSun[2]*7.31);
     const listening=phase==='listen';
-    const boot=phase==='clear'||phase==='done'||phase==='hunt'||listening;
+    const boot=state.aisle?!ticket||ticket.done:phase==='clear'||phase==='done'||phase==='hunt'||listening;
     const on=circuit?0:boot ? Math.max(0,1-restored*1.2) : 1;
     const power=state.plant?Number(!state.plant.sites[2].step):job.type==='power' && !step ? on : 0;
     const fire=job.type==='fire'?on:0;
@@ -116,7 +123,7 @@ function luminaires(scene, compact, illumination) {
     fault.color.setHex(colors[job.type]);
     if(state.precision&&!fire)fault.color.setHex(0x7effc7);
     const progress=phase==='work'?state.progress:0;
-    const flow=job.type==='coolant'&&!step?1-valveStroke(progress,state.ratchet).closed:0;
+    const flow=job.type==='coolant'&&!step?1-(ticket?.progress??valveStroke(progress,state.ratchet).closed):0;
     const strength=fire ? 14.1*fireOutput(step?1:progress,step?progress:0,state.pressure,state.reduced?1.25:time).flux :
       (job.type==='coolant'?.14+.49*flow:job.type==='power'?.67:1.14)*(.9+.12*Math.sin(time*4))*
       (step?.53:1)*(1+state.pressure*.66);
@@ -252,7 +259,7 @@ function beacon(marker,lens,canvas) {
   return {
     reset() {safe=null},
     position(state,job) {
-      const visible=!state.patrol&&state.station==null&&state.inspect==null&&
+      const visible=!state.aisle&&!state.patrol&&state.station==null&&state.inspect==null&&
         ['ready','route','walk'].includes(state.phase);
       marker.hidden=!visible;
       if(!visible) {position=undefined;return}
@@ -338,7 +345,9 @@ export async function createStage(canvas,map,marker,context) {
   scene.add(structure);
   const {foreground,otherAisles,exhaust,extractors,feed}=createArchitecture(structure,worn);
   await yieldFrame();
-  const weather=createWeather(scene);
+  const scenery=new Group();
+  scene.add(scenery);
+  const weather=createWeather(scenery);
   await yieldFrame();
   const floor=raisedFloor(scene,renderer,worn,compact);
   await yieldFrame();
@@ -349,9 +358,13 @@ export async function createStage(canvas,map,marker,context) {
   roof.traverse(node=>node.layers.set(2));
   await yieldFrame();
   const service=createService(structure);
-  const handover=createHandover(scene);
+  const handover=createHandover(scenery);
   await yieldFrame();
   const cabinets=rackRow(mainRow,worn,compact,await plates);
+  const extended=new Group();
+  scene.add(extended);
+  const districts=createDistricts(extended,worn,compact);
+  const fixtures=createFixtures(extended);
   finishPlant(mainRow,worn,illumination);
   finishPlant(structure,worn,illumination);
   await yieldFrame();
@@ -439,12 +452,17 @@ export async function createStage(canvas,map,marker,context) {
 
   function draw(state,ms,dt,cameraDt=dt) {
     const job=incident(state);
+    const field=state.aisle;
+    const ticket=field?.tickets[job.type];
+    extended.visible=!!field;
+    scenery.visible=structure.visible=roof.visible=!field;
+    scene.fog.density=field&&!state.hero.command?.024:.013;
     const {phase,inspect,station,player,reduced}=state;
     const search=state.sweep;
     // Keep the alarm, dimmed lamps and fault geometry latent until tagged.
     if(search)Object.assign(job,{bay:inspect,type:'thermal'});
     if(phase==='listen')Object.assign(job,{bay:-30,type:'thermal'});
-    const fixed=phase==='clear'||phase==='done'||state.grid?.phase==='stable';
+    const fixed=field?!ticket||ticket.done:phase==='clear'||phase==='done'||state.grid?.phase==='stable';
     const time=reduced?0:ms/1000;
     const restored=fixed?reduced?10:Math.max(0,time-(state.restoredAt??time)):Infinity;
     const circuit=substation(state,time,dt);
@@ -456,7 +474,12 @@ export async function createStage(canvas,map,marker,context) {
         {type:'fire',target:state.player,action:'Suppress',control:state.grid?.focus??state.focus??1},time,dt);
     } else tip=crew.update(state,job,time,dt);
     second.visible=!!state.partner;
-    if(second.visible){
+    if(second.visible&&field){
+      const p=state.partner;
+      const task=incident(p);
+      lead.update(p,task,time,dt,state);
+      leadTracks.update(p,task,time,dt,calls.splashAt);
+    }else if(second.visible){
       const frame={...state.partner,index:0,jobs:state.jobs,order:state.order,signals:state.signals,
         alternate:state.alternate,measured:true,replaying:true,reduced,plant:state.plant,
         route:null,history:state.history};
@@ -469,6 +492,10 @@ export async function createStage(canvas,map,marker,context) {
     }
     const {rotation:{x:pitch,y:yaw},position:{x:eyeX,z:eyeZ},fov}=lens.camera;
     const moving=lens.follow(state,job,time,cameraDt,crew.visor,lead.visor);
+    if(field){
+      districts(lens.camera,time,state);
+      fixtures(state,time,lens.camera);
+    }
     const eye=Boolean(state.patrol)&&!lens.transitioning();
     const direct=inAisle(state);
     const serviceView=state.hero&&station==null&&inspect==null&&!state.replayAngle&&
@@ -487,7 +514,7 @@ export async function createStage(canvas,map,marker,context) {
     mainRow.visible=station==null;
     hall.visible=mainRow.visible&&!search;
     exhaust.visible=Boolean(state.patrol||direct||serviceView||state.replayAngle===4||state.replayAngle===6||insert);
-    damage.visible=!circuit;
+    damage.visible=!circuit&&(!field||!!ticket);
     foreground.visible=interior||!twoShot&&!lens.transitioning()&&station==null && lens.camera.position.y>2.26 && !(job.type==='fire'&&
       (phase==='repair'||phase==='work'));
     otherAisles.visible=interior||!twoShot&&!lens.transitioning()&&station==null && lens.camera.position.y>3.84 &&
@@ -505,15 +532,17 @@ export async function createStage(canvas,map,marker,context) {
     cabinets.update(state,job,time,restored,circuit);
     feed(cabinets.returnPower);
     ceiling.update(state,job,time,dt);
-    weather.update(state,job,time,dt);
+    if(!field)weather.update(state,job,time,dt);
     looms.update(state,job,time,dt);
-    service.update(state,job,time,dt);
-    extractors(state,job,time,dt);
-    handover.update(state,job,time,dt);
+    if(!field){
+      service.update(state,job,time,dt);
+      extractors(state,job,time,dt);
+      handover.update(state,job,time,dt);
+    }
     indirect(illumination.value.x,state);
     if(!circuit&&!search) {
       tracks.update(state,job,time,dt,calls.splashAt);
-      calls.update(state,job,time,dt,state.partner?lead.spanner:crew.spanner);
+      if(damage.visible)calls.update(state,job,time,dt,state.partner&&(!field||ticket?.owner==='partner')?lead.spanner:crew.spanner);
     }
     path(state,job);
     limits(state,job,time);
@@ -528,6 +557,7 @@ export async function createStage(canvas,map,marker,context) {
       imager??=createImager(renderer,lens.camera);
       imager(scene,state);
     } else bounce.draw(scene,damage.visible&&hall.visible?calls:null,state,job,time);
+    if(field){lastMap=null;return moving}
     const markerPosition=state.patrol?state.patrol.x*60:player;
     const selected=state.patrol?state.patrol.selected:inspect;
     const pilot=state.hero&&!state.patrol&&station==null&&inspect==null;
@@ -576,6 +606,7 @@ export async function createStage(canvas,map,marker,context) {
   }
   return {
     draw, resize, pickRack, contact, ripple, orbit:lens.orbit, home:lens.home,tug:looms.tug,resetMarker:alarm.reset,
+    patchHit:(ticket,x,y)=>patchHit(lens,ticket,x,y),
     pickCable:(x,y)=>looms.pick(lens.camera,2*x/canvas.clientWidth-1,1-2*y/canvas.clientHeight),
     pickFloor:lens.onFloorTile,hitsHero:lens.onHero,hitsAlarm:alarm.hit,
     hitsRack:(x,y)=>alarm.hit(x,y)||pickRack(x,y)===current,

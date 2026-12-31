@@ -23,6 +23,12 @@ function soak(bay,x,z,radius,fade,fixed) {
 
 export function pickup(state,job,x,z,fixed=state.phase==='clear'||state.phase==='done') {
   if(state.plant)return soak(state.jobs[0][1],x,z,shoreline(state.plant),.16,state.plant.sites[0].done);
+  if(state.aisle?.tickets) {
+    const t=state.aisle.tickets.coolant;
+    if(!t)return 0;
+    const fit=t.done?1:t.step?t.progress:0;
+    return soak(0,x,z,poolRadius(fit,t.errors)+.03,t.done?.18:.16,t.done);
+  }
   const fit=fixed?1:state.step&&state.phase==='work'?state.progress:0;
   let wet=job.type==='coolant'?soak(job.bay,x,z,poolRadius(fit,state.jobErrors)+.03,fixed?.18:.16,fixed):0;
   for(const item of state.history??[])if(item.type==='coolant')wet=Math.max(wet,soak(item.bay,x,z,poolRadius(1,item.errors)+.03,.18,true));
