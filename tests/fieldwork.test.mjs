@@ -255,6 +255,16 @@ test('bring the cart reaches the caller from the doorway, including an approach 
   }
 });
 
+test('Shortest Shift counts the coworker clearing a service slot after the order ends',()=>{
+  const s=createAisle('shortest'),p=s.partner;
+  assert.ok(radio(s,'check','catch'));
+  until(s,()=>!s.aisle.crew.task);
+  const released=position(p);
+  until(s,()=>!p.hero.destination);
+  assert.ok(distance(released,position(p))>.5);
+  assert.ok(Math.abs(s.aisle.trails[1].metres-p.distance/60)<1e-6);
+});
+
 test('three routes on the same deal count both people, award batching, and remain finished after a detour',()=>{
   const results=[];
   for(const plan of ['listed','batch','split']){

@@ -22,6 +22,14 @@ async function launch(t,options={},init) {
   return page;
 }
 
+test('WebGL context loss leaves the illustrated hall playable',async t=>{
+  const p=await launch(t);
+  await p.locator('#hall').evaluate(hall=>hall.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
+  await p.waitForSelector('#hall[data-renderer=canvas]');
+  await p.click('#actions button[value=dispatch]',{timeout:2000});
+  assert.ok(await p.isVisible('#actions button[value=foot]'));
+});
+
 test('capture is a single-purpose gesture; independent visor/Trace and unlock keep the same job',async t=>{
   const p=await launch(t);
   await p.mouse.click(486,354);

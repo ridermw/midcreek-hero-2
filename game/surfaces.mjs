@@ -7,7 +7,7 @@ import { unzlibSync } from 'three/addons/libs/fflate.module.js';
 import { floorField, rows, westSun } from './lighting-layout.mjs';
 import floorBytes from './floor-light.bin?url&inline';
 import { painted, seeded } from './fabrication.mjs';
-import { poolRadius, shoreline } from './spill.mjs';
+import { poolRadius, shoreline, ticketRadius } from './spill.mjs';
 
 // R: patchy wear, G: standard roughness, B: broken paint, A: floor transfers.
 // The floor uses a larger repeat for the caster marks than for the fine grain.
@@ -347,9 +347,14 @@ export function raisedFloor(scene, renderer, worn, compact) {
     const ticket=state.aisle?.tickets.coolant;
     const leak = !trench && (!state.aisle||ticket) && (state.plant ? {bay:state.jobs[0][1]} :
       job.type === 'coolant' ? job : state.history.find(item => item.type === 'coolant'));
-    const fixed=ticket?.done||leak!==job||state.phase==='clear'||state.phase==='done';
-    const fit=fixed?1:state.step&&state.phase==='work'?state.progress:0;
-    const radius=state.plant?shoreline(state.plant):poolRadius(fit,leak?.errors??state.jobErrors)+.03;
+    let radius;
+    if(state.plant)radius=shoreline(state.plant);
+    else if(ticket)radius=ticketRadius(ticket)+.03;
+    else {
+      const fixed=leak!==job||state.phase==='clear'||state.phase==='done';
+      const fit=fixed?1:state.step&&state.phase==='work'?state.progress:0;
+      radius=poolRadius(fit,leak?.errors??state.jobErrors)+.03;
+    }
     probe.set(leak ? leak.bay * .8 + .285 : 0,.715,leak?radius:-1);
     if (state.reduced || moving || seconds < last || seconds - last > (compact ? .13 : .066)) {
       dirty = true;

@@ -1269,6 +1269,7 @@ function resetCamera() {
 function fallback() {
   if(replaying)leaveReview();
   field?.enable(false);
+  field=null;
   el('fieldModes').hidden=true;
   if(state.aisle){
     recorder.clear();

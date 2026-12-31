@@ -671,7 +671,7 @@ export function advanceAisle(s,dt) {
   syncCart(s,a.cart);
   if(a.finished==null) {
     recordLeg(a.trails[0],s,(s.distance-start)/60);
-    if(a.crew.task)recordLeg(a.trails[1],p,(p.distance-second)/60);
+    recordLeg(a.trails[1],p,(p.distance-second)/60);
   }
   a.focus=focus(s);
   if(s.active&&!inReach(s,s.active))leaveWork(s);

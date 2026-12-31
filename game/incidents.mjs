@@ -10,7 +10,7 @@ import { createJet } from './jet.mjs';
 import { jetContacts } from './deflection.mjs';
 import { pumpSpeed, sites } from './cascade.mjs';
 import { collarStroke, valveStroke, valveSweep } from './drive.mjs';
-import { poolRadius, shoreline } from './spill.mjs';
+import { poolRadius, shoreline, ticketRadius } from './spill.mjs';
 
 const tau = Math.PI * 2;
 const { sin, cos, sqrt } = Math;
@@ -662,7 +662,7 @@ function coolant(parent, kit) {
     const {range}=impact;
     landing.set(-.35 * range, .21 + 1.7 * range);
     water.strength.value = jet.stop<impact.age?0:impact.speed;
-    const extent=state.plant?shoreline(state.plant):poolRadius(b,errors);
+    const extent=state.plant?shoreline(state.plant):ticket?ticketRadius(ticket):poolRadius(b,errors);
     water.wear.value=(.46-extent)/.13;
     if (a >= .83 && (fit<.64||ticket?.done&&state.aisle.time-ticket.finished<3.6) && impact.speed<.02) {
       const age = Math.max(0,t%1.14-.18);
