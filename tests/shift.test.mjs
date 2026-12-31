@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createShift, incident, respond, arrive, readings, advancePlant, trace, survey, calibration, calibrate, routes, reservePlan } from '../game/shift.mjs';
+import { createShift, incident, respond, arrive, readings, advancePlant, trace, survey, calibration, calibrate, routes, reservePlan, relief } from '../game/shift.mjs';
 
 function challengeCall(type,alternate=false) {
   const state=createShift(true,true,()=>alternate ? .99 : 0);
@@ -317,6 +317,35 @@ function* shuffleDraws(n) {
     for(let i=0;i<n;i++) yield [(i+.5)/n,...rest];
   }
 }
+
+test('reserve loans keep every order recoverable on foot after repeated mistakes without padding a fresh run',()=>{
+  const orders=new Set();
+  for(const draws of shuffleDraws(6)){
+    const s=createShift(true,true,()=>draws.shift()??.5);
+    const order=s.jobs.map(([type])=>type).join('/');
+    if(orders.has(order))continue;
+    orders.add(order);
+    assert.equal(relief(s),false);
+    for(let i=0;i<6;i++){
+      respond(s,'dispatch');
+      if(reservePlan(s,'foot').margin<0)assert.ok(relief(s));
+      respond(s,'foot');
+      arrive(s);
+      const job=incident(s);
+      if(reservePlan(s).margin<2)assert.ok(relief(s));
+      respond(s,job.choices.find(c=>c!==job.solution));
+      for(let n=0;n<2;n++){
+        respond(s,incident(s).solution);
+        arrive(s);
+      }
+      respond(s,'next');
+    }
+    assert.equal(s.phase,'done');
+    assert.ok(s.borrowed>0);
+    assert.equal(s.errors,6);
+  }
+  assert.equal(orders.size,180);
+});
 
 for(const calibrated of [false,true]) test(`saving the cart for heavy kits wins all 180 orders ${calibrated?'with':'without'} precision marks`,()=>{
   const orders=new Set();

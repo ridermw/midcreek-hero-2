@@ -2571,6 +2571,70 @@ function grasp(center,q,anchor=handle,curl=.94,point=false) {
   return {wrist:center.clone().sub(anchor.clone().applyQuaternion(q)),anchor,q,curl,point};
 }
 
+// Panel grips are specified in metres, not aisle units. Keep the last pair
+// through release, including in replay; don't leave a stale IK target on a
+// hand that's just taken the cart or moved to a legacy tool.
+function fixturePose(root,state,move) {
+  // The service rise already owns the hips and the returning tool hand.
+  const request=state.hero?.free&&!state.hero.pushing&&!state.servicePose&&!state.toolPose&&state.contactGrip;
+  let frame=state.gripPose;
+  if(!request&&!frame)return;
+  if(!state.replaying) {
+    const active=request?.left||request?.right;
+    const weight=move(frame?.weight??0,active?clamp(request.weight??1,0,1):0,5);
+    const {left,right}=active?request:frame??{};
+    frame=state.gripPose=weight&&state.hero?.free&&!state.hero.pushing
+      ? Object.freeze({left,right,weight}):null;
+  }
+  if(!frame)return;
+  const {weight}=frame;
+  const targets=[frame.left,frame.right].map(p=>p&&local(root,v(...p)));
+  const [left,right]=targets;
+  const center=left&&right?left.clone().lerp(right,.5):left??right;
+  // A fixture can be approached from either service face. Match its two
+  // ends to the near arms instead of crossing the forearms over the load.
+  if(left&&right&&left.x>right.x)targets.reverse();
+  const axis=left&&right?targets[1].clone().sub(targets[0]):null;
+  const yaw=axis?atan2(-axis.z,axis.x):0;
+  const far=ease(.36,.75,center.z),close=1-ease(.13,.39,center.z);
+  const low=clamp(1.03-min(left?.y??Infinity,right?.y??Infinity),0,.48);
+  const set=ease(0,.8,weight);
+  return {targets,aim:right??left,look:ease(0,.35,weight),set,weight:ease(.08,1,weight),
+    palm:rot(0,yaw).multiply(over),low:low*set,
+    across:clamp(center.x*.38,-.105,.105)*set,
+    depth:(.091*far-.119*close-.13*low)*set,
+    lean:(.064+.29*far-.18*close+.24*low)*set,
+    turn:clamp(.62*center.x,-.24,.24)*set};
+}
+
+// Walk_Loop from Quaternius Universal Animation Library (CC0 1.0), via
+// bevy-concept-world/assets/characters/quaternius/UAL1_Standard.glb.
+// Phase fit: scripts/measure-motion.mjs. The clip contributes timing,
+// not root travel: C=1 at the +X heel strike, S=1 during its loaded stance.
+function strideProfile(free) {
+  const c=free.phase,s=-free.transfer,twice=c*c-s*s,cross=2*c*s;
+  const weight=free.pace*ease(.22,.94,free.forward)*(1-.42*free.load-.29*free.grip);
+  return {weight,c,s,brisk:free.brisk,
+    rise:(.03+.0208*twice+.0152*cross)*(1+.23*free.brisk),
+    shift:-.0226*c+.0268*s,
+    chest:.164*c+.052*s,
+    arc:.107+.02*twice+.0034*cross,
+    wave:-.1735*c-.0352*s,
+  };
+}
+
+function followThrough(hand,shoulder,pelvis,profile,side,jo) {
+  const {weight,c,s,brisk,arc,wave}=profile;
+  const bend=.634-side*(.071*c+.039*s)+.45*brisk;
+  const x=pelvis.position.x+side*(jo?.292:.307)-.011*c+.008*s;
+  const z=pelvis.position.z+arc+.039*brisk+side*wave*(1+.16*brisk);
+  // Retarget elbow flexion, not absolute hand height. Our vest and belt
+  // are shorter than the mannequin's and its own arm span differs again.
+  const d2=arm*arm+forearm*forearm+2*arm*forearm*cos(bend);
+  const y=shoulder.y-sqrt(max(0,d2-(x-shoulder.x)**2-(z-shoulder.z)**2));
+  hand.wrist.lerp(v(x,y,z),weight);
+}
+
 function station(job) {
   if(job.control!=null)return v(-5.94+(job.control-1)*.218,1.148,.57);
   if (job.type==='fire') return v(job.target/60-.23,1.113,.522);
@@ -2784,6 +2848,17 @@ function articulate(limb,hand,shoulder,reach,work,service) {
     }
     hand.wrist.copy(center).sub(anchor.applyQuaternion(hand.q));
   }
+  // The last few centimetres come from the shoulder blade. Beyond that
+  // yield at the wrist rather than scaling the arm to an unreachable prop.
+  const line=hand.wrist.clone().sub(shoulder),length=line.length();
+  if(length>.515) {
+    const slide=.042*ease(.515,.585,length);
+    shoulder.addScaledVector(line,slide/length);
+    const extra=length-slide-(arm+forearm-.015);
+    if(extra>0)hand.wrist.addScaledVector(line,(.01*(1-Math.exp(-100*extra))-extra)/length);
+  } else if(length<.11) {
+    hand.wrist.copy(shoulder).addScaledVector(length?line.normalize():down,.11);
+  }
   solve(limb,shoulder,hand.wrist,pole,arm,forearm);
   limb.hand.position.copy(hand.wrist);
   limb.hand.quaternion.copy(hand.q);
@@ -2870,10 +2945,14 @@ export function createRig(scene,recorded=false) {
       resume=null;
     }
     const p = pose(state,job);
+    if(state.aisle&&state.hero?.free) {
+      p.tool=null;
+      p.reach=p.lean=0;
+    }
     const jo = !!p.ponytail;
     const service = state.phase==='repair' || !!p.tool;
     const coolant = job.type==='coolant';
-    const heavy = !recorded && state.route==='foot' && (!!state.plant || ['power','thermal'].includes(job.type));
+    const heavy = !recorded && !state.aisle && state.route==='foot' && (!!state.plant || ['power','thermal'].includes(job.type));
     const x = state.player/60, z = state.lane/60;
     const target = station(job);
     const reduced = state.reduced;
@@ -2892,19 +2971,17 @@ export function createRig(scene,recorded=false) {
       plan=planWalk(gait.path,legs,root.scale.x,reset ? idle : yaw,reset);
     }
     const walk = state.hero?.free ? {center:v(x,0,z),yaw:state.hero.bodyYaw} : plan?.frame(gait.time,gait.d);
-    const cartYaw = recorded?0:steer(trolley,p,state,walk,reset,contact,dt);
+    // Only the primary rig owns the trolley mesh, caster angles and shadows.
+    // A live second technician grips that same bar without steering it twice.
+    const cartHero=recorded&&other?.hero?.cartYaw!=null?other.hero:state.hero;
+    const cartYaw = recorded?cartHero?.cartYaw??0:steer(trolley,p,state,walk,reset,contact,dt);
     const free = footing(state,dt,root.scale.x,legs,heavy,trolley.wheels);
     const heading = walk?.heading ?? state.heading ?? (state.away?-PI/2:PI/2);
     const workZ = job.type==='fire' ? 1.01 : .58;
     const idleYaw = job.target<state.player ? -.91 : 1.19;
     const stanceYaw = state.grid? -2.78 : atan2(target.x-x,target.z-workZ)+.12;
     const facing = walk?.yaw ?? (p.push ? cartYaw : p.walk ? heading : service ? stanceYaw : idleYaw);
-    const tool=state.grid?null:p.tool;
-    const pulling=tool==='Fit seal'||tool==='Close valve';
-    // A manual drive can wait at either limit; don't start stowing at .8.
-    if(pulling)p.reach=min(1,state.progress/.16,(1-state.progress)/.13);
-    const reach = ease(0,1,p.reach);
-    const arriving = p.tool ? ease(0,.18,state.progress) : 0;
+    const arriving = p.tool&&!state.aisle ? ease(0,.18,state.progress) : 0;
     const delta = turn(facing-yaw);
     const key = walk ? null : [x,service,jo,facing].join(':');
     if (walk) stance=null;
@@ -2917,6 +2994,30 @@ export function createRig(scene,recorded=false) {
     }
     const settle=stance?.pivot ? .75 : .56;
     if (stance) stance.elapsed=max(stance.elapsed+dt,state.grid ? 0 : arriving*settle);
+    // A manual drive can wait at either limit; don't start stowing at .8.
+    if(p.tool==='Fit seal'||p.tool==='Close valve')p.reach=min(1,state.progress/.16,(1-state.progress)/.13);
+    // Field work can begin partway through an interrupted stroke. Its input
+    // moves the mechanism immediately, but isn't a clock for the kneel. Let
+    // the tool come out of (and back into) the pouch on the operator's time.
+    let stroke=state;
+    if(state.aisle&&(p.tool||state.toolPose)) {
+      let held=state.toolPose;
+      if(!state.replaying) {
+        const draw=p.tool?ease(.21,settle+.11,stance.elapsed):move(held.draw,0,5);
+        const action=p.tool?{tool:p.tool,reach:p.reach,angle:p.angle,lean:p.lean,progress:state.progress,ratchet:state.ratchet}:held;
+        held=state.toolPose=draw||p.tool?Object.freeze({...action,draw}):null;
+      }
+      if(held){
+        stroke=held;
+        p.tool=held.tool;
+        p.angle=held.angle;
+        p.reach=held.reach*held.draw;
+        p.lean=held.lean*held.draw;
+      }
+    }
+    const tool=state.grid?null:p.tool;
+    const pulling=tool==='Fit seal'||tool==='Close valve';
+    const reach=ease(0,1,p.reach);
     approach = free ? 0 : max(arriving,move(approach,+service,state.grid ? 2.27 : 1/settle));
     lowering = free ? 0 : max(coolant?arriving:0,move(lowering,+(service&&coolant),state.grid ? 1.72 : 1/(settle+.1)));
     let kneel = ease(.1,1,lowering);
@@ -2936,15 +3037,29 @@ export function createRig(scene,recorded=false) {
       : move(grip,+p.push,p.push?5:7));
     load = free?.load ?? (gait && heavy ? ease(0,.36,gait.time) : move(load,+(heavy&&p.walk),3.8));
     const idle = !p.walk && !p.tool && state.phase!=='lost';
-    const beat = time%8.7;
-    const look = ease(2.4,3,beat)*(1-ease(4.08,4.69,beat));
+    const beat = (time+(state.aisle&&!jo?1.16:0))%8.7;
+    // Trace is projected on the equipment. In the helmet don't volunteer
+    // a watch check, or hold a forearm across the other operator's work.
+    const helmet=free&&!recorded&&state.visor&&!state.hero.command;
+    let observing=0;
+    if(free&&!recorded&&state.aisle&&other?.hero&&
+      (other.phase==='work'||other.contactGrip||other.servicePose||other.hero.pushing)) {
+      const [u,w]=operatorPosition(other);
+      observing=1-ease(3,4.25,hypot(u-x,w-z));
+    }
+    const look = helmet?0:(1-observing)*ease(2.4,3,beat)*(1-ease(4.08,4.69,beat));
+    let wrist=state.scan?lerp(helmet?.58:1,.29,observing):look;
     const choosing=!recorded && !reduced && !p.walk && state.phase==='route';
     if(free) {
       // Rest may already be fully settled on dispatch. Record the reach
       // alongside the footing so seeking never restarts the gesture.
       if(!recorded && !state.replaying && (choosing || state.routeCheck))
         state.routeCheck=move(state.routeCheck??0,+choosing,4);
-      check=(state.scan?1:max(look,recorded?0:state.routeCheck??0))*ease(.16,1,free.rest);
+      if(state.aisle&&!recorded) {
+        if(!state.replaying)state.wristLift=move(state.wristLift??0,wrist,5);
+        wrist=state.wristLift??wrist;
+      }
+      check=max(wrist,recorded?0:state.routeCheck??0)*ease(.16,1,free.rest);
     } else check=move(check,idle ? (state.scan||choosing?1:look) : 0,5);
     const breathing = sin(3.05*time)+.22*sin(6.1*time-.32);
     const cycle = free ? (free.beat-.52)*PI : p.cycle;
@@ -2987,6 +3102,8 @@ export function createRig(scene,recorded=false) {
       });
     }
     root.rotation.y = yaw;
+    const fixture=fixturePose(root,state,move);
+    if(fixture)check*=1-fixture.look;
     if(!state.replaying && state.hero) {
       state.servicePose=(service||rising)&&!reduced?saveStance(root,legs,kneel,load,check,weight):null;
     }
@@ -2995,21 +3112,38 @@ export function createRig(scene,recorded=false) {
       if (plan) walkFoot(f,root,plan,gait.beat,velocity);
       footContact(f,root,contact);
     }
-    const bob = free ? .01*velocity+.02*Math.abs(side)+(1-weight)*(.041+.023*side*side)*
+    const profile=free&&strideProfile(free);
+    const cargo=grip*min(1,(state.hero?.cargo??0)/3);
+    const imbalance=load-(free?.second??0);
+    let bob = free ? .01*velocity+.02*Math.abs(side)+(1-weight)*(.041+.023*side*side)*
       ease(.25,.69,legs[0].plant.distanceTo(legs[1].plant)/root.scale.x)
       : velocity*(.015+.018*(1-cos(2*cycle))+.017*(1-forward*forward));
+    if(profile)bob=lerp(bob,profile.rise,profile.weight)+.014*cargo;
     const transfer = free?.transfer ?? cos(cycle)*velocity*(plan?.first??1);
     const support = state.grid ? 0 : .27*(walk?weight:1)*(legs[0].lift-legs[1].lift);
-    const force=resistance(tool,state.progress,p.angle,state.ratchet);
-    const effortShift=reach*(reduced?0:sin(state.progress*tau*1.5));
-    const braceWeight=!tool||reduced?0:reach*ease(.04,.27,state.progress)*(1-ease(.65,.93,state.progress));
+    const force=resistance(tool,stroke.progress,p.angle,stroke.ratchet);
+    const effortShift=reach*(reduced?0:sin(stroke.progress*tau*1.5));
+    const braceWeight=!tool||reduced?0:reach*ease(.04,.27,stroke.progress)*(1-ease(.65,.93,stroke.progress));
     const leanIn=pulling?-.048:tool==='Clear vent'&&job.alternate?-.056:.041;
     const shiftLoad=braceWeight*(pulling?.037:.032*force);
-    const swayX = shift-(.033+.017*Math.abs(side))*transfer+.016*load+support+.013*effortShift;
+    const shiftWeight=-(.033+.017*Math.abs(side))*transfer;
+    const sway=profile?lerp(shiftWeight,profile.shift,profile.weight):shiftWeight;
+    const swayX = shift+sway+.016*imbalance+support+.013*effortShift;
     pelvis.position.set(swayX+shiftLoad,lerp(.905-bob,.481,kneel)-.007*Math.abs(effortShift)+(pulling?.014:-.021)*braceWeight,
       kneelingHip*kneel-.019*load-.032*grip+.011*effortShift+leanIn*braceWeight);
+    if(fixture)pelvis.position.add(v(fixture.across,-fixture.low,fixture.depth));
     pelvis.rotation.set(0,-.098*swing*(free ? 1 : forward),.022*transfer);
     const sockets = legs.map(({s})=>onBone(pelvis,v(s*.094,0,0)));
+    // When the stick reverses midway through a fast pivot the old planted
+    // foot can end up across the body. Stay over it until the other lands.
+    if(free&&!weight)for(const [i,f] of legs.entries()) {
+      const dx=f.ankle.x-sockets[i].x,dz=f.ankle.z-sockets[i].z;
+      const distance=hypot(dx,dz);
+      if(distance<=.45)continue;
+      const toward=v(dx,0,dz).multiplyScalar(min(.125,distance-.45)/distance);
+      pelvis.position.add(toward);
+      for(const hip of sockets)hip.add(toward);
+    }
     // Lower the pelvis before extending a leg beyond its real length.
     let drop = walk ? -.035 : 0;
     legs.forEach(({ankle},i)=>{
@@ -3019,6 +3153,16 @@ export function createRig(scene,recorded=false) {
     });
     // Round off the extension limit while retaining enough knee flexion.
     if (walk && drop<.035) drop=(drop+.035)**2/.14;
+    // The back knee is a third support during a valve stroke. Solve the hip
+    // height against the outside of its pad, not the centre of the hinge.
+    if(kneel>.7&&legs[0].pitch>1.1) {
+      const hip=sockets[0].clone();
+      for(let i=0;i<2;i++) {
+        const {joint}=jointAt(hip,legs[0].ankle,v(-.086,0,1),thigh,shin);
+        hip.y-=joint.y-.0978;
+      }
+      drop=max(drop,(sockets[0].y-hip.y)*ease(.7,1,kneel)*ease(1.1,1.37,legs[0].pitch));
+    }
     drop = min(.12,drop);
     pelvis.position.y -= drop;
     legs.forEach((f,i)=>{
@@ -3039,8 +3183,8 @@ export function createRig(scene,recorded=false) {
     const feed=tool==='Use backup'||tool==='Boot switch';
     const consoleWork=tool==='Isolate rack'||tool==='Suppress';
     const slide=tool==='Clear vent' && job.solution==='Change filter';
-    const draw=slide?reach*ease(.17,.8,state.progress):0;
-    const far=tool==='Clear vent' && !slide ? reach*(.5-.5*cos(state.progress*tau*2)) : 0;
+    const draw=slide?reach*ease(.17,.8,stroke.progress):0;
+    const far=tool==='Clear vent' && !slide ? reach*(.5-.5*cos(stroke.progress*tau*2)) : 0;
     const torque=pulling&&!reduced?reach*force:0;
     const shoulderDrive=reach*(feed?.067+.048*force:consoleWork?.049+.05*force:pulling?.03:0);
     const view = free ? (1-weight)*clamp(turn(PI-state.hero.yaw-yaw),-1,1) : 0;
@@ -3055,13 +3199,16 @@ export function createRig(scene,recorded=false) {
       const side=(u-x)*cos(yaw)-(v-z)*sin(yaw);
       tuck=clamp(side/.39,-1,1)*(1-ease(.64,1.18,range))*ease(0,.64,velocity+(other.speed??0));
     }
-    const lean = .024+drive+.038*load+.18*kneel+.107*grip+shoulderDrive+.098*far+.175*draw+
+    const lean = .024+drive+.038*load+.18*kneel+.107*grip+shoulderDrive+.098*far+.175*draw+(fixture?.lean??0)+
+      .096*cargo+.044*(free?.brisk??0)+
       (p.push ? 0 : p.lean*PI/180*.82)+check*.066+effort-.093*shock+(state.phase==='lost'?.21:0);
     torso.position.copy(pelvis.position);
     torso.scale.set(jo?1:1.093,1+.006*breathing,1+.012*breathing);
-    torso.rotation.set(lean,(.126*swing+.19*view)*(1-grip)-.13*reach+.14*check+.26*draw+.17*far+.29*tuck,
-      .014*sin(time*1.46)+.055*load+.021*swing+effort+.053*torque-.052*side-.075*(free?.bank??0)
+    const chest=profile?lerp(.126*swing,profile.chest,profile.weight):.126*swing;
+    torso.rotation.set(lean,(chest+.19*view)*(1-grip)-.13*reach+.14*check+.26*draw+.17*far+.29*tuck,
+      .014*sin(time*1.46)+.055*imbalance+.021*swing+effort+.053*torque-.052*side-.075*(free?.bank??0)
       +.055*draw-.097*far+.076*tuck,'YXZ');
+    if(fixture)torso.rotation.y=lerp(torso.rotation.y,0,fixture.set)+fixture.turn;
     cloth[0]=lean/vestLean;
     cloth[1]=(torso.rotation.y-pelvis.rotation.y)/vestTurn;
     cloth[2]=(torso.rotation.z-pelvis.rotation.z)/vestRoll;
@@ -3077,18 +3224,31 @@ export function createRig(scene,recorded=false) {
       service ? lerp(.053+grip*.103,clamp(atan2(-focus.y,hypot(focus.x,focus.z))*.63,-.32,.55),attention)
       : p.walk ? .053+grip*.103 : state.phase==='lost' ? .48 : .026;
     head.node.rotation.set(lerp(dip,.54,check)+.016*breathing-.06*shock,
-      lerp(gaze,.17,check)+.021*sin(2.2*time),-.036*load+.017*swing,'YXZ');
+      lerp(gaze,.17,check)+.021*sin(2.2*time),-.036*imbalance+.017*swing,'YXZ');
     const response=free ? (_,value)=>value : smooth;
     if (free) focus.set(sin(view),-sin(dip),cos(view));
+    if(fixture) {
+      const aim=fixture.aim.clone().sub(head.node.position);
+      const pitch=clamp(atan2(-aim.y,hypot(aim.x,aim.z))*.72,-.46,.81);
+      head.node.rotation.x=lerp(head.node.rotation.x,pitch,fixture.look);
+      head.node.rotation.y=lerp(head.node.rotation.y,clamp(atan2(aim.x,aim.z),-.8,.8),fixture.look);
+      focus.lerp(aim,fixture.look);
+    }
     attend(head,focus,beat,p.walk,state.progress??0,service,check,reduced,response);
     expression(head,state,job,time,target,check,other);
+    if(fixture&&!reduced) {
+      const side=turn(atan2(focus.x,focus.z)-head.node.rotation.y);
+      const rise=atan2(focus.y,hypot(focus.x,focus.z))+head.node.rotation.x;
+      head.regard.x=lerp(head.regard.x,.01*clamp(side,-.31,.31),fixture.look);
+      head.regard.y=lerp(head.regard.y,.01*clamp(rise,-.16,.13),fixture.look);
+    }
     head.faces[0].visible = !jo;
     head.faces[1].visible = head.tail.visible = jo;
     head.drape(torso,state,time,dt,reset);
     visor.copy(world(root,onBone(head.node,visorSeat.clone())));
 
     for (const tool of Object.values(tools)) tool.visible = false;
-    const operation = p.tool && workHands(root,tools,p,state,target,pelvis,job);
+    const operation = p.tool && workHands(root,tools,p,stroke,target,pelvis,job);
     const work = operation?.hands;
     const board = work && rot(0,PI-root.rotation.y);
     kit.visible = heavy && (free ? load>0 : p.walk || service || state.phase==='clear');
@@ -3110,14 +3270,16 @@ export function createRig(scene,recorded=false) {
           -.049+.074*Math.abs(swing)+.109*kneel+.075*brace,restZ)),
         q:rot(-.08-.6*wave,-s*1.36,s*.092),curl:.26+.06*sin(time*1.32+s),point:0,anchor:v(),wrap:0,
       };
+      if(profile?.weight)followThrough(hand,shoulder,pelvis,profile,s,jo);
       if (free) hand.wrist.sub(shoulder).clampLength(0,arm+forearm-.012).add(shoulder);
-      let glance=check;
+      let glance=helmet&&s<0?0:check;
       if(limb.scanner) {
         limb.scanner.update(state,job,time);
         // With the case occupying the other hand, only this wrist can rise.
-        if(free&&reduced)glance=Number(!!state.scan&&!free.grip&&free.pace<.01);
+        if(free&&reduced)glance=state.scan&&!free.grip&&free.pace<.01?wrist:0;
         else if(free&&free.load&&!free.grip)
-          glance=max(check,free.load*(state.scan?1:look)*(1-ease(.01,.35,free.pace)));
+          glance=max(check,free.load*wrist*(1-ease(.01,.35,free.pace)));
+        if(free)glance*=(1-free.second)*(1-(fixture?.look??0));
       }
       if (glance) {
         const scan = s>0 ? {wrist:pelvis.position.clone().add(free?v(.018,.48,.458):v(.033,.314,.297)),
@@ -3134,10 +3296,28 @@ export function createRig(scene,recorded=false) {
         blendHand(hand,grasp(kit.position,kit.quaternion.clone().multiply(rot(0,PI/2))),load);
         if (load<1) hand.wrist.sub(shoulder).clampLength(0,arm+forearm-.004).add(shoulder);
       }
+      const carried=free&&state.carrying?(i?free.second:load):0;
+      if(carried) {
+        // The parcel in field-fixtures has its centre 752 mm above the
+        // floor. Settle the palm on the taped lid, not on a swinging hip.
+        const lid=v(s*.324,.848,.199).divideScalar(root.scale.x);
+        blendHand(hand,grasp(lid,over,handle,.36),ease(0,1,carried));
+        hand.wrap=0;
+      }
       if (grip) {
-        const center = onBone(trolley.frame,v(s*.155,gripHeight,gripZ));
+        const center = v(s*.155,gripHeight,gripZ).applyAxisAngle(up,cartYaw);
+        center.add(recorded?v(cartHero.cartX,0,cartHero.cartZ):trolley.frame.position);
         const q = rot(0,cartYaw-yaw).multiply(over);
-        blendHand(hand,grasp(local(root,center),q),ease(0,1,grip));
+        blendHand(hand,grasp(local(root,center),q),s<0?ease(.16,1,grip):ease(0,.84,grip));
+      }
+      if(fixture) {
+        const at=fixture.targets[i],w=fixture.weight;
+        if(at) {
+          const curl=lerp(.18,.94,ease(.48,.94,w));
+          blendHand(hand,grasp(at,fixture.palm,handle,curl),w);
+          hand.wrist.addScaledVector(v(s*.043,.077,-.042),4*w*(1-w));
+          shoulder.z+=.022*fixture.set;
+        } else hand.wrist.addScaledVector(v(.028*s,.057,.113),w);
       }
       if (work) {
         const carried=i===0&&tools[p.tool]&&!slide;
@@ -3152,8 +3332,10 @@ export function createRig(scene,recorded=false) {
           hand.curl-=.18*arc;
         }
       }
-      const pole=work&&workPole(s,tool,state.progress,force,job.alternate).applyQuaternion(board);
-      articulate(limb,hand,shoulder,max(reach,grip,glance),pole,reach);
+      const pole=work?workPole(s,tool,stroke.progress,force,job.alternate).applyQuaternion(board)
+        :fixture&&v(s*.68,-1,-.57);
+      const holding=max(reach,fixture?.weight??0);
+      articulate(limb,hand,shoulder,max(holding,grip,glance,carried),pole,holding);
       // The solved upper arm pulls its own strap, including during seeks.
       sleeveAxis.subVectors(limb.lower.position,shoulder).applyQuaternion(across);
       cloth[4+i]=ease(.035,.47,sleeveAxis.z+.83*(sleeveAxis.y+arm));

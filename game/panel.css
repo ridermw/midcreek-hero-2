@@ -1,4 +1,126 @@
 * { box-sizing: border-box; }
+
+/* Keep the sightline between the near glove and the next junction clear. */
+.replaying #field, .in-hall #dispatch, .in-hall #systems, .in-hall #overview,
+.in-hall #beacon, .in-hall #grip { display: none !important; }
+#field { position: absolute; inset: 0; pointer-events: none; }
+#field button, #field aside { pointer-events: auto; }
+#field button { font-weight: 650; min-height: 44px; padding: 8px 13px; }
+#field button small { font-size: .71rem; color: #b6cbd5; display: block; font-weight: 500; }
+#field button[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--mint); background: #24494c; }
+#field button.solved { color: var(--mint); }
+#field button.return { border-left: 3px solid #ff8973; }
+#field button.basic { border-left: 3px solid var(--brass); }
+#field button:focus-visible { outline-offset: -3px; }
+#location, #caption, #bearing, #handrail, #field aside {
+  position: absolute; background: #0a1c26ed; border: 1px solid #b5e0e428;
+  box-shadow: 0 5px 21px #00131d38; border-radius: 8px;
+}
+#location {
+  top: var(--top); right: var(--right); padding: 9px 14px; text-align: right;
+  font: 650 .75rem/1.55 var(--mono); max-width: 46%;
+}
+#location b { color: #e8f6f1; text-transform: uppercase; letter-spacing: .055em; }
+#manifest { display: block; color: #a4daca; font-size: .73rem; }
+#caption, #bearing, #handrail {
+  left: 50%; transform: translateX(-50%); width: max-content;
+  max-width: calc(100% - var(--left) - var(--right)); text-align: center;
+}
+#caption { bottom: calc(var(--bottom) + 111px); font-size: .91rem; padding: 9px 15px; max-width: min(84%,660px); }
+#caption:empty, #reading:empty, #workkeys:empty { display: none; }
+#bearing { top: calc(var(--top) + 65px); padding: 5px 12px; font: 700 .77rem var(--mono); color: #ffdb84; }
+#handrail { bottom: var(--bottom); padding: 6px; display: flex; align-items: center; gap: 12px; }
+#reading { font-size: .88rem; text-align: left; padding: 4px 9px; max-width: 365px; }
+#reading b { color: var(--mint); display: block; font: 700 .74rem/1.6 var(--mono); letter-spacing: .04em; }
+#workkeys { display: flex; gap: 5px; flex-wrap: wrap; justify-content: center; }
+#workkeys button { touch-action: none; font-family: var(--mono); }
+#field aside { z-index: 5; padding: 14px; overflow: auto; overscroll-behavior: contain; background: var(--field); }
+#field #radio { top: calc(var(--top) + 61px); left: var(--left); width: min(350px,94%); max-height: calc(100% - var(--bottom) - var(--top) - 70px); }
+#ordersLive { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin: 10px 0; }
+#ordersLive button { font-size: .86rem; }
+#channel, #mapTitle { color: var(--mint); font: 700 .87rem var(--mono); }
+#atlas {
+  inset: var(--top) var(--right) var(--bottom) var(--left); margin: auto;
+  max-width: 1020px; max-height: 760px; display: flex; flex-direction: column; gap: 10px;
+}
+#atlas header, #atlas footer { display: flex; gap: 6px; align-items: center; }
+#atlas header b { flex: 1; }
+#atlas footer button { flex: 1; }
+#atlasBody { display: grid; grid-template-columns: minmax(0,1fr) 265px; gap: 12px; flex: 1; min-height: 0; }
+#plan { min-height: 0; display: flex; flex-direction: column; }
+#floorPlan { width: 100%; min-height: 0; object-fit: contain; flex: 1; }
+#pin, #mapLegend { font-size: .84rem; color: #d8e6e8; }
+#mapLegend { padding: 6px 2px 0; line-height: 1.48; }
+#dispatchList { overflow: auto; display: flex; flex-direction: column; gap: 5px; }
+#dispatchList button { text-align: left; font-size: .85rem; }
+#fieldModes label { display: flex; gap: 7px; align-items: center; color: #d6e6eb; font-size: .88rem; }
+#fieldModes select { padding: 7px; border-radius: 5px; border: 1px solid var(--rule); font: inherit; max-width: 100%; }
+#fieldModes .shift-modes { margin-top: 10px; }
+#fieldModes .shift-modes label { flex-direction: column; align-items: flex-start; padding: 8px; }
+#fieldModes .shift-modes button { min-height: 79px; }
+#fieldModes #explore { background: var(--brass); border-color: #ffdb73; color: var(--ink); }
+#fieldModes .primary span { color: #192c3a; }
+#fieldModes p, #shiftRecord { font-size: .81rem; color: #c3d7dc; }
+.fieldPrefs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.fieldPrefs label { min-width: 0; min-height: 35px; }
+.fieldPrefs input { min-width: 0; accent-color: var(--mint); }
+.fieldPrefs input[type=range] { width: 42%; }
+#musicCredit { white-space: pre-wrap; font-size: .72rem; overflow-wrap: anywhere; }
+main.in-hall #tools { display: flex; width: max-content; top: var(--top); left: var(--left); right: auto; transform: none; }
+main.in-hall #tools button { min-width: 44px; min-height: 44px; }
+main.in-hall #comms, main.in-hall #take { color: var(--brass); }
+main.in-hall #move { touch-action: none; }
+@media (pointer:fine) and (min-width: 851px) {
+  main.in-hall #move, main.in-hall #closer, main.in-hall #further { display: none; }
+}
+@media (max-width: 1030px), (pointer:coarse) {
+  main.in-hall #tools button span { display: none; }
+  main.in-hall #tools button { font-size: .74rem; padding: 4px; }
+  #handrail { flex-direction: column; gap: 2px; }
+  #reading { max-width: none; text-align: center; font-size: .78rem; padding: 3px; }
+  #location { font-size: .68rem; padding: 6px; }
+  #field button { font-size: .81rem; padding: 6px 10px; }
+}
+@media (max-width: 850px) {
+  main.in-hall #tools { gap: 0; padding: 2px; }
+  main.in-hall #command, main.in-hall #take { display: none; }
+  #location { top: calc(var(--top) + 55px); left: var(--left); right: auto; text-align: left; max-width: 72%; }
+  #bearing { top: calc(var(--top) + 110px); }
+  #atlasBody { grid-template-columns: minmax(0,1fr) 193px; }
+  #handrail { max-width: calc(100% - 150px); margin-left: 58px; }
+  #caption { font-size: .78rem; bottom: calc(var(--bottom) + 142px); }
+  #field aside { padding: 8px; }
+}
+@media (max-width: 620px) and (orientation:portrait) {
+  main.in-hall #tools { max-width: calc(100% - var(--left) - var(--right)); flex-wrap: wrap; }
+  main.in-hall #tools button { flex: 1; min-width: 40px; }
+  main.in-hall #tools svg { width: 18px; }
+  #location { top: calc(var(--top) + 61px); max-width: 95%; }
+  #handrail { max-width: calc(100% - 117px); margin-left: 47px; }
+  #workkeys { gap: 3px; }
+  #workkeys button { padding-inline: 7px; }
+  #caption { bottom: calc(var(--bottom) + 207px); max-width: 95%; }
+  #atlasBody { grid-template-columns: 1fr; grid-template-rows: 48% 1fr; }
+  #atlas footer { flex-wrap: wrap; }
+  #atlas footer button { min-width: 36%; }
+  #dispatchList { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #dispatchList button { min-height: 68px; }
+  #mapLegend, #pin { font-size: .72rem; }
+  .fieldPrefs { grid-template-columns: 1fr; }
+}
+@media (max-height: 480px) {
+  #location { top: var(--top); left: auto; right: var(--right); max-width: 33%; }
+  #bearing { top: calc(var(--top) + 54px); }
+  #caption { bottom: calc(var(--bottom) + 112px); max-width: 64%; }
+  #atlas { gap: 3px; }
+  #mapLegend { font-size: .7rem; padding: 1px; }
+  #reading b { display: inline; margin-right: 6px; }
+}
+@media (max-width: 364px) and (orientation:portrait) {
+  #location { top: calc(var(--top) + 101px); }
+  #bearing { top: calc(var(--top) + 158px); }
+  #field #radio { top: calc(var(--top) + 101px); max-height: calc(100% - var(--top) - var(--bottom) - 108px); }
+}
 :root {
   font: 16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #f7faf9;
