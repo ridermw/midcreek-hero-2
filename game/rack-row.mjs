@@ -354,7 +354,8 @@ function indicators(group, entries, rand) {
     if (key===previous && time-last<.075 && time>=last && !state.reduced&&!state.replaying&&state.phase!=='clear')return;
     previous=key;
     last = time;
-    const fixed = state.phase === 'clear' || state.phase === 'done' || state.phase === 'hunt';
+    const fixed = state.aisle?!state.aisle.tickets[job.type]||state.aisle.tickets[job.type].done:
+      state.phase === 'clear' || state.phase === 'done' || state.phase === 'hunt';
     const power = job.type === 'power'&&state.phase!=='listen';
     const suppressed = job.type === 'fire' && (state.step || fixed);
     const t = state.reduced ? 0 : time;

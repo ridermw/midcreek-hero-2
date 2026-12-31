@@ -139,9 +139,29 @@ export function reservePlan(state,route) {
   return {minimum,heavy,margin:state.energy-minimum};
 }
 
+// Explicit safety net for the original energy deal. A loan covers the
+// worst available kit choice or one more mistake, not an arbitrary refill.
+export function reliefCost(state) {
+  if(!state.challenge)return 0;
+  if(state.phase==='repair')return Math.max(0,2-reservePlan(state).margin);
+  if(state.phase!=='route')return 0;
+  const foot=reservePlan(state,'foot').margin;
+  const cart=state.cartCharges&&!routes(state).blocked?reservePlan(state,'cart').margin:foot;
+  return Math.max(0,-foot,-cart);
+}
+
+export function relief(state) {
+  const cost=reliefCost(state);
+  if(!cost)return false;
+  state.energy+=cost;
+  state.borrowed=(state.borrowed??0)+cost;
+  return true;
+}
+
 export function readings(state,bay) {
   const job=incident(state);
-  if (['done','clear'].includes(state.phase)) return [100,100,90,100];
+  if (['done','clear'].includes(state.phase)||state.aisle?.tickets&&!state.aisle.tickets[job.type]||
+    state.aisle?.tickets?.[job.type]?.done) return [100,100,90,100];
   const strain=Math.round(state.pressure*20);
   if (bay!==job.bay) {
     const drift=Math.round(strain*Math.max(0,1-Math.abs(bay-job.bay)/3));

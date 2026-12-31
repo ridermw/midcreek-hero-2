@@ -1,0 +1,52 @@
+MidCreek workshop audio — Cel Shift, Long Aisle
+
+Source: https://github.com/azure-core/midcreek/tree/105d90abd54af222fb385e277f0444f9129ec493
+All filenames below are relative to Unity/MidCreek/Assets/MidCreek/Resources/MidCreekWorkshopAudio/.
+See also docs/UNITY_AUDIO_POC.md and Gameplay/Audio/{WorkshopAudio,WorkshopMix,MidCreekMusic}.cs.
+provenance.json is the unmodified upstream manifest, not a list of shipped files.
+It records the original Kenney archive, sample and rendered WAV hashes. Its top-level
+CC0 label covers the recordings, NOT the original arrangement and harmony.
+
+Included: Matthew Williams' MIT arrangements (license in NOTICE.mjs, also displayed
+in-game); Kenney's Impact Sounds 1.0 and Interface Sounds 1.0, CC0 1.0:
+https://kenney.nl/assets/impact-sounds
+https://kenney.nl/assets/interface-sounds
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Source               MH2 payload       Trigger and playback
+workshop_bed.wav     stems.bin, L      Long Aisle room tone music, swells within 3 m of Storage.
+workshop_pulse.wav   stems.bin, R      Open-ticket pulse, capped at 12. Both loop 20 s at 96 BPM.
+pickup.wav           pickup.bin        Accepted pickup, handoff, unload or grip contact; one shot.
+return.wav           return.bin        Return fresh stock or load cart; one shot.
+remove.wav           remove.bin        Failed device pulled from its bay; one shot.
+install.wav          install.bin       Stage/install part, seat contact or connect link; one shot.
+recycle.wav          recycle.bin       Correct green or DBD disposal; one shot.
+R1's player-operated patch uses return, pickup, remove and install in that order
+as its four unpitched keys. It is a new interaction, not a Unity scene track.
+
+The five effects are byte-for-byte WAV files with a .bin extension for the offline
+loader. The paired FLAC stores the independent mono stems, NOT a stereo panorama.
+Each channel decodes to the original 882,000 signed 16-bit samples at 44,100 Hz.
+To recreate from the hash-verified source WAVs (FFmpeg 9.1):
+  ffmpeg -i workshop_bed.wav -i workshop_pulse.wav -filter_complex "[0:a][1:a]join=inputs=2:channel_layout=stereo" -compression_level 8 -c:a flac -f flac stems.bin
+SHA-256 stems.bin: 5a00979f5c8bd17075361ee35609f98dc4dfd23c09ee33ec42b3c6e673041c39
+Different encoders may change container metadata without changing PCM.
+
+The Web Audio graph uses a single clock and a channel splitter. WorkshopMix's
+room, workload and handling duck are retained; the music control is independent
+of the effects control here. Mute and focus loss never re-trigger stored events.
+The room, breath, radio squelch, footsteps, wheels and fault diagnostics are
+Cel Shift synthesis, not Unity samples or speech recordings.
+
+Not included: no verified per-file redistribution grant for the following
+Unity scene loops. They have NO MH2 asset destination or imitation:
+  start_ok.ogg     Start / pause menu
+  game_ok.wav      Normal play
+  fault_other.mp3  Open cable panel
+  fault_fire.wav   Active fire, overriding the cable track
+  end_good.mp3     Result at or above 90% availability
+  end_bad.mp3      Result below 90% availability
+  dc_fan.wav       Data-centre fan ambience
+One-second priority changes duck the workshop for diagnostics, not scene music.
+repair_work.wav (MIT arrangement / CC0 samples, active repair loop) is listed in
+the source manifest but not shipped. Cel Shift follows physical contacts instead.

@@ -10,7 +10,7 @@ import { createJet } from './jet.mjs';
 import { jetContacts } from './deflection.mjs';
 import { pumpSpeed, sites } from './cascade.mjs';
 import { collarStroke, valveStroke, valveSweep } from './drive.mjs';
-import { poolRadius, shoreline } from './spill.mjs';
+import { poolRadius, shoreline, ticketRadius } from './spill.mjs';
 
 const tau = Math.PI * 2;
 const { sin, cos, sqrt } = Math;
@@ -629,7 +629,8 @@ function coolant(parent, kit) {
       previous=drip=-1;
       hits=Object.freeze([]);
     }
-    const {closed:close}=valveStroke(a,archive?null:(state.partner??state).ratchet);
+    const ticket=state.aisle?.tickets.coolant;
+    const close=ticket?ticket.step||ticket.done?1:ticket.progress:valveStroke(a,archive?null:(state.partner??state).ratchet).closed;
     const {fit,z,angle}=collarStroke(b,alternate);
     wheel.rotation.z = .49 - valveSweep*close;
     const head=bar*pumpSpeed(state.plant)**2;
@@ -646,7 +647,14 @@ function coolant(parent, kit) {
       seal.position.set(0,-.17,z);
       seal.rotation.set(0,alternate?-.59*(1-fit):angle*(1-ramp(.62,.74,b)),alternate?-.18*(1-fit):0);
     }
-    const pressure = (1-close) * (state.plant?1:1 + .17 * strain) * sqrt(head/2.8);
+    const pressure = (1-close) * (state.plant||ticket?1:1 + .17 * strain) * sqrt(head/2.8);
+    if(ticket&&!ticket.done&&!state.reduced&&ticket.rejectedAt!=null){
+      const dt=state.aisle.time-ticket.rejectedAt;
+      if(dt<.62){
+        seal.rotation.z+=.11*Math.sin(dt*38)*(1-dt/.62);
+        if(dt<.27)kit.drops.emit(x,.46-4.905*dt*dt,.245+.32*dt,.009,0,-.03,.1,0,foam,.93);
+      }
+    }
     float.position.y=-.177+.132*Math.min(1,pressure/1.35);
     const impact=jet.update(t,pressure,state,bay);
     if(!state.reduced&&((!archive&&(pressure>.02||impact.speed>.02))||state.wash?.bay===bay))
@@ -654,9 +662,9 @@ function coolant(parent, kit) {
     const {range}=impact;
     landing.set(-.35 * range, .21 + 1.7 * range);
     water.strength.value = jet.stop<impact.age?0:impact.speed;
-    const extent=state.plant?shoreline(state.plant):poolRadius(b,errors);
+    const extent=state.plant?shoreline(state.plant):ticket?ticketRadius(ticket):poolRadius(b,errors);
     water.wear.value=(.46-extent)/.13;
-    if (a >= .83 && fit < .64 && impact.speed<.02) {
+    if (a >= .83 && (fit<.64||ticket?.done&&state.aisle.time-ticket.finished<3.6) && impact.speed<.02) {
       const age = Math.max(0,t%1.14-.18);
       const fall = flight(.45,0);
       if (age < fall) kit.drops.emit(x-age*.121, .46-.5*gravity*age*age, .23+age*.52,
@@ -1297,9 +1305,10 @@ export function createIncidents(scene, reflection, compact, tubes) {
         pool.push(part);
       }
       const x = (bay*48+24)/60;
-      const fixed = state.plant ? item.done : !active || done;
-      const step = item.step??state.step;
-      const travel = active?progress:item.progress??0;
+      const ticket=state.aisle?.tickets[type];
+      const fixed = ticket?ticket.done:state.plant ? item.done : !active || done;
+      const step = ticket?.step??item.step??state.step;
+      const travel = ticket?.progress??(active?progress:item.progress??0);
       part.root.visible = true;
       part.root.position.x = x;
       if (!fixed) part.restored = null;

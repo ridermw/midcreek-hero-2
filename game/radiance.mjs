@@ -2,6 +2,7 @@ import { Data3DTexture, HalfFloatType, LinearFilter, ShaderChunk, Vector3 } from
 import bytes from './hall-light.bin?url&inline';
 import { fittingHeight, floorField, tubeRange, westSun } from './lighting-layout.mjs';
 import { frontWeather, gridDown } from './squall.mjs';
+import { bounds, lightRows } from './aisle-layout.mjs';
 
 // Integrate the incident L2 coefficients against the cosine hemisphere of
 // the shaded surface. The seven padded slabs are packed on the depth axis.
@@ -16,6 +17,7 @@ const probeShader = `
   #endif
   uniform vec3 windowLight, sunlight;
   uniform vec3 shoulders, trolley, partner;
+  uniform bool extendedHall;
   #ifdef ACCESS_FLOOR
     uniform sampler2D floorLight;
   #endif
@@ -152,6 +154,12 @@ const probeShader = `
   float floorContacts(vec3 p) {
     if(p.y>.09)return 1.;
     vec2 z=p.xz;
+    if(extendedHall) {
+      vec2 axle=max(abs(z-trolley.xz)-vec2(.19,.25),0.);
+      float crew=min(length(z-shoulders.xz),length(z-partner.xz));
+      float footprint=.45*exp(-dot(axle,axle)*21.)+.26*exp(-crew*crew*6.2);
+      return 1.-footprint*(1.-smoothstep(.0,.09,p.y));
+    }
     float end=min(abs(p.x+4.81),abs(p.x-8.01));
     float gap=min(abs(p.x-2.4),abs(p.x-3.2));
     float post=length(vec2(min(end,gap),p.z-.36));
@@ -167,6 +175,12 @@ const probeShader = `
 
   // Light cast through the upper and lower glazing on the west wall.
   float glazing(vec3 p) {
+    if(extendedHall) {
+      float run=p.x-(${bounds.x0.toFixed(2)});
+      vec2 hit=p.yz+vec2(${westSun[1]},${westSun[2]})*run;
+      float frame=abs(fract(hit.y/1.2)-.5);
+      return (1.-smoothstep(.65,.89,abs(hit.x-4.02)))*smoothstep(.01,.07,frame);
+    }
     float run=max(0.,p.x+7.62);
     vec2 hit=p.yz+vec2(${westSun[1]},${westSun[2]})*run;
     float blur=.014+.006*run;
@@ -183,6 +197,11 @@ const probeShader = `
 
   vec3 daylight(vec3 p,vec3 n) {
     vec3 line=vec3(-1.,.47,-.29);
+    if(extendedHall) {
+      float distanceToWindow=p.x-(${bounds.x0.toFixed(2)});
+      float skylight=1.-smoothstep(3.,14.,distanceToWindow);
+      return windowLight*skylight*.76*max(0.,dot(n,normalize(line)));
+    }
     float run=max(0.,p.x+7.62);
     vec2 hit=p.yz+line.yz*run;
     float blur=.03+.046*run;
@@ -197,11 +216,34 @@ const probeShader = `
     return windowLight*inside*mix(.69,1.,frame)*cover*max(0.,dot(n,normalize(line)));
   }
 
+  float stripRow(float z) {
+    float closest=100.;
+    ${lightRows.map(z=>`if(abs(z-(${z.toFixed(3)}))<abs(z-closest))closest=${z.toFixed(3)};`).join('\n    ')}
+    return closest;
+  }
+
+  vec3 districtLight(vec2 p) {
+    float cold=smoothstep(-9.,-4.,p.x)*(1.-smoothstep(-.3,.84,p.y)*(1.-smoothstep(3.,5.,p.y)));
+    float empty=smoothstep(9.6,12.,abs(p.y));
+    float bridge=smoothstep(.54,2.16,abs(p.x-9.55));
+    float run=.935+.065*cos(p.x*.62+p.y);
+    return mix(vec3(1.12,.946,.762),vec3(.776,.954,1.16),cold)*run*
+      mix(1.,.62,empty)*mix(.47,1.,bridge);
+  }
+
   // Integrate the long axis of each 312 mm diffuser row. For a point at
   // perpendicular distance r, the integral of (r^2 + x^2)^-2 is pi/2r^3.
   vec3 rowIrradiance(vec3 p,vec3 n) {
     float height=${fittingHeight}-p.y;
     if(height<=.0)return vec3(0.);
+    if(extendedHall) {
+      float z=stripRow(p.z);
+      vec3 line=vec3(0.,height,z-p.z);
+      float invSquare=1./(dot(line,line)+.28);
+      float incidence=.28+.72*max(0.,dot(n,line)*sqrt(invSquare));
+      float pool=height*invSquare*incidence*movingShade(p,line,invSquare,.88);
+      return districtLight(p.xz)*pool*6.8;
+    }
     float u=(p.x+9.6)/19.68;
     float bounds=smoothstep(-8.6,-6.24,p.x)*(1.-smoothstep(8.7,10.42,p.x));
     #ifdef ACCESS_FLOOR
@@ -256,6 +298,13 @@ const probeShader = `
     float climb=${fittingHeight}-site.y;
     if(reflected.y<.02 || climb<.02) return vec3(0.);
     vec2 hit=site.xz+reflected.xz*(climb/reflected.y);
+    if(extendedHall) {
+      vec2 center=vec2((floor(hit.x/3.6)+.5)*3.6,stripRow(hit.y));
+      float blur=.038+roughness*roughness*climb/max(.21,reflected.y);
+      vec2 coverage=1.-smoothstep(vec2(-blur),vec2(blur),abs(center-hit)-vec2(1.571,.1575));
+      float edge=1.-smoothstep(20.8,21.6,abs(hit.x));
+      return districtLight(center)*coverage.x*coverage.y*edge*1.82/(.15+blur);
+    }
     float run=clamp(floor((hit.x+9.6)/3.28),0.,5.);
     vec2 center=vec2(run*3.28-8.07,2.32*clamp(round(hit.y/2.32),-2.,2.));
     float blur=.035+roughness*roughness*climb/max(.15,reflected.y);
@@ -302,6 +351,7 @@ export function indirectLight(scene,ceiling,cabinets) {
   const sunlight=new Vector3();
   const rackDrive={value:new Vector3(1,0,1)};
   const listening={value:false};
+  const extendedHall={value:false};
   const vest=scene.getObjectByName('High visibility vest');
   const second=scene.getObjectByName('Relay lead').getObjectByName('High visibility vest');
   const cart=scene.getObjectByName('Field cart');
@@ -326,6 +376,7 @@ export function indirectLight(scene,ceiling,cabinets) {
       shader.uniforms.shoulders={value:shoulders};
       shader.uniforms.partner={value:partner};
       shader.uniforms.trolley={value:trolley};
+      shader.uniforms.extendedHall=extendedHall;
       shader.fragmentShader=probeShader+shader.fragmentShader.replace('#include <lights_fragment_begin>',`
         vec3 sampleSite=cameraPosition-(vec4(vViewPosition,0.)*viewMatrix).xyz;
         ${localLights}`).replace('#include <lights_fragment_end>',`
@@ -362,6 +413,7 @@ export function indirectLight(scene,ceiling,cabinets) {
     };
   });
   return (level,state)=>{
+    extendedHall.value=!!state.aisle;
     gain.value=level;
     const p=state.plant;
     listening.value=state.phase==='listen';

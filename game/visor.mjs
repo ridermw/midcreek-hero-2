@@ -1,5 +1,6 @@
 import { MathUtils, Vector3 } from 'three';
 import { stride } from './motion.mjs';
+import { createBoom } from './dolly.mjs';
 
 const {clamp,lerp,smoothstep}=MathUtils;
 const wrap=angle=>Math.atan2(Math.sin(angle),Math.cos(angle));
@@ -7,6 +8,7 @@ const wrap=angle=>Math.atan2(Math.sin(angle),Math.cos(angle));
 export function usesVisor(state) {
   if(state.patrol || state.station!=null || state.inspect!=null)return false;
   if(state.replaying&&state.replayAngle)return state.replayAngle===3;
+  if(state.aisle&&state.hero?.command)return false;
   return Boolean(state.visor);
 }
 
@@ -29,6 +31,7 @@ export function controlPoint(out,state,job) {
 
 export function createVisor(camera) {
   const goal=new Vector3(),direction=new Vector3(),face=new Vector3();
+  const boom=createBoom(camera);
   let bearing,dip,previous,time;
   let spin=0,tilt=0;
   // Limit the combined angular speed, not each axis independently. The
@@ -53,6 +56,7 @@ export function createVisor(camera) {
     }
   }
   function follow(state,job,seconds,dt,head,lookX,lookY) {
+    if(state.aisle&&state.hero)return boom(state,dt,head,usesVisor(state));
     const {phase,reduced}=state;
     const walk=phase==='walk',operating=phase==='repair'||phase==='work';
     const remote=job.type==='fire';

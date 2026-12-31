@@ -15,7 +15,7 @@ async function game(t,options) {
   page.on('console',message=>{if(message.type()==='error')errors.push(message.text())});
   t.after(()=>assert.deepEqual(errors,[]));
   await page.context().setOffline(true);
-  await page.goto(pathToFileURL('dist/Cel-Shift.html').href);
+  await page.goto(pathToFileURL('dist/Cel-Shift.html').href+'?legacy');
   await page.waitForSelector('main[aria-busy=false]');
   assert.equal(await page.getAttribute('#hall','data-renderer'),'webgl2');
   return page;

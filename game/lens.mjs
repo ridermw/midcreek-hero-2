@@ -1,24 +1,27 @@
 import { MathUtils, PerspectiveCamera, Ray, Vector3 } from 'three';
 import { clearHall, patrolView } from './patrol.mjs';
 import { controlPoint, createVisor, usesVisor } from './visor.mjs';
+import { incident } from './shift.mjs';
 import { operatorPosition } from './hero.mjs';
 import { returnRun, spray, westWindow } from './director.mjs';
 import { returnAge } from './squall.mjs';
+import { bounds } from './aisle-layout.mjs';
+import { cameraReach } from './dolly.mjs';
 
 const mix = MathUtils.lerp;
 const limit = MathUtils.clamp;
 const sin = Math.sin;
-const commandDistance=9.25;
+const commandDistance=9.25,nearPlane=.055;
 
 export function inAisle(state) {
-  return state.hero?.free&&!state.patrol&&state.station==null&&state.inspect==null&&
+  return state.hero&&(state.hero.free||state.aisle)&&!state.patrol&&state.station==null&&state.inspect==null&&
     (!state.hero.command||state.replayAngle)&&state.replayAngle!==2&&!(state.replayAngle>=4);
 }
 
 // Long lens for dispatch. During the approach the camera descends into the
 // service aisle and settles beside the technician, keeping the work visible.
 export function createLens(canvas) {
-  const camera = new PerspectiveCamera(35, 1, .055, 65);
+  const camera = new PerspectiveCamera(35, 1, nearPlane, 65);
   const visor=createVisor(camera);
   camera.layers.enable(5);
   const aim = new Vector3();
@@ -165,9 +168,14 @@ export function createLens(canvas) {
     const p=state.partner;
     camera.layers.disable(7);
     camera.position.copy(eye);
+    if(state.aisle) {
+      ray.set(p.player/60,eye.y,p.lane/60);
+      camera.position.lerp(ray,1-cameraReach(ray,eye,.13));
+    }
     if(p.hero.free)camera.rotation.set(p.hero.pitch,-p.hero.yaw,0,'YXZ');
     else {
-      target.set(.4,p.step?.46:.61,.245);
+      if(state.aisle)controlPoint(target,p,incident(p));
+      else target.set(.4,p.step?.46:.61,.245);
       camera.lookAt(target);
     }
     camera.fov=camera.aspect<.85?92:70;
@@ -274,6 +282,61 @@ export function createLens(canvas) {
     return out.set(0,0,-span).applyQuaternion(camera.quaternion).add(camera.position);
   }
 
+  function hallCommand(view,zoom) {
+    const hx=(bounds.x1-bounds.x0)/2,hz=(bounds.z1-bounds.z0)/2;
+    const elevation=1.37,up=sin(elevation),back=Math.cos(elevation);
+    // Keep the short dimension useful in portrait. At minimum zoom fit
+    // even the nearest top corners, not just the rectangular floor plan.
+    const scale=.5/Math.min(1,camera.aspect);
+    const fit=hz*back+2.1*up+Math.max(hx/camera.aspect,hz*up+2.1*back)/(.94*scale);
+    const local=MathUtils.smoothstep(zoom,.8,1);
+    const distance=mix(fit,commandDistance/zoom,local);
+    const dx=Math.min(hx,.8*distance*scale*camera.aspect),dz=Math.min(hz,.76*distance*scale);
+    const x=mix(bounds.x0+hx,limit(view.x,bounds.x0+dx,bounds.x1-dx),local);
+    const z=mix(bounds.z0+hz,limit(view.z,bounds.z0+dz,bounds.z1-dz),local);
+    target.set(x,1.15,z);
+    return frameAt(x,1.15+distance*up,z+distance*back,2*Math.atan(scale)*180/Math.PI);
+  }
+
+  // The old trackside marks lie inside other rows in this hall. Find a
+  // clear side of the recorded pose, independent of the scrub direction.
+  function hallSide(state,close) {
+    const x=state.servicePose?.[0]??state.player/60,z=state.servicePose?.[1]??state.lane/60;
+    const hand=close&&state.contactGrip?.right;
+    target.set(x,hand?1.14:close?.48:.97,z);
+    let best=-1;
+    const span=close?1.25:2.3;
+    for(const angle of [-1.12,1.12,-Math.PI/2,Math.PI/2,0,Math.PI]) {
+      ray.set(x+span*sin(angle),close&&!hand?.26:1.31,z+span*Math.cos(angle));
+      const reach=cameraReach(target,ray,.17);
+      if(reach>best) {
+        crown.lerpVectors(target,ray,reach);
+        best=reach;
+      }
+      if(reach===1)break;
+    }
+    if(hand)target.fromArray(hand);
+    const half=(close?.6:1.23)/Math.min(1,camera.aspect*1.6);
+    const fov=2*Math.atan(half/crown.distanceTo(target))*180/Math.PI;
+    return frameAt(crown.x,crown.y,crown.z,Math.min(100,fov));
+  }
+
+  function hallCutaway(state,pair) {
+    const [x,z]=operatorPosition(state),[u,v]=pair?operatorPosition(state.partner):[x,z];
+    const scale=.53/Math.min(1,camera.aspect);
+    const span=Math.max((Math.abs(x-u)*.5+1.5)/camera.aspect,Math.abs(z-v)*.5+1.5);
+    const height=1.9+Math.max(6,span/scale);
+    // A vertical section at rack height clears both the hall roof and
+    // storage canopy without changing the recorded operator's Command state.
+    camera.near=height-2.24;
+    camera.position.set((x+u)*.5,height,(z+v)*.5);
+    camera.rotation.set(-Math.PI/2,0,0,'YXZ');
+    camera.fov=2*Math.atan(scale)*180/Math.PI;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    return false;
+  }
+
   // Free look and the close service shot have different pivots. Carry
   // the last physical lens through that handoff, not through a mode cut.
   function follow(state,job,seconds,dt,head,leadEye) {
@@ -283,22 +346,29 @@ export function createLens(canvas) {
       resume=null;
     }
     const pilot=state.hero&&!state.patrol&&state.station==null&&state.inspect==null;
+    const aisle=pilot&&state.aisle;
     const visorView=usesVisor(state);
     const command=Boolean(state.hero?.command);
     const tending=state.phase==='repair'||state.phase==='work';
     const recorded=state.lensPose;
+    camera.near=nearPlane;
     camera.layers.enable(7);
+    if(aisle)camera.layers.disable(3);
     if(state.replaying&&!state.replayAngle&&recorded&&recorded[8]===camera.aspect) {
       camera.position.fromArray(recorded);
       camera.quaternion.fromArray(recorded,3).normalize();
       camera.fov=recorded[7];
-      if(recorded[9])camera.layers.enable(5);
+      if(recorded[9]&&!(aisle&&head&&camera.position.distanceTo(head)<.32))camera.layers.enable(5);
       else camera.layers.disable(5);
       camera.updateProjectionMatrix();
       camera.updateMatrixWorld();
       return false;
     }
-    if(!state.replaying) {
+    if(aisle&&!state.replaying) {
+      // The direct rail already spans visor, shoulder and work. A second
+      // world-space handoff could sweep back through an occluding cabinet.
+      handoff=operator=null;
+    } else if(!state.replaying) {
       const helmet=operator?.visor!==visorView;
       if(!pilot||state.reduced||state.hero!==operator?.hero||seconds<=operator.time)handoff=null;
       else if(helmet||command!==operator.command||operator.tending!==tending && (state.hero.free||tending) && (!visorView||!tending)) {
@@ -312,12 +382,21 @@ export function createLens(canvas) {
         camera.fov=handoff.endFov;
       }
     }
-    if(state.replaying&&state.replayAngle>=4) {
+    if(state.replaying&&(state.replayAngle>=4||aisle&&(state.replayAngle===1||state.replayAngle===2))) {
       cut=null;
       onFloor=watchLevel=false;
       yaw=boom=undefined;
       camera.layers.enable(5);
       visor.reset();
+      if(aisle) {
+        if(state.replayAngle===2)return hallCutaway(state,false);
+        if(state.replayAngle===1||state.replayAngle===4&&!tending)return hallSide(state,state.replayAngle===4);
+        if(state.replayAngle===5&&state.partner) {
+          together(state);
+          if(camera.position.y>2.7||cameraReach(target,camera.position,.17)<1)return hallCutaway(state,true);
+          return false;
+        }
+      }
       if(state.replayAngle===westWindow||state.replayAngle===returnRun)return utilityView(state,seconds);
       if(state.replayAngle===6&&state.partner&&leadEye)return leadView(state,leadEye);
       if(state.replayAngle===5&&state.partner)return together(state);
@@ -380,26 +459,27 @@ export function createLens(canvas) {
     }
     const near=inAisle(state);
     if(!near||usesVisor(state))boom=undefined;
-    if(head&&usesVisor(state)) {
+    if(head&&usesVisor(state)||state.aisle&&near&&!state.replayAngle) {
       cut=null;
       onFloor=false;
-      yaw=undefined;
-      camera.layers.disable(5);
+      yaw=boom=undefined;
+      if(!state.aisle)camera.layers.disable(5);
       return visor.follow(state,job,seconds,dt,head,orbitX,orbitY);
     }
     camera.layers.enable(5);
     visor.reset();
     if(state.hero?.command&&!state.replayAngle) {
       const view=state.hero.command;
+      cut=null;
+      onFloor=false;
+      yaw=undefined;
+      if(state.aisle)return hallCommand(view,state.zoom);
       const elevation=1.07,distance=commandDistance/state.zoom;
       camera.fov=35;
       // Leave a sliver of wall for orientation, not half a screen when zoomed out.
       const inset=Math.min(8.1,.9*distance*Math.tan(camera.fov*Math.PI/360)*camera.aspect);
       const x=limit(view.x,-7.62+inset,9.42-inset);
       if(!state.replaying)view.x=x;
-      cut=null;
-      onFloor=false;
-      yaw=undefined;
       camera.position.set(x,.63+distance*sin(elevation),view.z+distance*Math.cos(elevation));
       camera.rotation.set(-elevation,0,0,'YXZ');
       camera.updateProjectionMatrix();

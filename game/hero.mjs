@@ -2,6 +2,7 @@ import { clearHall, fireClearance, stopPatrol, walkInput } from './patrol.mjs';
 import { dock } from './motion.mjs';
 import { arrive } from './shift.mjs';
 import { detour } from './walk-path.mjs';
+import { bounds, clearAisle } from './aisle-layout.mjs';
 
 const {sin,cos,atan2,hypot,PI}=Math;
 const units=60;
@@ -75,6 +76,7 @@ export function stopHero(state) {
   state.hero.destination=null;
   state.hero.cartVx=state.hero.cartVz=state.hero.cartTime=0;
   state.hero.steerYaw=null;
+  state.hero.brisk=false;
   state.speed=0;
   state.hero.aim=null;
   state.hero.turnToUse=false;
@@ -84,7 +86,7 @@ export function setCommand(state,enabled) {
   const h=state.hero;
   if(!h||enabled&&(!h.free||h.pushing||h.align||h.turnToUse))return false;
   stopHero(state);
-  h.command=enabled?{x:state.player/units,z:state.lane/units,keys:new Set()}:null;
+  h.command=enabled?{x:state.player/units,z:state.lane/units,keys:new Set(),wide:!!state.aisle}:null;
   if(enabled) {
     state.visor=false;
     panCommand(h.command,0,0);
@@ -93,6 +95,11 @@ export function setCommand(state,enabled) {
 }
 
 export function panCommand(view,dx,dz) {
+  if(view.wide) {
+    view.x=Math.max(bounds.x0,Math.min(bounds.x1,view.x+dx));
+    view.z=Math.max(bounds.z0,Math.min(bounds.z1,view.z+dz));
+    return;
+  }
   view.x=Math.max(-5.1,Math.min(7.4,view.x+dx));
   view.z=Math.max(-2.1,Math.min(2.8,view.z+dz));
 }
@@ -166,19 +173,30 @@ function plant(state,job,tick) {
   return goal.distance*t;
 }
 
-function canRoll(state,job,u,v) {
+function canRoll(state,job,u,v,other) {
+  if(state.aisle){
+    if(other){
+      const [x,z]=other,h=state.hero;
+      const gap=hypot(u-x,v-z);
+      if(gap<.75&&gap<hypot(h.cartX-x,h.cartZ-z))return false;
+    }
+    return clearAisle(u,v,.25)&&fireClearance(u,v,state,job)>=.25;
+  }
   return v>.88&&clearHall(u,v,.09)&&fireClearance(u,v,state,job)>=.12;
 }
 
 function canMove(state,job,x,z,other,fromX=state.player/units,fromZ=state.lane/units) {
   const h=state.hero;
-  if(!clearHall(x,z))return false;
+  if(!(state.aisle?clearAisle(x,z):clearHall(x,z)))return false;
   if(other) {
     const [u,v]=other;
     const gap=hypot(x-u,z-v);
     if(gap<crewGap&&gap<hypot(fromX-u,fromZ-v))return false;
   }
-  if(!h.pushing&&hypot(x-h.cartX,z-h.cartZ)<.72)return false;
+  if(!h.pushing){
+    const gap=hypot(x-h.cartX,z-h.cartZ);
+    if(gap<.72&&(!state.aisle||gap<=hypot(fromX-h.cartX,fromZ-h.cartZ)))return false;
+  }
   // A fire can start beside us between calls. Allow retreat, not re-entry.
   const gap=fireClearance(x,z,state,job);
   return gap>=0||gap>=fireClearance(fromX,fromZ,state,job);
@@ -199,14 +217,14 @@ export function walkTo(state,job,x,z,face=false) {
 
 function approach(state,job,input,tick) {
   const h=state.hero,order=h.destination;
-  if(h.axis[0]||h.axis[1]||h.keys.size) {
+  if(h.axis[0]||h.axis[1]||h.keys.size&&!state.aisle) {
     h.destination=null;
     return;
   }
   const bend=order.bends.at(-1),target=bend??order;
   const dx=target.x-state.player/units,dz=target.z-state.lane/units;
   const distance=hypot(dx,dz);
-  if(bend&&distance<.001) {
+  if(bend&&distance<(state.aisle?.035:.001)) {
     // Start the next clearance-tested leg without drifting past the bend.
     h.vx=h.vz=0;
     order.bends.pop();
@@ -215,6 +233,7 @@ function approach(state,job,input,tick) {
   }
   if(!bend&&distance<.025) {
     h.destination=null;
+    if(state.aisle&&!h.pushing)h.vx=h.vz=0;
     if(order.face)faceGoal(state,job);
     return;
   }
@@ -228,7 +247,7 @@ function approach(state,job,input,tick) {
   const scale=1/Math.max(.32,distance);
   input.x=dx*scale;
   input.z=dz*scale;
-  if(h.command) {
+  if(h.command||order.turn) {
     const turn=wrap(atan2(dx,-dz)-h.yaw);
     h.yaw+=Math.max(-4.6*tick,Math.min(4.6*tick,turn));
   }
@@ -300,7 +319,7 @@ function advance(state,job,tick,other) {
   // can pin a technician between the curved trolley and a fresh cordon.
   if(!h.pushing)glance(h,dx,dz,tick,.72);
   const free=(u,v,cartU,cartV)=>canMove(state,job,x+u*tick,z+v*tick,other)&&
-    (!h.pushing||canRoll(state,job,h.cartX+cartU*tick,h.cartZ+cartV*tick));
+    (!h.pushing||canRoll(state,job,h.cartX+cartU*tick,h.cartZ+cartV*tick,other));
   if(!free(h.vx,h.vz,wx,wz)) {
     if(!free(h.vx,0,wx,0))h.vx=h.cartVx=0;
     if(!free(h.vx,h.vz,h.cartVx,wz))h.vz=h.cartVz=0;
@@ -338,7 +357,8 @@ function pushCart(state,job,tick,other,x,z) {
   const rx=reach*sin(yaw),rz=reach*cos(yaw);
   const fx=h.cartX-state.player/units-rx,fz=h.cartZ-state.lane/units-rz;
   // The operator catches up to the rolling load instead of pulling it back.
-  const response=1-Math.exp(-tick*(!driving?24:h.recovery>.14?2.25:7.5));
+  const mass=state.aisle?1+.24*(h.cargo??0):1;
+  const response=1-Math.exp(-tick*(!driving?24:h.recovery>.14?2.25:7.5)/mass);
   h.vx+=((driving?x:8*fx)-h.vx)*response;
   h.vz+=((driving?z:8*fz)-h.vz)*response;
   if(!driving&&!h.cartVx&&!h.cartVz&&hypot(h.vx,h.vz)<1e-5&&hypot(fx,fz)<1e-5) {
@@ -380,10 +400,24 @@ function pushCart(state,job,tick,other,x,z) {
   return moved;
 }
 
-export function heroStep(state,job,dt) {
+function followAim(h,tick,reduced) {
+  if(h.aim==null)return;
+  const delta=wrap(h.aim-h.yaw),tilt=h.aimPitch-h.pitch;
+  const angle=hypot(delta,tilt);
+  const t=reduced||angle<.003?1:Math.min(1,12*tick,2.65*tick/angle);
+  h.yaw+=delta*t;
+  h.pitch+=tilt*t;
+  if(t===1)h.aim=null;
+}
+
+export function heroStep(state,job,dt,otherActor=state.partner) {
   const h=state.hero;
   if(!h||state.patrol||state.inspect!=null||state.station!=null)return false;
   if(!h.free) {
+    if(state.aisle) {
+      followAim(h,dt,state.reduced);
+      walkInput(h,dt,state.reduced);
+    }
     if(state.partner)[h.otherX,h.otherZ]=operatorPosition(state.partner);
     const low=job.type==='coolant'&&(state.phase==='repair'||state.phase==='work');
     h.knee=low&&!state.reduced?Math.min(1,h.knee+dt/riseTime):0;
@@ -397,7 +431,9 @@ export function heroStep(state,job,dt) {
     panCommand(h.command,dx*travel,dz*travel);
   }
   const heavy=state.route==='foot'&&(!!state.plant||job.type==='power'||job.type==='thermal');
-  const pace=h.pushing?1.32:heavy?1.33:1.62;
+  const brisk=h.brisk||h.cruise;
+  const pace=state.aisle?(h.pushing?(brisk?3.54:2.6)/(1+.06*(h.cargo??0)):
+    (brisk?3.12:1.78)/(1+.06*(state.carrying?.length??0))):h.pushing?1.32:heavy?1.33:1.62;
   // Never split a grip impulse across fractional display frames.
   if(h.pushing) {
     h.cartTime+=dt;
@@ -405,8 +441,8 @@ export function heroStep(state,job,dt) {
     h.cartTime-=dt;
   }
   let other;
-  if(state.partner&&dt>0) {
-    const [u,v]=operatorPosition(state.partner);
+  if(otherActor&&dt>0) {
+    const [u,v]=operatorPosition(otherActor);
     const x=h.otherX??u,z=h.otherZ??v;
     other=[x,z,(u-x)/dt,(v-z)/dt];
     h.otherX=u;h.otherZ=v;
@@ -421,7 +457,7 @@ export function heroStep(state,job,dt) {
       const du=other[2]*tick,dv=other[3]*tick;
       other[0]+=du;
       other[1]+=dv;
-      if(!h.align)yielded+=yieldStep(state,job,other,du,dv,tick);
+      if(!h.align&&!state.aisle)yielded+=yieldStep(state,job,other,du,dv,tick);
     }
     if(h.turnToUse) {
       if(h.keys.size||h.axis[0]||h.axis[1]||h.aim==null){
@@ -438,14 +474,7 @@ export function heroStep(state,job,dt) {
       if(!h.align)break;
       continue;
     }
-    if(h.aim!=null) {
-      const delta=wrap(h.aim-h.yaw),tilt=h.aimPitch-h.pitch;
-      const angle=hypot(delta,tilt);
-      const t=state.reduced||angle<.003?1:Math.min(1,12*tick,2.65*tick/angle);
-      h.yaw+=delta*t;
-      h.pitch+=tilt*t;
-      if(t===1)h.aim=null;
-    }
+    followAim(h,tick,state.reduced);
     const input=walkInput(h,tick,state.reduced);
     if(h.destination)approach(state,job,input,tick);
     const {x,z}=input;
@@ -461,7 +490,7 @@ export function heroStep(state,job,dt) {
       distance+=pushCart(state,job,tick,other,x*rate,z*rate);
       continue;
     }
-    const response=1-Math.exp(-tick*(state.reduced?34:x||z?13:19));
+    const response=1-Math.exp(-tick*(state.reduced?34:state.aisle?(x||z?18:25):x||z?13:19));
     h.vx+=(x*rate-h.vx)*response;
     h.vz+=(z*rate-h.vz)*response;
     distance+=advance(state,job,tick,other);

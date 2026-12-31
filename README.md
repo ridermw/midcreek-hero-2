@@ -2,7 +2,9 @@
 
 [Play Cel Shift](https://ridermw.github.io/midcreek-hero-2/) · [Field guide](game/README.md) · [Illustrated version](https://ridermw.github.io/midcreek-hero-2/?classic)
 
-Dispatch Jo or Max through a data hall, walk the aisles or switch to the technician's helmet camera. Repair four systems in Practice, budget two cart charges across six Challenge calls, or hunt for a hidden fault with an infrared probe. The shift menu also includes Black start, Grid drill and Storm watch.
+**The Long Aisle** opens in Explore. Click to look, walk past B07 or give your coworker the job with `Y`. Roll the wheel into the technician's Visor. Open `M` for the service faces, stockroom and cart. In **The Shortest Shift**, work in parallel, combine returns, and meet at the shared tray. The six calls can be finished in any order.
+
+The shift menu also retains the original timed Practice and Energy Challenge, Heat hunt, Echo, Cascade, Relay, Black start, Grid drill and Storm watch. Use `?legacy` for the original 3D launch or `?classic` for the illustrated game.
 
 ![The B07 coolant call before and after the 3D rebuild, followed by the live helmet camera and Storm watch](artwork/after-hours.webp)
 

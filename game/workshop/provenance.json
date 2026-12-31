@@ -1,0 +1,256 @@
+{
+  "schemaVersion": 1,
+  "origin": "cc0-workshop",
+  "license": "CC0-1.0",
+  "bpm": 96,
+  "arrangementLicense": "MIT",
+  "sources": [
+    {
+      "id": "pickup",
+      "file": "art/midcreek-source/audio/workshop/kenney-impact/Audio/impactMetal_light_000.wav",
+      "sha256": "1bc9af7e35122fc73026c40c604f4dfa0de8461aac2f1c7aa5b5c7f21046a32f",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "url": "https://kenney.nl/assets/impact-sounds",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "archiveId": "kenney-impact",
+      "originalFile": "art/midcreek-source/audio/workshop/kenney-impact/Audio/impactMetal_light_000.ogg",
+      "originalFilename": "Audio/impactMetal_light_000.ogg",
+      "originalSha256": "33b5e6e37c6e9d54e07bf5a89b12c76e879f40c1ea83cdd82714df1d6f9fec6d"
+    },
+    {
+      "id": "return",
+      "file": "art/midcreek-source/audio/workshop/kenney-impact/Audio/impactMetal_medium_000.wav",
+      "sha256": "472ba7c5411f809b92e1b635f3e36b08989445973aac9530befa3c98a08626a3",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "url": "https://kenney.nl/assets/impact-sounds",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "archiveId": "kenney-impact",
+      "originalFile": "art/midcreek-source/audio/workshop/kenney-impact/Audio/impactMetal_medium_000.ogg",
+      "originalFilename": "Audio/impactMetal_medium_000.ogg",
+      "originalSha256": "a96f879fec0864a8938e0c745b6996a6c5679c16a234ce31a01cc995e8401003"
+    },
+    {
+      "id": "remove",
+      "file": "art/midcreek-source/audio/workshop/kenney-interface/Audio/switch_001.wav",
+      "sha256": "58b9bfe09ab58ac2783e2f39be2bca2699afa7c5fbb9343bcb5d840409b34411",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "url": "https://kenney.nl/assets/interface-sounds",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "archiveId": "kenney-interface",
+      "originalFile": "art/midcreek-source/audio/workshop/kenney-interface/Audio/switch_001.ogg",
+      "originalFilename": "Audio/switch_001.ogg",
+      "originalSha256": "3b74efad87f1e69dbd1d05c5ad952ab90859b5a3d11da6ec5bd79b4f03b42afa"
+    },
+    {
+      "id": "recycle_rim",
+      "file": "art/midcreek-source/audio/workshop/kenney-impact/Audio/impactTin_medium_000.wav",
+      "sha256": "7b05a0c17d0ce16f9cf8cd50a68341b9aa07e171900b31d5ad1edbb07cb3e5a9",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "url": "https://kenney.nl/assets/impact-sounds",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "archiveId": "kenney-impact",
+      "originalFile": "art/midcreek-source/audio/workshop/kenney-impact/Audio/impactTin_medium_000.ogg",
+      "originalFilename": "Audio/impactTin_medium_000.ogg",
+      "originalSha256": "f4bbee66ca191ec744b84fc07ac9ed2a6fda955d51cfed8360f12b62815d3cbd"
+    },
+    {
+      "id": "recycle_body",
+      "file": "art/midcreek-source/audio/workshop/kenney-impact/Audio/impactSoft_heavy_000.wav",
+      "sha256": "dd25928655230d5d4c4d7c3698ed878cca8bc2de3e07a2db9bffcccf0fb14b89",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "url": "https://kenney.nl/assets/impact-sounds",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "archiveId": "kenney-impact",
+      "originalFile": "art/midcreek-source/audio/workshop/kenney-impact/Audio/impactSoft_heavy_000.ogg",
+      "originalFilename": "Audio/impactSoft_heavy_000.ogg",
+      "originalSha256": "49e7ca88743fca974bb8676ea138b751cfd8f9033b5e7af8736c2a215d6edbc1"
+    },
+    {
+      "id": "install",
+      "file": "art/midcreek-source/audio/workshop/kenney-impact/Audio/impactMetal_light_002.wav",
+      "sha256": "effb80cdf7802b4107924fd6691c35bc6fef490fdc12543cae9182ca85444a11",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "url": "https://kenney.nl/assets/impact-sounds",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "archiveId": "kenney-impact",
+      "originalFile": "art/midcreek-source/audio/workshop/kenney-impact/Audio/impactMetal_light_002.ogg",
+      "originalFilename": "Audio/impactMetal_light_002.ogg",
+      "originalSha256": "25a96f90a9a1f88a531e824e126f0519504625e5635e65a72e4f31611428db29"
+    },
+    {
+      "id": "repair_click",
+      "file": "art/midcreek-source/audio/workshop/kenney-interface/Audio/click_001.wav",
+      "sha256": "4e9230fde56456d892f7c0f024370552a95d8adf458d23e32930316a347c6996",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "url": "https://kenney.nl/assets/interface-sounds",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "archiveId": "kenney-interface",
+      "originalFile": "art/midcreek-source/audio/workshop/kenney-interface/Audio/click_001.ogg",
+      "originalFilename": "Audio/click_001.ogg",
+      "originalSha256": "ccfb7fa0cccdd9faec0eb16033c732b1e308d139d80f799161495d58f7adcdb9"
+    },
+    {
+      "id": "pulse_tick",
+      "file": "art/midcreek-source/audio/workshop/kenney-interface/Audio/tick_001.wav",
+      "sha256": "0c61e611ca8120cd37286ff7f5e3363a81838edcf170e1424c3dc6a7917d7afc",
+      "author": "Kenney",
+      "license": "CC0-1.0",
+      "url": "https://kenney.nl/assets/interface-sounds",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "archiveId": "kenney-interface",
+      "originalFile": "art/midcreek-source/audio/workshop/kenney-interface/Audio/tick_001.ogg",
+      "originalFilename": "Audio/tick_001.ogg",
+      "originalSha256": "9d057b918024c787bbe6c00beed13a7ef72a3fa0c259add3cef36582792f4230"
+    }
+  ],
+  "archives": [
+    {
+      "id": "kenney-impact",
+      "title": "Impact Sounds (1.0)",
+      "filename": "kenney_impact-sounds.zip",
+      "sha256": "029d734af1582474edf3a694d1b0cebc97c1c152f2f39fa34d4c2bafc5de77f8",
+      "url": "https://kenney.nl/assets/impact-sounds",
+      "downloadUrl": "https://kenney.nl/media/pages/assets/impact-sounds/87b4ddecda-1677589768/kenney_impact-sounds.zip",
+      "licenseFile": "art/midcreek-source/audio/workshop/kenney-impact/License.txt",
+      "licenseSha256": "b49aa9c56b04528b95913de13e506a0f7c5e807b9925db9bfef86af1f91120db"
+    },
+    {
+      "id": "kenney-interface",
+      "title": "Interface Sounds (1.0)",
+      "filename": "kenney_interface-sounds.zip",
+      "sha256": "f2193d072726d6758a5f7871b2dcc54dcce0d5c35c6f0a62f92549b327c81232",
+      "url": "https://kenney.nl/assets/interface-sounds",
+      "downloadUrl": "https://kenney.nl/media/pages/assets/interface-sounds/fa43c1dd4d-1677589452/kenney_interface-sounds.zip",
+      "licenseFile": "art/midcreek-source/audio/workshop/kenney-interface/License.txt",
+      "licenseSha256": "f7966c773bbed0eca6a9c75081c44a178b38eae112724dbb5fdfbd4192d118a9"
+    }
+  ],
+  "decode": {
+    "tool": "Apple afconvert 2.0",
+    "arguments": "-f WAVE -d LEI16@44100 -c 1 --mix --no-filler",
+    "containerProcessing": "Validated PCM16 data chunks rewrapped as canonical RIFF/WAVE with Python wave; no sample processing during rewrapping.",
+    "reproducibility": "The checked-in decoded mono PCM files are the hash-verified renderer inputs. Rebuilding does not need an Ogg decoder, archives, network, Unity, or third-party packages."
+  },
+  "clips": [
+    {
+      "id": "pickup",
+      "resource": "MidCreekWorkshopAudio/pickup",
+      "sha256": "5f33b2e8c4ba6008e70520b5bd51e5dcec73477f8b170e1cc14afbdf00a4fab0",
+      "bytes": 30788,
+      "frames": 15372,
+      "channels": 1,
+      "sampleRate": 44100,
+      "loop": false,
+      "sources": [
+        "pickup"
+      ],
+      "processing": "DC removal, short edge fades, conservative peak normalization"
+    },
+    {
+      "id": "return",
+      "resource": "MidCreekWorkshopAudio/return",
+      "sha256": "fc53b22ec8e07cc4ed4f9b6b301050f8232f2baffb64eac6103d775aa58c3ab6",
+      "bytes": 23758,
+      "frames": 11857,
+      "channels": 1,
+      "sampleRate": 44100,
+      "loop": false,
+      "sources": [
+        "return"
+      ],
+      "processing": "DC removal, short edge fades, conservative peak normalization"
+    },
+    {
+      "id": "remove",
+      "resource": "MidCreekWorkshopAudio/remove",
+      "sha256": "8d1884028c1bcf3391c8a1d6ae95a170078221f63eb410eb9346dc6609279794",
+      "bytes": 54266,
+      "frames": 27111,
+      "channels": 1,
+      "sampleRate": 44100,
+      "loop": false,
+      "sources": [
+        "remove"
+      ],
+      "processing": "DC removal, short edge fades, conservative peak normalization"
+    },
+    {
+      "id": "recycle",
+      "resource": "MidCreekWorkshopAudio/recycle",
+      "sha256": "1cd38980588080dc0559efa6b6d786ea1118958d97cc4ff8a3fdd500699a6178",
+      "bytes": 44338,
+      "frames": 22147,
+      "channels": 1,
+      "sampleRate": 44100,
+      "loop": false,
+      "sources": [
+        "recycle_rim",
+        "recycle_body"
+      ],
+      "processing": "DC removal, short edge fades, conservative peak normalization; soft bin body plus tin rim delayed by 18 ms"
+    },
+    {
+      "id": "install",
+      "resource": "MidCreekWorkshopAudio/install",
+      "sha256": "5960f6d88a1f3e8677c7c93e2fed67027be1f581cfd1b4b7c5665089f1856bd9",
+      "bytes": 20584,
+      "frames": 10270,
+      "channels": 1,
+      "sampleRate": 44100,
+      "loop": false,
+      "sources": [
+        "install"
+      ],
+      "processing": "DC removal, short edge fades, conservative peak normalization"
+    },
+    {
+      "id": "workshop_bed",
+      "resource": "MidCreekWorkshopAudio/workshop_bed",
+      "sha256": "0a527e406f3eacf093ecea419ca8607a1be41fa45483aeee832fc136ecda668d",
+      "bytes": 1764044,
+      "frames": 882000,
+      "channels": 1,
+      "sampleRate": 44100,
+      "loop": true,
+      "sources": [
+        "pickup"
+      ],
+      "processing": "Original 96-BPM cyclic arrangement; interpolated CC0 sample placement, DC removal and conservative peak normalization; original synthesized sustained harmony"
+    },
+    {
+      "id": "workshop_pulse",
+      "resource": "MidCreekWorkshopAudio/workshop_pulse",
+      "sha256": "2cd8f15baf299996a92c666794e18b177c70c95d9e63e5107a35668e08607a3c",
+      "bytes": 1764044,
+      "frames": 882000,
+      "channels": 1,
+      "sampleRate": 44100,
+      "loop": true,
+      "sources": [
+        "pulse_tick"
+      ],
+      "processing": "Original 96-BPM cyclic arrangement; interpolated CC0 sample placement, DC removal and conservative peak normalization"
+    },
+    {
+      "id": "repair_work",
+      "resource": "MidCreekWorkshopAudio/repair_work",
+      "sha256": "abcec17d816dfcc3a5a91bbf5a6d986087fa5719b3d0cb778c3892de5b454390",
+      "bytes": 220544,
+      "frames": 110250,
+      "channels": 1,
+      "sampleRate": 44100,
+      "loop": true,
+      "sources": [
+        "repair_click"
+      ],
+      "processing": "Original 96-BPM cyclic arrangement; interpolated CC0 sample placement, DC removal and conservative peak normalization"
+    }
+  ]
+}

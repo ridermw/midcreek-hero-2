@@ -33,7 +33,7 @@ function supportRoom(foot,center,direction,across,ahead,scale,grip) {
   const edge=inward>.25 ? (foot.s*offset.dot(across)-.062*scale)/inward : Infinity;
   offset.addScaledVector(across,-foot.s*.094*scale).addScaledVector(ahead,.032*grip*scale);
   const along=offset.dot(direction);
-  const reach=scale*(.344+.047*abs(direction.dot(ahead)));
+  const reach=scale*(.388+.069*abs(direction.dot(ahead)));
   return max(0,min(edge,along+Math.sqrt(max(0,reach*reach+along*along-offset.lengthSq()))));
 }
 
@@ -69,17 +69,17 @@ function clearBoot(foot,planted,scale) {
 // inertial responses, not a mutable walk plan. Angles are kept unwrapped.
 // Audio reads the beat at the front and the two contact tuples at the end.
 function pose(legs,frame) {
-  const [beat,pace,forward,side,drive,bank,spin,swing,transfer,grip,load,rest]=frame;
+  const [beat,pace,forward,side,drive,bank,spin,swing,transfer,grip,load,rest,brisk,phase,second]=frame;
   legs.forEach((leg,i)=>{
     const [x,z,angle,lift,pitch]=frame.slice(-10+i*5);
     leg.plant.set(x,0,z);
     Object.assign(leg,{angle,lift,pitch});
   });
-  return {beat,pace,forward,side,drive,bank,spin,swing,transfer,grip,load,rest};
+  return {beat,pace,forward,side,drive,bank,spin,swing,transfer,grip,load,rest,brisk,phase,second};
 }
 
 export function createFooting() {
-  let previous,boots,step,beat,lagX,lagZ,spin,swing,grip,load,rest;
+  let previous,boots,step,beat,lagX,lagZ,spin,swing,grip,load,rest,brisk,second;
   return (state,dt,scale,legs,heavy,wheels)=>{
     const h=state.hero;
     if (!h?.free) {
@@ -91,10 +91,10 @@ export function createFooting() {
     }
     if (state.footing && (state.replaying || !dt)) return pose(legs,state.footing);
     const center=v(state.player/60,state.lane/60);
-    const pace=clamp(state.speed??0,0,1);
-    const carry=heavy && !h.pushing;
+    const carry=(heavy || !!state.carrying?.length) && !h.pushing;
+    const full=carry&&state.carrying?.length>1;
     const reset=!previous || previous.scale!==scale || center.distanceTo(previous.center)>.55 ||
-      state.reduced && pace<.035;
+      state.reduced && state.speed<.035;
     // A look flick can turn the upper body much faster than two feet can
     // swap places. Let the stepping frame catch up through a pivot.
     const rotation=reset ? 0 : clamp(turn(h.bodyYaw-previous.yaw),-7*dt,7*dt);
@@ -103,32 +103,36 @@ export function createFooting() {
       boots=legs.map(({s})=>({s,position:neutral(s,center,yaw,scale),
         angle:yaw+s*.115,lift:0,pitch:0}));
       step=null;
-      beat=spin=swing=rest=0;
-      lagX=h.vx;
-      lagZ=h.vz;
-      grip=+h.pushing;
+      beat=spin=swing=rest=brisk=lagX=lagZ=0;
+      grip=Number(!!h.pushing);
       load=+carry;
+      second=+full;
     }
     const delta=reset ? v() : center.clone().sub(previous.center);
     previous={center,yaw,scale};
-    // Alignment to a handle can advance the root with zero stick velocity.
-    const velocity=hypot(h.vx,h.vz)>.01 ? v(h.vx,h.vz) : delta.clone().divideScalar(dt||1);
+    // The cart can turn the root about its axle, or a blocked wheel can
+    // cancel a whole input. Measure the final displacement in both cases.
+    const velocity=delta.clone().divideScalar(dt||1);
     const speed=velocity.length();
-    const direction=velocity.normalize();
+    const pace=min(1,speed/(h.pushing?1.32:carry?1.33:1.62));
+    const direction=velocity.clone().normalize();
     const across=v(cos(yaw),-sin(yaw)), ahead=v(sin(yaw),cos(yaw));
     const forward=direction.dot(ahead), side=direction.dot(across);
     const lag=1-Math.exp(-dt*10);
-    lagX=lerp(lagX,h.vx,lag);
-    lagZ=lerp(lagZ,h.vz,lag);
-    const thrust=v(h.vx-lagX,h.vz-lagZ).multiplyScalar(1.55).clampLength(0,1);
+    lagX=lerp(lagX,velocity.x,lag);
+    lagZ=lerp(lagZ,velocity.z,lag);
+    const thrust=v(velocity.x-lagX,velocity.z-lagZ).multiplyScalar(1.55).clampLength(0,1);
     spin=lerp(spin,clamp(rotation/(dt||1)/3,-1,1),lag);
+    brisk=lerp(brisk,smoothstep(speed,1.83,3.05),lag);
     grip=clamp(grip+(h.pushing ? 6 : -8)*dt,0,1);
     load=clamp(load+(carry ? 4 : -4)*dt,0,1);
+    second=clamp(second+(full ? 4 : -4)*dt,0,1);
     const moving=pace>.035 && speed>.035;
     // A side step opens with the leading boot and closes with the other.
     // Shorten its beat so neither hip needs to pass the supporting ankle.
     const pivot=smoothstep(abs(rotation)/(dt||1),2.4,8);
-    const length=min(forward<0?.51:.71,.344*scale/hypot(.49*forward,side),speed*.5)*(1-.47*pivot);
+    const strideLimit=forward<0?.54+.1*brisk:.736+.066*brisk-.046*grip;
+    const length=min(strideLimit*scale,.388*scale/hypot(.48*forward,side),speed*.48+.03)*(1-.34*pivot);
     if (!step) {
       const error=boots.map(({s,position,angle})=>position.distanceTo(neutral(s,center,yaw,scale))+
         .11*abs(turn(angle-yaw-s*.115)));
@@ -147,18 +151,21 @@ export function createFooting() {
       const room=supportRoom(planted,center,direction,across,ahead,scale,grip);
       const distance=delta.length();
       const catchUp=(1-step.phase)*distance/max(.001,room+distance);
-      const rate=moving ? max(distance/max(.04,stride),catchUp) : dt/.23;
+      const rate=moving ? max(distance/max(.04,stride),catchUp) : dt/.295;
       // Once the descending lug reaches the wet contact band, finish the
       // roll in place. During a rise this pose is only a blend target.
       const seated=step.phase>.55 && boot.lift*scale<.011 && !state.servicePose && !state.reduced;
-      const next=step.phase+clamp(max(rate,abs(rotation)/.91),dt/.5,dt/.14);
+      // On an abrupt reversal finish the recovery step before the moving
+      // pelvis can drag the support leg past its extension limit.
+      const recover=smoothstep(speed,1.78,2.65)*(1-smoothstep(room,0,.23));
+      const next=step.phase+clamp(max(rate,abs(rotation)/.98),dt/.5,dt/(.13-.059*recover));
       step.phase=next>1-1e-6 ? 1 : next;
-      const t=step.phase, u=smoothstep(t,.1,1), arc=4*u*(1-u);
+      const t=step.phase, u=smoothstep(t,.13-.095*brisk,1), arc=4*u*(1-u);
       const roll=forward*pace;
-      const strike=roll*(roll<0 ? -.33 : -.16);
-      const release=roll*(roll<0 ? .16 : .42)+.17*max(0,-planted.s*side)*pace;
+      const strike=roll*(roll<0 ? -.31 : -.225+.086*brisk);
+      const release=roll*(roll<0 ? .19 : .46+.18*brisk)+.17*max(0,-planted.s*side)*pace;
       step.strike??=planted.pitch;
-      planted.pitch=step.strike*(1-smoothstep(t,0,.21))+release*smoothstep(t,.74,1);
+      planted.pitch=step.strike*(1-smoothstep(t,0,.21))+release*smoothstep(t,.65-.08*brisk,1);
       if (u>0) pivotBoot(planted,yaw,scale,dt);
       const coast=clamp(speed/.5,0,1);
       const facing=yaw+spin*(.55-.33*t);
@@ -176,7 +183,7 @@ export function createFooting() {
         step.roll=boot.pitch;
       }
       // Re-aim in flight, limiting late corrections when the stick reverses.
-      step.aim.add(landing.sub(step.aim).clampLength(0,3.5*dt));
+      step.aim.add(landing.sub(step.aim).clampLength(0,max(3.5*dt,2.35*distance)));
       step.toe+=clamp(turn(angle-step.toe),-6*dt,6*dt);
       // Leave enough reach for the next support interval even if the stick
       // changed direction after this step was planned.
@@ -187,13 +194,15 @@ export function createFooting() {
         const hip=center.clone().addScaledVector(across,s*.094*scale)
           .addScaledVector(direction,.109*pace*u);
         point.sub(hip).clampLength(0,scale*(.57-.31*u)).add(hip);
-        boot.position.add(point.sub(boot.position).clampLength(0,6*dt));
+        // A boot covers two step lengths in one swing. A fixed world-speed
+        // cap left the fast traveller chasing a footprint behind the hips.
+        boot.position.add(point.sub(boot.position).clampLength(0,max(6*dt,3.8*distance)));
         clearBoot(boot,planted,scale);
       }
-      boot.lift=(.037+.034*pace)*Math.sqrt(arc);
-      boot.pitch=lerp(step.roll,strike,u);
+      boot.lift=(.031+.023*pace+.043*brisk)*Math.sqrt(arc)*(1.22-.52*u);
+      boot.pitch=lerp(step.roll,strike,u)+roll*arc*(.18+.21*brisk-.29*u);
       transfer=s*sin(t*PI);
-      counterStep=-s*cos(t*PI);
+      counterStep=-s*cos(t*PI)*(step.first?smoothstep(t,0,.72):1);
       if (t===1) {
         beat++;
         step=moving ? {s:-s,phase:max(0,next-1)} : null;
@@ -205,7 +214,7 @@ export function createFooting() {
     rest=clamp(rest+(step || grip || load ? -5 : 1)*dt,0,1);
     const compression=state.reduced?0:(h.kick??0)*(h.pushing?.78:.29);
     const frame=[beat+(step?.phase??0),pace,forward,side,thrust.dot(ahead)+compression,thrust.dot(across),
-      spin,swing,transfer,grip,load,rest];
+      spin,swing,transfer,grip,load,rest,brisk,counterStep,second];
     for (const {fork,wheel} of wheels) frame.push(fork.rotation.y,wheel.rotation.x);
     for (const f of boots) frame.push(f.position.x,f.position.z,f.angle,f.lift,f.pitch);
     if (!state.replaying) state.footing=Object.freeze(frame);

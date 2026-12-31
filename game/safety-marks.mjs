@@ -63,8 +63,8 @@ export function safetyMarks(scene) {
     destination.visible=Boolean(order&&!state.replaying);
     if(selected.visible)selected.position.set(state.player/60,.025,state.lane/60);
     if(destination.visible)destination.position.set(order.x,.025,order.z);
-    const parking=state.hero?.pushing;
-    const fire=job.type==='fire'&&state.phase!=='clear'&&state.phase!=='done';
+    const parking=state.hero?.pushing&&!state.aisle;
+    const fire=job.type==='fire'&&!state.aisle?.tickets.fire?.done&&state.phase!=='clear'&&state.phase!=='done';
     guide.visible=Boolean(state.hero?.free&&!state.patrol&&state.inspect==null&&state.station==null&&(parking||fire));
     if(!guide.visible)return;
     if(parking){

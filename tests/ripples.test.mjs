@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { Group } from 'three';
 import { createIncidents } from '../game/incidents.mjs';
+import { createAisle, leaveWork } from '../game/long-aisle.mjs';
 import { flightRecorder } from '../game/playback.mjs';
 import { createRipples } from '../game/ripples.mjs';
 import { createShift, incident } from '../game/shift.mjs';
+import { pickup } from '../game/spill.mjs';
 
 // Sample the packed normal as the floor material does, in local metres.
 function slope({ map }, x, z) {
@@ -136,6 +140,40 @@ test('closing the collar drains the skirt into the grate but leaves a wet contac
   state.phase='clear';
   draw(.2,.1);
   assert.equal(splash(.285,1.032),false);
+});
+
+test('the B07 wet floor, footprints and splashes follow the shared seal through a handoff', async t => {
+  // Supply the baked floor light as Vite's inline asset import does.
+  const hook = registerHooks({ load(url, context, next) {
+    if (!url.endsWith('/floor-light.bin?url&inline')) return next(url, context);
+    const bytes = readFileSync(new URL(url), 'base64');
+    return { format:'module', shortCircuit:true, source:`export default "data:;base64,${bytes}"` };
+  } });
+  t.after(() => hook.deregister());
+  const { raisedFloor } = await import('../game/surfaces.mjs');
+  const scene = new Group(), floor = raisedFloor(scene, {extensions:new Set()}, null, true);
+  const shader = { uniforms:{}, vertexShader:'', fragmentShader:'' };
+  scene.children[0].material.onBeforeCompile(shader);
+  const state = createAisle(), { draw, splash } = leak();
+  const ticket = state.aisle.tickets.coolant;
+  function wet(time) {
+    const job = incident(state);
+    floor.update(state, job, time, false);
+    draw(time, .1, state);
+    const {x, y, z:radius} = shader.uniforms.wetSpot.value;
+    assert.ok(Math.abs(pickup(state, job, x, y+radius) - .5) < 1e-8);
+    // At 31 cm the two rejected fits keep liquid here until the partner seats the seal further.
+    return splash(x, y+.31);
+  }
+  ticket.progress = .95;
+  assert.ok(wet(0), 'turning the valve does not seat the seal');
+  Object.assign(ticket, {owner:'player', step:1, progress:.8, errors:2});
+  Object.assign(state, {active:'coolant', phase:'work', step:1, progress:.692});
+  assert.ok(wet(.1));
+  leaveWork(state);
+  assert.ok(wet(.2));
+  Object.assign(ticket, {owner:'partner', progress:.95});
+  assert.equal(wet(.3), false);
 });
 
 test('heel and toe of the animated boot strike separately, settle under load and drag the film', () => {
