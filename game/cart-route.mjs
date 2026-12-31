@@ -64,7 +64,7 @@ export function deliverCart(s,task,dt,driver=false) {
     h.cartVz=(axle.z-h.cartZ)/d;
     h.cartX=axle.x;h.cartZ=axle.z;
     p.player=feet.x*60;p.lane=feet.z*60;
-    h.bodyYaw=h.cartYaw=angle;
+    h.bodyYaw=h.steerYaw=h.cartYaw=angle;
     if(!task.freeLook)h.yaw+=turn(Math.PI-angle-h.yaw)*Math.min(1,8*d);
     p.speed=Math.min(1,step/d/1.78);
     p.distance+=step*60;

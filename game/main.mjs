@@ -937,7 +937,7 @@ function controls() {
       state.challenge?state.surveyed?'Sample logged. Wide lock band.':world.orbit?'Floor: sample for a wider lock band.':'Inspect to read the instruments.':'Tap the alarm to dispatch.',
       [['dispatch',direct?'Dispatch':job.type==='fire'?'Go to console':'Go to rack'],['crew',state.ponytail?'Crew: Jo':'Crew: Max']]],
     route:[`${job.rack} · ${path.load}`,path.blocked?'Cart inside the cordon. Take the outer aisle.':state.challenge?
-      short?'Not enough to finish. Menu to restart.':`${plan.heavy} heavy kits left · ${state.cartCharges} cart charges`:
+      short?'Borrow a reserve to continue unranked.':`${plan.heavy} heavy kits left · ${state.cartCharges} cart charges`:
       job.type==='fire'?'Use the outer aisle to reach the exit.':direct?'Carry the kit or collect the cart.':'Walk directly or take the cart ramp.',
       [['foot','On foot'+cost('foot')],['cart',path.blocked?'Cordon':(direct?'Cart':'Cart ramp')+cost('cart')]]],
     walk:piloting?[current,'',[['engage','Repair'],['face','Face'],['lamp','Lamp']]]:
@@ -1447,6 +1447,7 @@ function startField(mode,lesson='coolant',loose=false) {
   changeShift(state);
   menu.close();
   controls();
+  if(mode==='shortest')field.command('map');
 }
 function startMode(mode,squall=false) {
   field?.enable(false);

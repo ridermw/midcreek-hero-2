@@ -647,7 +647,14 @@ function coolant(parent, kit) {
       seal.position.set(0,-.17,z);
       seal.rotation.set(0,alternate?-.59*(1-fit):angle*(1-ramp(.62,.74,b)),alternate?-.18*(1-fit):0);
     }
-    const pressure = (1-close) * (state.plant?1:1 + .17 * strain) * sqrt(head/2.8);
+    const pressure = (1-close) * (state.plant||ticket?1:1 + .17 * strain) * sqrt(head/2.8);
+    if(ticket&&!ticket.done&&!state.reduced&&ticket.rejectedAt!=null){
+      const dt=state.aisle.time-ticket.rejectedAt;
+      if(dt<.62){
+        seal.rotation.z+=.11*Math.sin(dt*38)*(1-dt/.62);
+        if(dt<.27)kit.drops.emit(x,.46-4.905*dt*dt,.245+.32*dt,.009,0,-.03,.1,0,foam,.93);
+      }
+    }
     float.position.y=-.177+.132*Math.min(1,pressure/1.35);
     const impact=jet.update(t,pressure,state,bay);
     if(!state.reduced&&((!archive&&(pressure>.02||impact.speed>.02))||state.wash?.bay===bay))
@@ -657,7 +664,7 @@ function coolant(parent, kit) {
     water.strength.value = jet.stop<impact.age?0:impact.speed;
     const extent=state.plant?shoreline(state.plant):poolRadius(b,errors);
     water.wear.value=(.46-extent)/.13;
-    if (a >= .83 && fit < .64 && impact.speed<.02) {
+    if (a >= .83 && (fit<.64||ticket?.done&&state.aisle.time-ticket.finished<3.6) && impact.speed<.02) {
       const age = Math.max(0,t%1.14-.18);
       const fall = flight(.45,0);
       if (age < fall) kit.drops.emit(x-age*.121, .46-.5*gravity*age*age, .23+age*.52,

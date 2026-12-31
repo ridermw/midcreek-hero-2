@@ -71,7 +71,7 @@ export function report(s) {
   const total=player+partner;
   const bonus=total<=a.par*1.12?3:total<=a.par*1.3?2:total<=a.par*1.5?1:0;
   const [first,second]=a.pickups;
-  const extra=second&&first.who===second.who&&second.metres-first.metres>5;
+  const extra=second&&first.item!==second.item&&first.free>0&&first.who===second.who&&second.metres-first.metres>5;
   const tip=extra?'Compare the two stock trips. Both spares fit together; use a staging shelf before pulling each failed part.':
     `The ${sites.supply.id} rear and ${sites.fan.id} front share the east turn. Check both sides on one visit.`;
   return {player,partner,total,bonus,par:a.par,seconds:a.finished,

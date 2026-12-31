@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createAisle, advanceAisle, radio, guide, leaveWork, work, pick, report, face } from '../game/long-aisle.mjs';
+import { createAisle, advanceAisle, radio, guide, leaveWork, work, pick, report, face, interrupt } from '../game/long-aisle.mjs';
 import { clearAisle, distance, sites } from '../game/aisle-layout.mjs';
 import { flightRecorder } from '../game/playback.mjs';
 import { incident } from '../game/shift.mjs';
@@ -40,6 +40,13 @@ test('no countdown, dispatch, or auto-start when walking past B07; manual travel
   assert.equal(work(s,'coolant','clamp'),false);
   assert.equal(leak.done,false);
   assert.ok(work(s,'coolant','seal'));
+  assert.equal(leak.done,false,'choosing a spare must not seat it');
+  assert.equal(s.phase,'work');
+  assert.ok(work(s,'coolant','seatSeal',.21));
+  const fitting=leak.progress;
+  leaveWork(s);
+  assert.equal(leak.progress,fitting);
+  assert.ok(work(s,'coolant','seatSeal'));
   assert.equal(leak.done,true);
   assert.equal(s.aisle.errors,1);
   assert.equal(s.hero.free,true);
@@ -221,6 +228,10 @@ test('the return bench repeats the player’s pattern after departure; replay ke
   tape.open();
   tape.seek(0);
   assert.deepEqual(tape.sample().state.aisle.patch.notes,[1]);
+  go(s,'far');
+  assert.ok(work(s,'far','mirror'));
+  assert.deepEqual(s.aisle.patch.notes,[3,1]);
+  assert.deepEqual([s.aisle.sound.x,s.aisle.sound.z],[sites.far.x,sites.far.z]);
 });
 
 test('bring the cart reaches the caller from the doorway, including an approach from the other wing',()=>{
@@ -327,6 +338,7 @@ test('B07 uses the same logged pressure in Trace and the needle as the physical 
     assert.match(consult(s,'coolant'),loose?/1\.1 bar|1\.2 bar/:/0\.7 bar/);
     work(s,'coolant','turn',.5);
     assert.ok(work(s,'coolant',loose?'clamp':'seal'));
+    assert.ok(work(s,'coolant','seatSeal'));
   }
 });
 
@@ -431,4 +443,72 @@ test('a distant filter assignment uses the free cart without entering the pedest
   assert.ok(pushed>90);
   assert.equal(s.aisle.cart.owner,null);
   assert.ok(distance(s.aisle.cart,sites.fan.slot)<3.2);
+});
+
+test('the coworker takes the valve key before first pressure loss and a free hand is needed to move the tray',()=>{
+  const s=createAisle();
+  radio(s,'take','coolant');
+  until(s,()=>s.partner.phase==='work');
+  assert.equal(s.aisle.tickets.coolant.progress,0);
+  for(let n=0;n<20;n++)advanceAisle(s,1/60);
+  assert.equal(s.aisle.tickets.coolant.progress,0);
+  until(s,()=>s.aisle.tickets.coolant.done);
+  const c=createAisle('practice','tray');
+  radio(c,'help','tray');
+  until(c,()=>c.partner.active==='tray');
+  assert.equal(c.aisle.tickets.tray.ready,false);
+  until(c,()=>c.aisle.tickets.tray.ready);
+  assert.doesNotMatch(consult(c,'tray'),/Both grips loaded/);
+});
+
+test('manual wheels cannot park on a coworker and prevent future movement',()=>{
+  const s=createAisle('shortest');
+  go(s,'cart');
+  work(s,'cart','push');
+  s.hero.yaw=.8345;
+  s.hero.keys.add('KeyW');
+  for(let i=0;i<90;i++){
+    advanceAisle(s,1/60);
+    assert.ok(distance(s.aisle.cart,position(s.partner))>=.72);
+  }
+});
+
+test('taking over a guided turn has no discontinuity at the axle or the handle',()=>{
+  const s=createAisle('shortest');
+  go(s,'cart');
+  work(s,'cart','push');
+  guide(s,'fan');
+  until(s,()=>Math.abs(s.hero.cartYaw)>1);
+  const before={...s.aisle.cart},from=position(s);
+  interrupt(s);
+  s.hero.keys.add('KeyW');
+  advanceAisle(s,1/60);
+  assert.ok(distance(before,s.aisle.cart)<.1);
+  assert.ok(distance(from,position(s))<.1);
+});
+
+test('the delivery driver clears the handle so the person calling can use the cart',()=>{
+  const s=createAisle('shortest');
+  go(s,'disk');radio(s,'cart');
+  until(s,()=>!s.aisle.crew.task);
+  go(s,'cart');
+  assert.ok(work(s,'cart','push'));
+  assert.equal(s.aisle.cart.owner,'player');
+});
+
+test('taking a failed drive back cancels its return order but not a pending ticket',()=>{
+  const s=createAisle('practice','disk');
+  radio(s,'fetch','disk');
+  go(s,'disk');work(s,'disk','remove');
+  until(s,()=>!s.aisle.crew.task,60);
+  radio(s,'swap','disk');
+  assert.ok(radio(s,'return','disk'));
+  assert.ok(radio(s,'exchange','disk'));
+  work(s,'disk','install');
+  advanceAisle(s,1/60);
+  assert.equal(s.aisle.crew.task,null);
+  assert.deepEqual(s.carrying,['Failed HDD']);
+  assert.equal(s.aisle.tickets.disk.done,false);
+  go(s,'dbd');
+  assert.ok(work(s,'dbd','return:disk'));
 });

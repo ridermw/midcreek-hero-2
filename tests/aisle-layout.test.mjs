@@ -45,3 +45,9 @@ test('the old-bank cut-through is on foot only; wheels must go around',()=>{
   const path=route(front,back,0,[{x:-13.8,z:-.4,r:.72}]);
   assert.ok(path?.length>=3);
 });
+
+test('the waiting tray trolley is solid, with an actual stance on either side and a usable through aisle',()=>{
+  assert.equal(clearAisle(7.2,2.94),false);
+  assert.ok(clearAisle(6.45,2.75)&&clearAisle(7.95,2.75));
+  assert.ok(route({x:3,z:1.7},{x:15,z:1.7},.25));
+});

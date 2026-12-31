@@ -2,7 +2,7 @@ import {
   BoxGeometry, CatmullRomCurve3, Color, Group, InstancedMesh, Matrix4, Mesh,
   MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, TubeGeometry, Vector3,
 } from 'three';
-import { fabricate, stencil } from './fabrication.mjs';
+import { fabricate, painted, stencil } from './fabrication.mjs';
 import { sites } from './aisle-layout.mjs';
 import { partName, sockets, symbols } from './fieldwork.mjs';
 
@@ -98,20 +98,48 @@ function cassette(root,key) {
   f.finish();
   const drawer=new Group();
   root.add(drawer);
-  const face=block(drawer,0,1.16,.14,.498,.15,.11,key==='catch'?yellow:red);
-  block(drawer,-.17,1.155,.205,.063,.087,.026,ink);
-  label(drawer,key==='catch'?'LATCH':partName(key),.051,1.16,.197,.245,.071);
+  const psu=key==='supply';
+  block(drawer,0,1.16,.14,.498,.15,.11,0x77858c);
+  const plate=painted(768,230,(c,w,h)=>{
+    const base=c.createLinearGradient(0,0,0,h);
+    base.addColorStop(0,'#697782');base.addColorStop(.4,'#394b56');base.addColorStop(1,'#16232c');
+    c.fillStyle=base;c.fillRect(0,0,w,h);
+    c.fillStyle='#afc5d01c';
+    for(let i=0;i<h;i+=3)c.fillRect(0,i,w,1);
+    for(let i=0;i<(psu?14:7);i++)for(let j=0;j<28;j++){
+      c.fillStyle='#152027';
+      c.beginPath();c.arc(20+16*j+8*(i%2),14+14*i,5,0,Math.PI*2);c.fill();
+    }
+    c.fillStyle='#dedfd4';c.fillRect(480,33,251,123);
+    c.fillStyle='#10222c';c.font='bold 52px monospace';
+    c.fillText(key==='catch'?'LATCH':partName(key),497,90);
+    for(let n=0;n<50;n++)c.fillRect(496+4*n,105,1+n%3,33);
+    c.fillStyle='#dfede9';c.font='bold 21px monospace';c.fillText(sites[key].id+'   /   '+(psu?'P02':'01'),487,190);
+    if(!psu)c.fillRect(21,139,416,39);
+  });
+  const shell=fabricate(drawer);
+  shell.panel(0,1.16,.196,.495,.148,new MeshStandardMaterial({map:plate,roughness:.44,metalness:.31}));
+  for(const x of [-.231,.23])for(const y of [1.102,1.218])shell.pipe([x,y,.193],[x,y,.202],.007,metal);
+  if(psu){
+    for(const y of [1.112,1.211])shell.pipe([-.18,y,.195],[-.18,y,.252],.009,metal);
+    shell.pipe([-.18,1.112,.252],[-.18,1.211,.252],.011,metal);
+  }else {
+    shell.body(-.113,1.143,.205,.22,.048,.025,ink,shell.matte);
+    shell.box(-.107,1.139,.223,.187,.012,.016,metal,shell.metal);
+  }
+  shell.finish();
   const sleeve=block(root,.13,.904,.174,.26,.106,.19,0xe7dec6);
   const latch=block(root,.183,1.15,.224,.089,.035,.032,metal);
   return (s,t,time)=>{
     drawer.visible=!(t.removed&&!t.installed);
     sleeve.visible=!!t.staged;
     latch.visible=drawer.visible;
-    face.material.color.setHex(t.done||t.service?0x288374:key==='catch'?yellow:red);
+    latch.material.color.setHex(t.done||t.service?0x288374:key==='catch'?yellow:red);
     const loose=key==='catch'&&!t.done&&!t.step;
     drawer.position.z=loose?.071+(s.reduced?0:.008*Math.sin(time*41)):t.step&&!t.done?.04:0;
-    latch.position.z=.224+drawer.position.z;
-    latch.rotation.z=loose?.69:0;
+    latch.position.y=1.099;
+    latch.position.z=.21+drawer.position.z;
+    latch.rotation.z=loose?.43:0;
   };
 }
 
@@ -133,12 +161,15 @@ function tray(root) {
   for(let n=0;n<6;n++){
     rim.body(-.297+n*.118,1.252,0,.102,.063,.345,0x2b4a54);
     rim.box(-.297+n*.118,1.14,.22,.087,.034,.015,n===4?yellow:ink);
+    for(let i=0;i<9;i++)rim.box(-.297+n*.118,1.286,-.121+.03*i,.082,.008,.013,metal,rim.metal);
+    rim.pipe([-.297+n*.118,1.088,.21],[-.297+n*.118,1.088,.22],.009,n===4?yellow:mint,rim.light);
   }
   for(const sign of [-1,1]){
     for(const x of [.321,.541])rim.pipe([sign*x,1.078,.003],[sign*x,1.078,.142],.016,metal);
     rim.pipe([sign*.321,1.078,.142],[sign*.541,1.078,.142],.022,yellow,rim.matte);
   }
   rim.finish();
+  label(load,'G08    /    SLIDE   ↓',0,1.089,.222,.255,.046);
   return (s,t)=>{
     load.position.z=.168+.38*t.progress;
     load.position.y=t.braced?.012:-.004;
@@ -179,6 +210,12 @@ function parcel(parent,part) {
   f.body(0,0,0,.204,.124,.23,failed?0xae4734:0xdcd0ac,f.matte);
   f.body(0,.059,0,.208,.032,.235,failed?0xc76642:0xf0e4c4,f.matte);
   f.box(0,.021,0,.038,.116,.242,failed?yellow:0x218e82);
+  for(const k of [-1,1]){
+    f.box(k*.089,.014,0,.009,.13,.239,failed?0x833227:0x9d855e);
+    f.box(k*.089,.083,0,.013,.009,.235,failed?0x7a392b:0xb39a75);
+  }
+  f.box(-.046,.079,.03,.064,.006,.117,0xe3e0d4);
+  for(let i=0;i<10;i++)f.box(-.046,.083,.061-.006*i,.053,.003,.002+i%3*.001,ink);
   f.finish();
   label(root,part.split(' ').at(-1),0,.003,.124,.128,.059);
   return (s,t)=>{
@@ -211,6 +248,10 @@ function parcel(parent,part) {
 
 function receiver(parent) {
   const unit=mount(parent,sites.bench);
+  const reply=mount(parent,sites.far);
+  block(reply,0,1.34,.095,.53,.242,.083,ink);
+  label(reply,'F34   /   R1',0,1.407,.138,.394,.065);
+  const terminals=colours.map((c,i)=>block(reply,(i-1.5)*.111,1.298,.146,.079,.057,.062,c,true));
   block(unit,0,1.135,-.26,.738,.158,.353,ink);
   label(unit,'R1   /   FIELD REC',0,1.15,-.076,.563,.074);
   const keys=colours.map((c,i)=>block(unit,(i-1.5)*.144,1.221,-.217,.119,.042,.15,c,true));
@@ -218,16 +259,32 @@ function receiver(parent) {
   const lamps=new InstancedMesh(partGeometry,new MeshBasicMaterial({toneMapped:false}),48);
   lamps.frustumCulled=false;
   parent.add(lamps);
+  const rail=fabricate(parent);
+  const {x:x0,z:z0}=sites.bench,{x:x1,z:z1}=sites.far;
+  const railZ=t=>z0+.88+(z1-z0+.17)*t;
+  rail.pipe([x0,3.1,railZ(0)],[x1,3.1,railZ(1)],.041,ink);
+  for(let i=0;i<=8;i++){
+    const x=x0+(x1-x0)*i/8,z=railZ(i/8);
+    rail.pipe([x,3.1,z],[x,5.4,z],.017,metal);
+  }
+  rail.finish();
+  let last;
   return s=>{
     const p=s.aisle.patch;
     lamps.visible=!!p?.playing&&!s.hero.command;
-    for(let i=0;i<keys.length;i++)keys[i].scale.y=p?.note===i?.014:.042;
+    rail.metal.visible=!s.hero.command;
+    if(last===p?.struck)return;
+    last=p?.struck;
+    for(let i=0;i<keys.length;i++){
+      keys[i].scale.y=p?.note===i?.014:.042;
+      terminals[i].material.color.setHex(colours[i]).multiplyScalar(p?.note===i?2:.42);
+    }
     if(!lamps.visible)return;
     for(let i=0;i<48;i++){
       const note=p.notes[(p.beat+p.notes.length-1-i%p.notes.length)%p.notes.length];
-      const t=i/47;
+      const t=p.source==='far'?1-i/47:i/47;
       lamps.setColorAt(i,tint.setHex(colours[note]).multiplyScalar(.4+.6*(i%4===0)));
-      matrix.makeScale(.21,.064,.079).setPosition(-17+34*t,2.94+.165*note,-15.23+16.6*t);
+      matrix.makeScale(.28,.064,.09).setPosition(x0+(x1-x0)*t,3.054,railZ(t));
       lamps.setMatrixAt(i,matrix);
     }
     lamps.instanceMatrix.needsUpdate=lamps.instanceColor.needsUpdate=true;
@@ -237,17 +294,25 @@ function receiver(parent) {
 export function createFixtures(parent) {
   const update=Object.entries({catch:cassette,cable:panel,disk:cassette,supply:cassette,fan,tray}).map(([key,make])=>{
     const root=mount(parent,sites[key]),animate=make(root,key);
+    block(root,0,1.699,.068,.53,.161,.08,ink);
     const lamp=block(root,0,1.746,.102,.46,.031,.042,yellow,true);
-    const restored=label(root,'RESOLVED',0,1.657,.113,.477,.082,'#186451','#ddfff3');
+    const restored=label(root,'RESOLVED',0,1.667,.111,.447,.066,'#186451','#ddfff3');
+    const pending=label(root,sites[key].id+'   /   '+({disk:'HDD',supply:'PSU',tray:'DUAL',catch:'CATCH',fan:'AIR',cable:'LINK'})[key],0,1.667,.111,.447,.066);
     return (s,time)=>{
       const t=s.aisle.tickets[key];
-      root.visible=!!t;
+      root.visible=!!t||key==='tray';
+      if(!t&&key==='tray'){
+        animate(s,{progress:0});
+        restored.visible=false;pending.visible=true;
+        lamp.material.color.setHex(0x364448);
+      }
       if(!t)return;
       animate(s,t,time);
       const live=t.service||t.done;
       lamp.material.color.setHex(live?mint:t.part?red:yellow);
       lamp.scale.x=live?.46:s.scan?.53:.27+.06*Math.sin(time*3);
       restored.visible=!!live;
+      pending.visible=!live;
     };
   });
   for(const key of ['disk','supply'])for(const failed of [false,true]){

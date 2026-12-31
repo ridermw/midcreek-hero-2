@@ -2,13 +2,39 @@
 
 [Play in the browser](https://ridermw.github.io/midcreek-hero-2/) or run `npm ci` and `npm run dev` from the repository root. Open the printed `/midcreek-hero-2/` URL. Vite resolves the modules and worker; serving the source folder with a plain file server will not do that. For a single file, run `npm run build:offline` and open `dist/Cel-Shift.html` directly.
 
-## First call
+## The Long Aisle
+
+You start as Jo with Max nearby. Nothing counts down in **Explore**. Go wherever you like. In the menu, choose the technician for a new shift; the other person becomes your coworker. **Resume** keeps the live shift. Choosing **Explore**, **Practice** or **The Shortest Shift** starts fresh.
+
+Click the canvas once to look around. That click never walks or uses a tool. Walk to the hissing B07 coupling. The red wheel turns under your hand, and the needle and spray follow it. Drag right to turn, or use separate taps. Release, look around, or leave the rack; the valve doesn't unwind. With the flow stopped, compare collar play with **0.5 mm**: above the limit means a loose clamp, otherwise look inside the seal. Choose the part, then seat it with a downward drag or tap. There is no timing window. These are fictional fixtures, not maintenance instructions.
+
+| Action | Long Aisle controls |
+| --- | --- |
+| Move | `WASD`, up/down or the thumb pad. Shift for brisk travel; the menu also has a Brisk walk switch. Moving cancels an assisted approach, not completed work. |
+| Look | Captured mouse, drag, left/right, `Q` down and `E` up. Adjust sensitivity and invert Y in the menu. Escape releases the mouse before backing out. Click again to recapture. Choose **Drag look** to decline capture. |
+| Camera | Wheel, `+`/`−` or the two touch buttons move the camera in/out. `H` swaps Visor with the previous boom distance. A wall only shortens the available distance. Browser zoom remains available. |
+| Work | Click while captured, tap a displayed verb, press its number, or `Space` for the first one. Select a loose lead and then its matching number **and symbol** at A12; no button needs to stay held. A wrong socket leaves the lead loose. |
+| Instruments | `T` toggles Trace, `L` the lamp. `R` faces the pin or nearby work. Trace never costs a mark in the Long Aisle. |
+| Travel | `M` opens the map. Select a destination to pin the service side. **Walk there** or `G` follows a walkable route. With a cart, use **Guide cart**, then walk from the parking spot. `O` is overhead Command: click the floor to walk, pan with WASD or drag, zoom with the wheel, `R` centers, `Esc` returns. |
+| Partner | `V` or **Radio** opens the orders. `Y` delegates, `C` checks, `K` brings the cart, `N` asks for help, `P` shows one step, `J` takes work back, `F` reports status. Pin a call to send the other technician there without following. Moving with an open radio does not change the displayed assignment. **With me**, **Cancel order**, **Bring a spare**, exchanges and returns are on the radio. |
+| Cart | Approach its handle. `Space` or **Take cart** takes it; **Park cart** or `Space` brakes. Either person can push the one cart. The narrow break in A and D near the west end is for people, not wheels. |
+| Pause | **Menu** or Escape after leaving the active control. Local storage is optional. Mute from the speaker; separate effects and workshop music levels are in the menu. Captions work without audio. Local radio speech is optional only on browsers offering a local English voice. |
+
+**Practice** starts at the selected symptom. The radio offers a hint, demonstration or takeover. After a demonstration, try the next step or repeat the demonstrated step on eligible fixtures. At G08 one person braces and the other slides. Choose **I'll support** on the radio to swap roles before joining. Parts rest on the trolley shelf while your hands are occupied. Stepping away leaves the tray on its guides. Come back to continue. At B05, act only at the remote EXIT panel.
+
+**The Shortest Shift** starts with the entire work board. Walk out with WASD or close it, choose your own order, and revisit the map as often as you like. The yellow latch needs catching and seating; the cable panel needs four links. For the two red calls, take an HDD and PSU from Storage. Carry two items or load up to four on the cart. If both hands are full, stage a matching spare before removing the failure. In either order, seat the new part and send the failed HDD to DBD or the failed PSU to green recycling. Service can come back before the ticket closes. A wrong return leaves the part in your hand. Ask the other person to fetch, swap nearby and take returns.
+
+Finishing wins. The recap compares both technicians' travel with one feasible route, **not** the shortest possible solution. At most 112%, 130% and 150% of par earn +3, +2 and +1 respectively. Elapsed time is informational. Use **Trails** for the two paths or **Replay deal** for identical starting conditions. The record is separate from the original energy and calibration records.
+
+## Original shifts
+
+Choose **Classic Practice** or **Energy Challenge** in the menu, or launch `?legacy` to use the original control scheme below. `?guided` starts the original assisted travel mode. `F` is Floor here, not crew status. `C` and `V` keep their scenario functions. In Echo and Heat hunt, `T` controls the acoustic and infrared views.
 
 Turn on the speaker for sound. Choose Jo or Max, select **Dispatch** and **On foot**, then walk to B07. Press `R` to face the objective and `Space` to work when close. Close the valve before fitting the seal. Watch the pressure needle drop and the last of the water hit the tiles. Try the same repair with **Visor** (`H`) and **Manual tools** enabled in the pause menu.
 
 The four Practice calls cover cooling, airflow, power and remote suppression. Fire routes use the outer aisle to reach the exit console, not the burning rack. Practice has unlimited retries. **New shift** replaces the current run; **Resume** does not.
 
-## Controls
+### Original controls
 
 | Action | Controls |
 | --- | --- |
@@ -33,7 +59,7 @@ For a mouse-only approach, select **Dispatch → On foot**, click the technician
 
 Each call earns one mark for correct choices without Trace assistance, plus one for calibrating both steps. Any setpoint puts the Challenge result in **Setpoints**, separate from **Timed**. Local records are optional; a blocked storage API does not prevent play.
 
-**Challenge** gives you 32 energy and two cart charges for six shuffled calls. Walking costs 2 for a light kit and 6 for a heavy one. A cart ride costs 3, a correct tool 1 and a mistake 2. Only the last correct step can spend the final unit. Save cart rides for heavy kits.
+**Energy Challenge** gives you 32 energy and two cart charges for six shuffled calls. Walking costs 2 for a light kit and 6 for a heavy one. A cart ride costs 3, a correct tool 1 and a mistake 2. Only the last correct step can spend the final unit. Save cart rides for heavy kits. If a route or another mistake risks exhausting the reserve, **Borrow** covers the shortfall before commitment. A run using relief never writes to the ranked records.
 
 Read the measurements, not the button positions. After isolation, collar play over 0.5 mm indicates a loose clamp; otherwise replace the seal. A filter drop over 100 Pa calls for a new filter; otherwise clear the vent. Use the feed with voltage. For setpoints, match the logged pressure or live supply, set the inlet 4 degrees below cutoff, and use zero for an isolated bus.
 
@@ -65,8 +91,16 @@ WebGL2 draws the 3D hall. The [illustrated Canvas version](https://ridermw.githu
 
 ## Renderer notes
 
-`shift.mjs`, `grid.mjs`, `drill.mjs`, `storm.mjs` and `thermal.mjs` own the gameplay rules. `main.mjs` handles input and coordinates the renderers. `stage.mjs` assembles original procedural geometry and materials; `world.mjs` draws the illustrated fallback. `audio.mjs` synthesizes the game mix. No reference photography or external sound libraries are loaded at runtime.
+`aisle-layout.mjs` supplies addresses, collision boxes, light rails, service positions and routes to both actors. `long-aisle.mjs`, `fieldwork.mjs` and `field-route.mjs` manage the shared shift, transaction rules and reference deal. `field-controls.mjs` and `main.mjs` coordinate input. The original `shift.mjs`, `grid.mjs`, `drill.mjs`, `storm.mjs` and `thermal.mjs` rules remain separate. `stage.mjs` assembles the shared 3D scene; `world.mjs` draws the illustrated fallback. The Long Aisle requires WebGL2; the original illustrated game remains playable without it.
+
+### Sources and reproduction
+
+The district, storage, fixture and marker art is original procedural work in `district*.mjs` and `field-fixtures.mjs`, using the existing Cel Shift fabrication, return faces, materials and local concept references. No concept or facility photographs are shipped. `rig.mjs` uses phase-fit movement derived from Quaternius Universal Animation Library (CC0 1.0, [source](https://quaternius.com/packs/universalanimationlibrary.html)), via the owner's `bevy-concept-world/assets/characters/quaternius/UAL1_Standard.glb`. The technician GLBs from `dc-technician-godot/assets/` were studied, not bundled. Run `node scripts/measure-motion.mjs` for the rig, add `--field` for integrated contacts, or pass local GLB filenames for clip diagnostics.
+
+`audio.mjs` and `workshop/sound.mjs` combine synthesized machinery with licensed original MidCreek workshop audio. See [recording sources, omitted tracks and rebuild](workshop/SOURCES.txt), [manifest](workshop/provenance.json), and **Workshop credits** in the game. The two synchronized layers are not `game_ok`. No microphone, external audio server or network speech service is needed.
+
+`node scripts/measure-aisle.mjs` prints the connected area on a common 5 cm raster. Pass an existing output directory for scaled SVG maps. The original gross figure reconstructs a wall envelope from the standing limits plus 40 cm on each edge, not the decorative floor plane. The conservative new ratio excludes the storage room.
 
 The lighting combines a baked diffuse probe volume and per-row floor visibility with real-time shadows, local light sources and planar reflections. Floating-point framebuffer support enables the additional screen-space and volume passes. Run `npm run bake:light` when changing the shared light layout or bake geometry, and commit both regenerated files (`game/hall-light.bin` and `game/floor-light.bin`). The committed data is sufficient for ordinary builds. Run `npm test` for the simulation and renderer checks.
 
-After building offline, run `NODE_PATH="$HOME/.cache/game-lab/node_modules" CHROME_CHANNEL=chrome node --test tests/repair.browser.mjs` for the desktop Command, held-touch and motion preference regressions. The tests use game-lab's Playwright installation. Omit `CHROME_CHANNEL` to use Playwright's Chromium.
+After building offline, run `NODE_PATH="$HOME/.cache/game-lab/node_modules" CHROME_CHANNEL=chrome node --test tests/*.browser.mjs` for direct control, touch, camera, legacy repair and native audio regressions. The tests use game-lab's Playwright installation. Omit `CHROME_CHANNEL` to use Playwright's Chromium.

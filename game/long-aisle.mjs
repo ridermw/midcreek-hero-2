@@ -40,7 +40,8 @@ export function createAisle(mode='explore',lesson='coolant',jo=true,loose=false)
   s.partner.aisle={tickets};
   s.aisle={mode,lesson,loose,tickets,time:0,serial:0,errors:0,message:'',speaker:'',until:0,
     cart:{...cartHome,yaw:0,owner:null,items:[]},crew:{task:null,idle:0,next:4},
-    selected:mode==='practice'?lesson:null,focus:null,walk:null,help:0,pickups:[],
+    selected:mode==='practice'?lesson:mode==='shortest'?Object.keys(tickets)[0]:null,
+    focus:null,walk:null,help:0,pickups:[],
     trails:[trail(s),trail(s.partner)],par:mode==='shortest'?referenceDeal().metres:null};
   s.hero.yaw=pointAt(start,first);
   s.hero.pitch=-.13;
@@ -62,7 +63,7 @@ export function focus(s,remote=false) {
   if(s.active&&inReach(s,s.active))return s.active;
   const here=position(s);
   let best=Infinity,result=null;
-  for(const key of [...Object.keys(a.tickets),'cart','stock','dbd','green','bench']){
+  for(const key of [...Object.keys(a.tickets),'cart','stock','dbd','green','bench','far']){
     const target=key==='cart'?a.cart:sites[key];
     if(remote&&(!a.tickets[key]||a.tickets[key].done))continue;
     const d=distance(here,target);
@@ -190,7 +191,7 @@ function touch(s,who,key,action,amount) {
   if(key!=='tray')t.owner=who;
   if(floorTask(key)){
     pose(p,t);
-    if(t.step)p.phase='repair';
+    if(t.step&&!t.fitting)p.phase='repair';
   }else updateGrip(p,t,who);
   return true;
 }
@@ -201,8 +202,8 @@ export function work(s,key,action,amount) {
   if(s.active&&s.active!==key)leaveWork(s);
   if(!action)action=choices(s,key)[0]?.[0];
   if(action==='help')return radio(s,'help','tray');
-  if(key==='bench')return playBench(s,action);
   if(s.hero.pushing&&key!=='cart')return false;
+  if(key==='bench'||key==='far')return playBench(s,key,action);
   if(action==='repeat'&&a.mode==='practice'){
     const t=a.tickets[key];
     if(!t?.demo||t.done||t.owner==='partner')return false;
@@ -298,7 +299,14 @@ function release(s) {
   const a=s.aisle,p=s.partner;
   leaveWork(s,'partner');
   stopHero(p);
-  if(p.hero.pushing)driveCart(s,'partner','park');
+  if(p.hero.pushing){
+    driveCart(s,'partner','park');
+    const handle=station(s,'cart');
+    for(const offset of [Math.PI/2,-Math.PI/2,Math.PI]){
+      const angle=a.cart.yaw+offset;
+      if(send(s,'partner',{x:handle.x+1.15*Math.sin(angle),z:handle.z+1.15*Math.cos(angle)}))break;
+    }
+  }
   for(const t of Object.values(a.tickets))if(t.owner==='partner')t.owner=null;
   a.crew.task=null;
   a.crew.next=a.time+10;
@@ -333,6 +341,11 @@ export function radio(s,order,key=s.aisle.selected??focus(s,true),role='guide') 
     if(!transfer(s,give?'player':'partner',part,swap?recipient.carrying[0]:null)){
       tell(s,'Come within reach to swap parts.');
       return false;
+    }
+    if(task?.order==='return'&&!p.carrying.includes(partName(task.key,true))||
+        task?.order==='fetch'&&!p.carrying.includes(partName(task.key))){
+      release(s);
+      tell(s,'You have the part. Standing down.');
     }
     const from=position(sender),to=position(recipient);
     const grip=[(from.x+to.x)/2,1.16,(from.z+to.z)/2];
@@ -373,7 +386,7 @@ export function radio(s,order,key=s.aisle.selected??focus(s,true),role='guide') 
   if(order==='cart'&&a.cart.owner)return false;
   if(s.active===key)leaveWork(s);
   if(order==='show'&&a.mode==='practice'&&!ticket.part)
-    ticket.demo={step:ticket.step,progress:ticket.progress,links:ticket.links,end:-1};
+    ticket.demo={step:ticket.step,progress:ticket.progress,links:ticket.links,end:-1,fitting:ticket.fitting};
   if(ticket&&!['with','cart','check','fetch'].includes(order))ticket.owner='partner';
   stopHero(p);
   c.task={order,key:order==='cart'?'cart':key,phase:'planning',timer:0,blocked:0};
@@ -472,13 +485,17 @@ function readyTray(s,t,task,dt) {
   const p=s.partner;
   if(!approachCrew(s,task,station(s,'tray','partner'),'supporting',dt))return;
   orient(p,sites.tray,dt);
-  if(!t.ready){
-    t.ready=true;
+  if(p.active!=='tray'){
     p.active='tray';
     if(p.carrying.length){p.stowed=p.carrying;p.carrying=[]}
+  }
+  task.timer+=dt;
+  updateGrip(p,t,'partner',Math.min(1,task.timer/.32));
+  if(!t.ready){
+    if(task.timer<.42)return;
+    t.ready=true;
     tell(s,t.role==='guide'?'I have this side. Guide the tray.':'Brace your side and I can pull.');
   }
-  updateGrip(p,t,'partner');
   if(!inReach(s,'tray')){t.braced=false;return}
   if(t.role==='guide'){
     if(!t.braced)operate(s,'partner','tray','brace');
@@ -581,18 +598,21 @@ function partnerStep(s,dt) {
   if(dest===key){
     p.active=key;
     if(floorTask(key)){
-      if(key!=='coolant'||t.step)t.progress=Math.min(1,task.timer/1.47);
+      if(key!=='coolant')t.progress=Math.min(1,task.timer/1.47);
       pose(p,t);
     }else updateGrip(p,t,'partner',Math.min(1,task.timer*4));
   }
-  const turn=action==='turn',delay=turn?0:floorTask(key)?1.47:key==='cable'?.48:.63;
+  // Take the knee and close the glove before applying any torque. Once
+  // loaded, the same shaft position advances regardless of render rate.
+  const turn=action==='turn',fitting=action==='seatSeal';
+  const delay=turn?.89:fitting?.17:key==='coolant'?.41:floorTask(key)?1.47:key==='cable'?.48:.63;
   if(task.timer<delay)return;
   const step=t.step;
-  if(!touch(s,'partner',dest,action,turn?dt*.48:undefined)){
+  if(!touch(s,'partner',dest,action,turn?dt*.48:fitting?dt*.74:undefined)){
     task.timer=0;
     return;
   }
-  if(turn&&step===t.step)return;
+  if(turn&&step===t.step||fitting&&!t.done)return;
   task.timer=0;
   if(!t.done&&t.step!==step)t.progress=0;
   if(order==='show'&&dest===key&&!t.done&&(key!=='cable'||t.end<0)){
@@ -668,17 +688,25 @@ function strike(s,note) {
   const a=s.aisle;
   a.patch.note=note;
   a.patch.struck=a.time;
-  soundAt(s,['return','pickup','remove','install'][note],sites.bench);
+  soundAt(s,['return','pickup','remove','install'][note],sites[a.patch.source]);
 }
 
-function playBench(s,action) {
+function playBench(s,key,action) {
   const a=s.aisle;
-  a.patch??={notes:[],playing:false,beat:0};
+  a.patch??={notes:[],playing:false,beat:0,source:key};
   const p=a.patch;
+  p.source=key;
   if(action==='loop'&&p.notes.length){
     p.playing=!p.playing;
     p.next=a.time;p.beat=0;
-    say(s,p.playing?'R1 · The bank is answering. Look up.':'R1 · Loop parked.');
+    say(s,p.playing?'The bank is answering. Look up.':'Loop parked.');
+  }else if(action==='mirror'&&p.notes.length){
+    p.notes.reverse();
+    p.beat=1;
+    p.next=a.time+60/96/2;
+    p.playing=true;
+    strike(s,p.notes[0]);
+    say(s,`${sites[key].id} · Returning the pattern in reverse.`);
   }else if(action==='erase'){
     p.playing=false;p.notes=[];p.beat=0;
   }else if(/^note:[0-3]$/.test(action)){
@@ -686,6 +714,6 @@ function playBench(s,action) {
     if(p.notes.length>=16)p.notes.shift();
     p.notes.push(n);
     strike(s,n);
-  }else say(s,'R1 · Tap 1–4 to build a loop, then look up.');
+  }else say(s,`${sites[key].id} · Tap 1–4 to build a loop, then look up.`);
   return true;
 }

@@ -30,7 +30,7 @@ export function fieldControls({current,scene,active,start,pause,clear,redraw,zoo
   const locked=()=>document.pointerLockElement===hall;
   let denied=false,drag=null,grip=null,pending=false,mapScale=1,mapStamp,nextMap=0,lastActions='';
   let keyAt=null,aimKey=null,moved=false,lastPin,nextGuide=0,waypoint,recorded,shift;
-  let releasing=false;
+  let releasing=false,radioKey;
   let spoken=0,voices=[];
   const speech=window.speechSynthesis;
   const refreshVoices=()=>{
@@ -141,6 +141,7 @@ export function fieldControls({current,scene,active,start,pause,clear,redraw,zoo
     if(!comms.hidden)return close();
     close();unlock();
     const s=current(),key=target(),t=s.aisle.tickets[key];
+    radioKey=key??null;
     text('channel',`${name(s.partner)} · ${address(key)??'Crew channel'}`);
     const options=[['take',`Send ${name(s.partner)}`],['check','Check it'],['cart','Bring the cart'],['with','With me'],
       ['help','Need a hand'],['show','Show me'],['status','Where are you?'],['handback','I’ll take it'],
@@ -162,7 +163,10 @@ export function fieldControls({current,scene,active,start,pause,clear,redraw,zoo
     if(order==='hint'){
       if(!key)return;
       if(++a.help===1)say(s,`${address(key)} · ${sites[key].label}. ${consult(s,key)}`);
-      else if(a.help===2){s.scan=true;say(s,`Trace · ${consult(s,key)}`)}
+      else if(a.help===2){
+        s.scan=true;
+        say(s,key==='coolant'?'Trace · Above 0.5 mm, the collar moves. Otherwise check the seal.':`Trace · ${consult(s,key)}`);
+      }
       else radio(s,'show',key);
     }else if(order==='support')radio(s,'help','tray','support');
     else if(order==='again')start('practice',a.lesson,a.loose);
@@ -203,7 +207,12 @@ export function fieldControls({current,scene,active,start,pause,clear,redraw,zoo
     const s=current(),a=s.aisle;
     if(s.hero.command)return [['back','Follow']];
     if(a.walk)return [['stop','Stop walking']];
-    if(keyAt==='bench')return a.patch?[['note:0','1'],['note:1','2'],['note:2','3'],['note:3','4'],['loop',a.patch.playing?'Stop':'Loop'],['erase','Clear']]:[['listen','Listen']];
+    if(keyAt==='bench'||keyAt==='far'){
+      if(!a.patch)return [['listen','Listen']];
+      const notes=[['note:0','1'],['note:1','2'],['note:2','3'],['note:3','4']];
+      if(a.patch.notes.length)notes.push(['loop',a.patch.playing?'Stop':'Loop'],['mirror','Reverse'],['erase','Clear']);
+      return notes;
+    }
     if(keyAt){
       const t=a.tickets[keyAt];
       if(t?.owner==='partner'&&keyAt!=='tray')return [['handback','Take over']];
@@ -260,7 +269,7 @@ export function fieldControls({current,scene,active,start,pause,clear,redraw,zoo
     }
   }
   function beginGrip(id,e) {
-    if(!['turn','slide'].includes(id))return false;
+    if(!['turn','slide','seatSeal'].includes(id))return false;
     grip={id:e.pointerId,x:e.clientX,y:e.clientY,key:keyAt,action:id,step:current().aisle.tickets[keyAt].step,distance:0,peak:0};
     return true;
   }
@@ -339,8 +348,9 @@ export function fieldControls({current,scene,active,start,pause,clear,redraw,zoo
       return;
     }
     if(!atlas.hidden){
-      if(e.code==='KeyM'){e.preventDefault();close()}
-      return;
+      if(e.code==='KeyM'){e.preventDefault();return close()}
+      if(!['KeyW','KeyA','KeyS','KeyD'].includes(e.code))return;
+      close();
     }
     if(!comms.hidden&&e.code==='KeyV'){e.preventDefault();close();return}
     if(e.code==='Space'&&e.target.closest?.('button, input, select')&&e.target.matches(':focus-visible'))return;
@@ -385,7 +395,7 @@ export function fieldControls({current,scene,active,start,pause,clear,redraw,zoo
   workkeys.onpointercancel=()=>{grip=null};
   workkeys.onclick=e=>{
     const id=e.target.dataset.work;
-    if(e.detail&&['turn','slide'].includes(id))return;
+    if(e.detail&&['turn','slide','seatSeal'].includes(id))return;
     perform(keyAt,id);
   };
   function sizeMap(delta){
@@ -405,7 +415,7 @@ export function fieldControls({current,scene,active,start,pause,clear,redraw,zoo
   el('checkHere').onclick=()=>{close();listen();issue('check',current().aisle.selected)};
   el('ordersLive').onclick=e=>{
     const order=e.target.dataset.say;
-    if(order){close();issue(order)}
+    if(order){close();listen();issue(order,radioKey)}
   };
   el('comms').onclick=openRadio;
   for(const id of ['take','closer','further'])el(id).onclick=()=>command(id);
@@ -477,10 +487,10 @@ export function fieldControls({current,scene,active,start,pause,clear,redraw,zoo
       keyAt?`${address(keyAt)} · ${ticket?.done?'Resolved':keyAt==='cart'?'Field cart':sites[keyAt].label}`:
       s.scan&&aimKey?`Trace · ${address(aimKey)}`:recap?'Shift complete':
       pin?`${address(pin)} · ${pin==='cart'?'Field cart':sites[pin].label}`:
-      a.time<9&&!moved?`Explore as ${name(s)}`:'';
+      a.time<9&&!moved?`${title} as ${name(s)}`:'';
     let info=h.command?'WASD pans · O to return':a.walk?'Moving · WASD takes over':
       keyAt==='cart'?`Cart ${a.cart.items.length}/4 · ${a.cart.items.join(' + ')||'Tools stowed'}`:
-      keyAt==='bench'&&a.patch?`R1 · ${a.patch.notes.map(i=>i+1).join(' ')||'Listen'}`:
+      (keyAt==='bench'||keyAt==='far')&&a.patch?`${a.patch.notes.map(i=>i+1).join(' ')||'Listen'}`:
       keyAt?consult(s,keyAt):s.scan&&aimKey?consult(s,aimKey):recap?`${recap.total.toFixed(1)} m combined · +${recap.bonus} routing`:
       pin?'R face · G walk · Y delegate':a.time<9&&!moved?coarse.matches?'Pad to walk · Drag to look · Radio for help':
       locked()?'Mouse captured · Click to interact · Y to delegate':

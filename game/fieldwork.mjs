@@ -13,7 +13,7 @@ export const name=p=>p.ponytail?'Jo':'Max';
 export const actor=(s,who)=>who==='partner'?s.partner:s;
 const bin=key=>key==='disk'?'dbd':'green';
 const faults={
-  coolant:['2.8 bar · 14 L/min','Flow stopped · Play 0.2 mm / limit 0.5 mm. A worn seal.','0 L/min · New seal seated.'],
+  coolant:['2.8 bar · 14 L/min','Flow stopped · Play 0.2 mm / limit 0.5 mm.','0 L/min · New seal seated.'],
   thermal:['32 Pa / 100 Pa · Inlet obstructed','Inlet clear · Rotor 0 RPM','Air restored · Rotor 1,800 RPM.'],
   power:['A 0 V · B 480 V · Bus 0 V','Bus 480 V · Link down','Link 1 Gb/s · Feed B online.'],
   fire:['B05 alarm · Use the remote EXIT panel','Zone clear · Bus 0 V','B05 clear · Remote interlock confirmed.'],
@@ -51,7 +51,7 @@ export function station(s,key,who='player') {
   const p=sites[key].slot;
   if(key==='tray'){
     const guide=(a.tickets.tray.role==='guide')===(who==='player');
-    return {x:p.x+(guide?-.49:.49),z:p.z};
+    return {x:guide?p.x:2*sites.tray.x-p.x,z:p.z};
   }
   return p;
 }
@@ -70,7 +70,10 @@ export function consult(s,key) {
   if(!t)return sites[key]?.label??'';
   if(t.part) {
     if(t.done)return `${t.part} online · Return accepted.`;
-    if(t.service)return `Service restored · Take failed ${t.part} to ${sites[bin(key)].id}.`;
+    if(t.service){
+      const holder=s.partner.carrying.includes(partName(key,true))?name(s.partner)+' has':s.aisle.cart.items.includes(partName(key,true))?'Cart holds':'Return';
+      return `Service restored · ${holder} failed ${t.part} → ${sites[bin(key)].id}.`;
+    }
     if(!t.removed)return `Red · Remove failed ${t.part}.`;
     return t.staged?`${t.part} staged · Seat the spare.`:`Slot empty · Needs ${t.part} from Storage.`;
   }
@@ -82,9 +85,10 @@ export function consult(s,key) {
     const bar=s.signals[0][0].target*(1-t.progress)**2;
     return `${bar.toFixed(1)} bar · ${measuredFlow(bar)} L/min`;
   }
+  if(key==='coolant'&&t.fitting&&!t.done)return `${t.fitting==='seal'?'Seal':'Clamp'} on the key · Press down to seat.`;
   if(key==='coolant'&&s.alternate[0]&&t.step)
-    return t.done?'0 L/min · Clamp secure.':'Flow stopped · Play 2.4 mm / limit 0.5 mm. Loose collar.';
-  if(key==='tray'&&!t.done)return t.ready?(t.braced?'Both grips loaded.':'Partner ready · Take your end.'):'Two grips · Call for a hand.';
+    return t.done?'0 L/min · Clamp secure.':'Flow stopped · Play 2.4 mm / limit 0.5 mm.';
+  if(key==='tray'&&!t.done)return t.ready?(t.braced&&s.active==='tray'?'Both grips loaded.':'Partner ready · Take your end.'):'Two grips · Call for a hand.';
   return faults[key]?.[t.done?2:t.step]??'';
 }
 
@@ -108,6 +112,7 @@ export function choices(s,key,who='player') {
     return out;
   }
   if(!t||t.done)return [];
+  if(key==='coolant'&&t.fitting)return [['seatSeal',t.fitting==='seal'?'Seat sleeve':'Seat clamp']];
   if(t.part){
     if(t.service)return [];
     const out=[];
@@ -132,6 +137,7 @@ export function choices(s,key,who='player') {
 
 export function answer(s,key) {
   const t=s.aisle.tickets[key];
+  if(t.fitting)return 'seatSeal';
   if(key==='coolant'&&t.step&&s.alternate[0])return 'clamp';
   if(key==='cable'&&t.end>=0)return 'socket:'+t.end;
   return choices(s,key,'partner')[0]?.[0];
@@ -195,7 +201,7 @@ function logistics(s,who,key,action) {
     if(bag.length>=hands)return reject(s,t,'Both hands full. Load the cart or free a slot.');
     t.stock=false;
     bag.push(t.part);
-    a.pickups.push({item,who,metres:p.distance/60});
+    a.pickups.push({item,who,metres:p.distance/60,free:hands-bag.length});
     soundAt(s,'pickup',sites.stock);
     say(s,`${t.part} in hand · ${bag.length}/${hands} slots.`);
   } else if(key==='stock'&&verb==='put'&&bag.includes(t.part)){
@@ -248,7 +254,7 @@ function replace(s,t,who,action) {
 
 // The same contact transaction serves fingers, keyboard steps and autonomous
 // hands. No timer resolves a job; every edge rechecks range and ownership.
-export function operate(s,who,key,action,amount=.25) {
+export function operate(s,who,key,action,amount=action==='seatSeal'?1:.25) {
   const a=s.aisle,t=a.tickets[key];
   if(!inReach(s,key,who)||!action||t?.done)return false;
   if(!t)return logistics(s,who,key,action);
@@ -274,14 +280,27 @@ export function operate(s,who,key,action,amount=.25) {
       if(t.progress>=1-1e-6)resolve(s,t,who);
     } else return false;
   } else {
-    if(action!==answer(s,key))return reject(s,t,`No change. ${consult(s,key)}`,true);
+    if(action!==answer(s,key)){
+      if(key==='coolant'&&t.step&&!t.fitting){
+        t.rejectedAt=a.time;
+        soundAt(s,'remove',sites.coolant);
+        return reject(s,t,s.alternate[0]?'No change. The collar still rocks above its limit.':'No change. The collar holds; a drop forms inside the joint.',true);
+      }
+      return reject(s,t,`No change. ${consult(s,key)}`,true);
+    }
     if(key==='coolant'&&!t.step){
       t.progress=Math.min(1,t.progress+Math.max(0,amount));
       if(t.progress>=1-1e-6){t.step=1;t.progress=0}
+    } else if(key==='coolant'&&!t.fitting){
+      t.fitting=action;
+      t.progress=.23;
+    } else if(key==='coolant'){
+      t.progress=Math.min(1,t.progress+Math.max(0,amount));
+      if(t.progress>=1-1e-6)resolve(s,t,who);
     } else if(t.step)resolve(s,t,who);
     else t.step=1;
   }
   if(!t.done)say(s,consult(s,key));
-  soundAt(s,action==='turn'||action.startsWith('end:')?'pickup':'install',sites[key]);
+  soundAt(s,action==='turn'?'remove':action.startsWith('end:')?'pickup':'install',sites[key]);
   return true;
 }

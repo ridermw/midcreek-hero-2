@@ -91,6 +91,9 @@ rackSite('disk','A02','Drive replacement');
 rackSite('supply','C09','Supply replacement',-1);
 rackSite('fan','C08','Hunting fan');
 rackSite('tray','G08','Instrument tray',-1);
+const trolley=sites.tray;
+trolley.slot.x=round(trolley.x-.74);
+obstacle('trolley',trolley.x-.33,trolley.x+.33,trolley.z-.9,trolley.z-.05,1.29);
 point('stock','STOCK','Spares',-.5,7,0,-1.36);
 point('dbd','DBD','Drive returns',-5.7,5.8,0,-4.84);
 point('green','REC','Recycling',-5.7,8.5,0,-4.84);
@@ -126,7 +129,7 @@ export function hitBox(a,b,box,r=0) {
 }
 
 export function sight(a,b) {
-  return !boxes.some(box=>hitBox(a,b,box)<1&&!(
+  return !boxes.some(box=>!(b.key==='tray'&&box.kind==='trolley')&&hitBox(a,b,box)<1&&!(
     b.x>=box.x0&&b.x<=box.x1&&b.z>=box.z0&&b.z<=box.z1&&
     (b.side>0&&a.z>box.z1||b.side<0&&a.z<box.z0)));
 }

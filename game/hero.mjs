@@ -173,8 +173,15 @@ function plant(state,job,tick) {
   return goal.distance*t;
 }
 
-function canRoll(state,job,u,v) {
-  if(state.aisle)return clearAisle(u,v,.25)&&fireClearance(u,v,state,job)>=.25;
+function canRoll(state,job,u,v,other) {
+  if(state.aisle){
+    if(other){
+      const [x,z]=other,h=state.hero;
+      const gap=hypot(u-x,v-z);
+      if(gap<.75&&gap<hypot(h.cartX-x,h.cartZ-z))return false;
+    }
+    return clearAisle(u,v,.25)&&fireClearance(u,v,state,job)>=.25;
+  }
   return v>.88&&clearHall(u,v,.09)&&fireClearance(u,v,state,job)>=.12;
 }
 
@@ -186,7 +193,10 @@ function canMove(state,job,x,z,other,fromX=state.player/units,fromZ=state.lane/u
     const gap=hypot(x-u,z-v);
     if(gap<crewGap&&gap<hypot(fromX-u,fromZ-v))return false;
   }
-  if(!h.pushing&&hypot(x-h.cartX,z-h.cartZ)<.72)return false;
+  if(!h.pushing){
+    const gap=hypot(x-h.cartX,z-h.cartZ);
+    if(gap<.72&&(!state.aisle||gap<=hypot(fromX-h.cartX,fromZ-h.cartZ)))return false;
+  }
   // A fire can start beside us between calls. Allow retreat, not re-entry.
   const gap=fireClearance(x,z,state,job);
   return gap>=0||gap>=fireClearance(fromX,fromZ,state,job);
@@ -309,7 +319,7 @@ function advance(state,job,tick,other) {
   // can pin a technician between the curved trolley and a fresh cordon.
   if(!h.pushing)glance(h,dx,dz,tick,.72);
   const free=(u,v,cartU,cartV)=>canMove(state,job,x+u*tick,z+v*tick,other)&&
-    (!h.pushing||canRoll(state,job,h.cartX+cartU*tick,h.cartZ+cartV*tick));
+    (!h.pushing||canRoll(state,job,h.cartX+cartU*tick,h.cartZ+cartV*tick,other));
   if(!free(h.vx,h.vz,wx,wz)) {
     if(!free(h.vx,0,wx,0))h.vx=h.cartVx=0;
     if(!free(h.vx,h.vz,h.cartVx,wz))h.vz=h.cartVz=0;

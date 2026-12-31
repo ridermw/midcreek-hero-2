@@ -59,6 +59,7 @@ test('lock denial, inaccessible storage and reduced motion leave stepped work pl
   for(let i=0;i<4;i++)await p.click('[data-work=turn]');
   await p.click('[data-work=clamp]');
   await p.click('[data-work=seal]');
+  await p.click('[data-work=seatSeal]');
   await p.waitForFunction(()=>document.querySelector('#caption').textContent.includes('Resolved'));
   await p.keyboard.press('o');
   await p.waitForSelector('#command[aria-pressed=true]');
@@ -102,4 +103,36 @@ test('the second aimed click can approach B07; a partial drag, pause and regrip 
   await p.click('#resume');
   assert.equal(await p.innerText('#reading'),reading);
   assert.equal(await p.evaluate(()=>!!document.pointerLockElement),false);
+});
+
+test('moving away with the radio open does not redirect a call to a different pin',async t=>{
+  const p=await launch(t);
+  await p.click('#menu');await p.click('#shortest');
+  assert.equal(await p.isVisible('#atlas'),true);
+  assert.equal(await p.locator('[data-dest]').count()>=6,true);
+  await p.click('[data-dest=catch]');await p.click('#walkHere');
+  await p.waitForSelector('[data-work=release]');
+  await p.keyboard.press('m');await p.click('[data-dest=supply]');await p.click('#closeMap');
+  await p.click('#comms');
+  assert.match(await p.innerText('#channel'),/G01/);
+  await p.keyboard.down('s');await p.waitForTimeout(1400);await p.keyboard.up('s');
+  await p.click('[data-say=take]');
+  await p.waitForFunction(()=>document.querySelector('#caption').innerText.includes('I have it.'));
+  assert.match(await p.innerText('#caption'),/G01/);
+});
+
+test('the brief can be walked out of; observation during a replay cannot change live inventory',async t=>{
+  const p=await launch(t);
+  await p.click('#menu');await p.click('#shortest');
+  await p.waitForSelector('#atlas',{timeout:2000});
+  await p.keyboard.down('d');await p.waitForTimeout(300);await p.keyboard.up('d');
+  assert.ok(!await p.isVisible('#atlas'));
+  await p.keyboard.press('m');await p.click('[data-dest=stock]');await p.click('#walkHere');
+  await p.click('[data-work="get:disk"]');
+  await p.click('#menu');await p.click('#reviewLast');await p.click('#play');
+  await p.waitForTimeout(310);
+  await p.keyboard.press('c');
+  await p.click('#back');
+  assert.match(await p.innerText('#manifest'),/HDD/);
+  assert.equal(await p.locator('[data-work="get:disk"]').count(),0);
 });

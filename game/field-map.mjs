@@ -26,8 +26,9 @@ export function workList(s) {
     const t=s.aisle.tickets[key],site=sites[key];
     const label=key==='cart'?'Field cart':`${site.id} · ${site.label}`;
     const need=t?.part??(key==='tray'?'Two people':key==='cable'?'4 links':key==='fan'?'Rising':'Local');
+    const urgency=key==='fan'?'Rising':t?.part?'Offline':key==='cable'?'Link down':'Stable';
     const status=t?.done?'Resolved':t?.service?'Return pending':t?.owner==='partner'?name(s.partner):
-      t?`${need} · ${site.side===1?'South':'North'}`:site?.zone??'Park / transfer';
+      t?`${key==='fan'?'Filter check':need} · ${site.side===1?'South':'North'} · ${urgency}`:site?.zone??'Park / transfer';
     return {key,label,status,style:t?.done?'solved':t?.part?'return':key==='catch'?'basic':''};
   });
 }
