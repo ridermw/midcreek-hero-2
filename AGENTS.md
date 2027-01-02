@@ -45,7 +45,7 @@ Every asset, whether found, generated or built by hand, must:
 
 - have its source recorded in the repository, plus the license and any required credit if it is someone else's work
 - match the Cel Shift art style
-- pass the `game-lab` frame-time limits in active play at 1280×720: median 16.7 ms or less, 95th percentile 25 ms or less
+- pass the `sim-lab` frame-time limits in active play at 1280×720: median 16.7 ms or less, 95th percentile 25 ms or less
 - work in the offline build, with the change in `dist/Cel-Shift.html` size from `main` reported in the PR for the owner to judge
 - win a side-by-side comparison against what it replaces, or against the game without it if it is new
 
@@ -59,7 +59,7 @@ Every asset, whether found, generated or built by hand, must:
 - `npm run build` — production build.
 - `npm run build:offline` — standalone HTML; run last.
 
-Use the `game-lab` skill when available for reproducible capture, comparison, measurement and packaging.
+Use the `sim-lab` skill when available for reproducible capture, comparison, measurement and packaging.
 
 Use additional tools, skills and independent agents wherever they materially improve the outcome.
 

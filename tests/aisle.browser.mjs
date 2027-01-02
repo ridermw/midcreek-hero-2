@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const {chromium}=createRequire(import.meta.url)(process.env.GAME_LAB_PLAYWRIGHT_PATH||'playwright-core');
+const {chromium}=createRequire(import.meta.url)(process.env.SIM_LAB_PLAYWRIGHT_PATH||'playwright-core');
 async function launch(t,options={},init) {
   const browser=await chromium.launch({channel:process.env.CHROME_CHANNEL||undefined});
   const page=await browser.newPage({viewport:{width:1280,height:720},...options});
