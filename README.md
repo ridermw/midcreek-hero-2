@@ -88,14 +88,22 @@ on `main`. Run the policy tests with `node --test .github/scripts/copilot-verdic
 
 ## GitHub Pages
 
-To publish the regular site, run **Publish GitHub Pages from gh-pages**
-(`.github/workflows/pages-release.yml`) by hand. Pushes do not publish.
+After a merge to `main`, **Validate Cel Shift** automatically publishes the
+production game to [GitHub Pages](https://ridermw.github.io/midcreek-hero-2/).
+It captures the production build before creating the separate offline file
+and deploys only after validation succeeds. Pull requests and preview builds
+do not trigger this deployment. Automatic and manual releases share a queue
+so a late validation cannot displace a waiting release. When its turn comes,
+an automatic release skips deployment if `main` has moved.
 
-1. Run `npm run build` and commit the resulting `dist/index.html` and `dist/assets/` at the root of `gh-pages`. Include the worker and 3D scene chunks, not the opt-in shootout.
-2. Open **Actions**, select **Publish GitHub Pages from gh-pages**, and select
-   **Run workflow**.
+Check the **deploy** job in [Validate Cel Shift](https://github.com/ridermw/midcreek-hero-2/actions/workflows/validate.yml).
+It compares the live `index.html` with the build's SHA-256 digest. This checks
+the release, not gameplay. Refresh an existing tab to pick up the new version.
 
-The workflow stops without deploying if `gh-pages` has no `index.html`.
+**Manual recovery:** Automatic releases do not update the `gh-pages` branch.
+To restore a known snapshot, check its `index.html` and `assets/` first,
+then run **Publish GitHub Pages from gh-pages** (`.github/workflows/pages-release.yml`).
+This replaces the live game until the next deployment.
 
 To publish the experimental shootout instead, the repository owner can run
 **Publish Cel Shift preview to Pages** (`.github/workflows/pages.yml`) with
