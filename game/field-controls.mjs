@@ -383,6 +383,10 @@ export function fieldControls({current,scene,active,start,pause,clear,redraw,zoo
     else look(e.movementX,e.movementY,.00265);
   });
   const workkeys=el('workkeys');
+  // A grip can replace its button on pointerup. Don't click the new button underneath.
+  workkeys.addEventListener('touchstart',e=>{
+    if(grip)e.preventDefault();
+  },{passive:false});
   workkeys.onpointerdown=e=>{
     if(e.button===0&&beginGrip(e.target.dataset.work,e)){e.preventDefault();workkeys.setPointerCapture(e.pointerId)}
   };

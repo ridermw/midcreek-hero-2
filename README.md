@@ -10,6 +10,33 @@ The shift menu also retains the original timed Practice and Energy Challenge, He
 
 These are in-game captures. Top: the original illustrated hall and the new 3D dispatch view. Bottom: working the valve in Visor and keeping the hall online during a storm.
 
+## Cloud build and playthrough
+
+The full build, asset bake, mobile touch playthrough and downloadable offline build run in GitHub Actions on a clean Linux runner. No local laptop, GUI editor, physical phone or hardware GPU is required. The source scene, reference artwork, light-bake script and generated light data are in this repository. CI regenerates the light data and verifies it matches the committed files.
+
+The reproducible CLI sequence is:
+
+```sh
+npm ci
+npm run bake:light
+git diff --exit-code -- game/hall-light.bin game/floor-light.bin
+npm test
+node --test .github/scripts/copilot-verdict.test.mjs
+npm run build:preview
+npm run build
+npm run build:offline
+npx playwright install --with-deps chromium
+npm run test:browser
+```
+
+`npm run test:browser` serves the production build at `/midcreek-hero-2/` and uses only touch taps in Chromium at 390×844 portrait and 844×390 landscape. WebGL2 runs start in Explore, enter Long Aisle Practice, walk to B07 from the map, turn the valve and seat the seal. Both WebGL2 and illustrated `?classic` Canvas then complete all four Classic Practice calls, win, retry and start fresh. Portrait takes the foot route; landscape starts by cart. The offline portrait run repeats the WebGL2 sequence from `file://` with networking disabled.
+
+CI uses pinned Playwright. For sim-lab, `SIM_LAB_PLAYWRIGHT_PATH` can point to its Playwright Core module and `CHROME_CHANNEL` selects an installed browser channel. Screenshots and metrics are written to `artifacts/captures/`. SwiftShader and emulated touch are not hardware, WebKit or live Pages evidence. JavaScript transfer sizes apply only to HTTP runs.
+
+**Validate Cel Shift** uploads `cel-shift-offline` and `cel-shift-mobile-captures` for seven days. The owner can dispatch it with `enable_preview` checked to run full validation and produce the separate renderer-preview artifact. Only successful validation on a push to `main` can trigger automatic Pages deployment.
+
+## Local development
+
 ```sh
 npm ci
 npm run dev

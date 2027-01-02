@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   test:
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name != 'workflow_dispatch' || (github.actor == github.repository_owner && inputs.enable_preview)
     runs-on: ubuntu-latest
     outputs:
       site_sha256: ${{ steps.site.outputs.sha256 }}
@@ -28,6 +28,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run bake:light
+      - run: git diff --exit-code -- game/hall-light.bin game/floor-light.bin
       - run: npm test
       - run: node --test .github/scripts/copilot-verdict.test.mjs
       - run: npm run build:preview
@@ -46,6 +48,15 @@ jobs:
         with:
           path: dist/
       - run: npm run build:offline
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cel-shift-mobile-captures
+          path: artifacts/captures/
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: cel-shift-offline

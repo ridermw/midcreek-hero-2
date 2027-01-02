@@ -10,6 +10,7 @@
     "build:offline": "node scripts/offline.mjs",
     "build:preview": "VITE_ENABLE_SHOOTOUT=true vite build",
     "preview": "vite preview --host 0.0.0.0",
+    "test:browser": "node scripts/playthrough.mjs",
     "test": "node --test"
   },
   "dependencies": {
@@ -18,6 +19,7 @@
   },
   "devDependencies": {
     "esbuild": "0.25.12",
+    "playwright": "1.66.1",
     "vite": "6.4.6"
   }
 }
