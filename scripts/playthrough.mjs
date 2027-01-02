@@ -1,41 +1,17 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { preview } from "vite";
 import { faults } from "../game/shift.mjs";
 
 const { chromium } = createRequire(import.meta.url)(process.env.SIM_LAB_PLAYWRIGHT_PATH || "playwright");
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const captureDir = path.resolve(root, process.env.CELSHIFT_CAPTURE_DIR ?? "artifacts/captures");
 const port = Number(process.env.CELSHIFT_PORT ?? 4173);
+assert.ok(Number.isInteger(port) && port > 0 && port <= 65535, "Invalid CELSHIFT_PORT");
 const baseUrl = `http://127.0.0.1:${port}/midcreek-hero-2/`;
-const preview = spawn(process.execPath, [
-  path.join(root, "node_modules/vite/bin/vite.js"),
-  "preview",
-  "--host",
-  "127.0.0.1",
-  "--port",
-  String(port),
-  "--strictPort",
-], { cwd: root, stdio: "inherit" });
-
-async function waitForPreview() {
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    if (preview.exitCode !== null) throw new Error(`Vite preview exited with ${preview.exitCode}`);
-    try {
-      const response = await fetch(baseUrl);
-      if (response.ok) return;
-    } catch (error) {
-      if (!["ECONNREFUSED", "ECONNRESET"].includes(error.cause?.code)) throw error;
-    }
-    await delay(250);
-  }
-  throw new Error(`Vite preview did not start at ${baseUrl}`);
-}
 
 async function tap(page, selector) {
   const control = page.locator(selector);
@@ -186,10 +162,12 @@ async function testBuild(browser, target) {
 
 let browser;
 const runs = [];
+const server = await preview({
+  preview: { host: "127.0.0.1", port, strictPort: true },
+});
 
 try {
   await mkdir(captureDir, { recursive: true });
-  await waitForPreview();
   browser = await chromium.launch({
     channel: process.env.CHROME_CHANNEL || undefined,
     headless: true,
@@ -240,6 +218,5 @@ try {
   }
   throw error;
 } finally {
-  await browser?.close();
-  preview.kill("SIGTERM");
+  await Promise.all([browser?.close(), server.close()]);
 }
