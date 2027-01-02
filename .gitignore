@@ -3,4 +3,5 @@ dist/
 playwright-report/
 test-results/
 .game-lab/
+.sim-lab/
 .DS_Store

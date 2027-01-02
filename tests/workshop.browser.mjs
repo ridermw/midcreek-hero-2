@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createServer } from 'vite';
 
-const {chromium}=createRequire(import.meta.url)(process.env.GAME_LAB_PLAYWRIGHT_PATH||'playwright-core');
+const {chromium}=createRequire(import.meta.url)(process.env.SIM_LAB_PLAYWRIGHT_PATH||'playwright-core');
 
 test('native Web Audio: one transport, independent levels and no duplicate or stale handling',async t=>{
   const server=await createServer({appType:'custom',logLevel:'error',

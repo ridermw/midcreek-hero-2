@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-const {chromium}=createRequire(import.meta.url)(process.env.GAME_LAB_PLAYWRIGHT_PATH||'playwright-core');
+const {chromium}=createRequire(import.meta.url)(process.env.SIM_LAB_PLAYWRIGHT_PATH||'playwright-core');
 
 async function game(t,options) {
   const browser=await chromium.launch({channel:process.env.CHROME_CHANNEL||undefined});
