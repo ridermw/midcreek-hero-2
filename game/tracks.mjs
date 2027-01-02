@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { seeded } from './fabrication.mjs';
+import { pickup } from './spill.mjs';
 
 const { abs, atan2, hypot, max, min, sin } = Math;
 const { smoothstep } = T.MathUtils;
@@ -93,25 +94,10 @@ function pool(parent, tyre) {
   return { stamp, show };
 }
 
-// The three lobes of the coolant film in incidents.mjs. The fitted seal
-// stops the flow but leaves a smaller, still transferable patch.
-function spill(item, x, z, fixed) {
-  if (item.type !== 'coolant') return 0;
-  x -= item.bay*.8+.285;
-  z -= .715;
-  const bank = min(hypot(.75*x, z), hypot(.66*(x+.45), z-.02)+.2, hypot(.85*(x-.5), z-.08)+.21);
-  return fixed ? .84*(1-smoothstep(bank, .29, .47)) : 1-smoothstep(bank, .41, .57);
-}
-
-function pickup(state, job, x, z) {
-  let wet = spill(job, x, z, state.phase === 'clear' || state.phase === 'done');
-  for (const past of state.history ?? []) wet = max(wet, spill(past, x, z, true));
-  return wet;
-}
-
 export function createTracks(parent) {
   const soles = pool(parent, false), tread = pool(parent, true);
-  const parts = name => parent.getObjectsByProperty('name', name).map(node => ({ node, x:0, z:0 }));
+  const parts = name => (parent.getObjectByName(name==='Boot'?'Technician':'Field cart')??parent)
+    .getObjectsByProperty('name', name).map(node => ({ node, x:0, z:0 }));
   const inverse = new T.Matrix4(), matrix = new T.Matrix4();
   const heel = new T.Vector3(), toe = new T.Vector3(), hub = new T.Vector3();
   let boots, wheels, shift, lastTime;
@@ -136,7 +122,7 @@ export function createTracks(parent) {
     lastTime = time;
     if (state.reduced || state.frozen || dt <= 0 || state.station != null || state.inspect != null) return;
 
-    const walking = state.phase === 'walk';
+    const walking = state.hero?.free ? state.speed>.015 : state.phase === 'walk';
     parent.updateWorldMatrix(true, false);
     inverse.copy(parent.matrixWorld).invert();
     state.wet = 0;
@@ -165,10 +151,14 @@ export function createTracks(parent) {
       state.wet = max(state.wet, foot.wet);
     }
 
+    const h=state.hero;
+    const speed=h?.pushing ? hypot(h.cartVx,h.cartVz) : 0;
+    const moving=h ? h.free&&!state.patrol&&speed>.018 : walking&&state.route==='cart'&&!state.collecting;
+    const pressure=h&&moving ? min(1.1,.7*speed+.6*hypot((h.vx??0)-h.cartVx,(h.vz??0)-h.cartVz)) : 1;
     for (const wheel of wheels) {
       hub.setFromMatrixPosition(locate(wheel.node));
       const grounded = abs(hub.y-.057) < .012;
-      const rolling = grounded && walking && state.route === 'cart' && !state.collecting;
+      const rolling = grounded && moving;
       const dx = hub.x-wheel.x, dz = hub.z-wheel.z;
       const distance = hypot(dx, dz);
       if (!rolling || !wheel.rolling || distance > .6) {
@@ -185,7 +175,7 @@ export function createTracks(parent) {
         const x = wheel.x+sx/2, z = wheel.z+sz/2;
         const water=pickup(state,job,x,z);
         wheel.wet = max(wheel.wet,water);
-        if(water>.04)disturb?.(x,z,.39*water);
+        if(water>.04)disturb?.(x,z,.39*water*pressure);
         for (const foot of boots) if (foot.down && foot.wet) {
           const gap = hypot(x-foot.x, z-foot.z);
           wheel.wet = max(wheel.wet, .76*foot.wet*(1-smoothstep(gap, .22, .56)));
@@ -198,6 +188,8 @@ export function createTracks(parent) {
     }
   }
   function update(state,job,time,dt,disturb) {
+    if(wheels&&(state.replaying||state.frozen||state.station!=null||state.inspect!=null))
+      for(const wheel of wheels)wheel.rolling=false;
     if(!state.replaying)advance(state,job,time,dt,disturb);
     soles.show(state,time);
     tread.show(state,time);

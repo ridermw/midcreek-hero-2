@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createShift, incident, respond, arrive, readings, advancePlant, trace, survey, calibration, calibrate, routes } from '../game/shift.mjs';
+import { createShift, incident, respond, arrive, readings, advancePlant, trace, survey, calibration, calibrate, routes, reservePlan, relief } from '../game/shift.mjs';
 
 function challengeCall(type,alternate=false) {
   const state=createShift(true,true,()=>alternate ? .99 : 0);
@@ -13,6 +13,26 @@ function startRepair(state) {
   respond(state,'foot');
   arrive(state);
 }
+
+test('the dispatch forecast accounts for future heavy kits before a light cart trip commits the last charge',()=>{
+  const state=createShift(true,true,()=>.99);
+  state.jobs=[['fire',-2],['power',1],['thermal',0]];
+  state.energy=17;
+  state.cartCharges=1;
+  respond(state,'dispatch');
+  assert.equal(reservePlan(state).minimum,17);
+  assert.equal(reservePlan(state,'foot').margin,0);
+  assert.equal(reservePlan(state,'cart').margin,-4);
+  assert.equal(state.energy,17);
+  respond(state,'foot');
+  assert.equal(reservePlan(state).minimum,15);
+  arrive(state);
+  respond(state,incident(state).solution);
+  assert.equal(reservePlan(state).margin,0);
+  arrive(state);
+  respond(state,incident(state).choices.find(c=>c!==incident(state).solution));
+  assert.equal(reservePlan(state).margin,-2);
+});
 
 test('a fire cordon prevents collecting the cart in front of the affected bay without spending a charge',()=>{
   const draws=[.99,.99,.25,.99,.99];
@@ -183,6 +203,14 @@ test('a wrong tool costs one mistake, leaves the rack active and allows recovery
   assert.equal(state.step,1);
 });
 
+test('the same damaged union passes more coolant at a higher measured pressure',()=>{
+  const low=incident(challengeCall('coolant',false)).sample;
+  const high=incident(challengeCall('coolant',true)).sample;
+  assert.match(low.caption,/2\.3 bar.*13 L\/min/);
+  assert.match(high.caption,/4\.6 bar.*18 L\/min/);
+  assert.match(incident(createShift()).sample.caption,/2\.8 bar.*14 L\/min/);
+});
+
 test('a sampled pressure persists across isolation; untimed credit follows the entire run',()=>{
   const signals=new Set();
   for(const n of [.12,.36,.61,.87]) {
@@ -289,6 +317,35 @@ function* shuffleDraws(n) {
     for(let i=0;i<n;i++) yield [(i+.5)/n,...rest];
   }
 }
+
+test('reserve loans keep every order recoverable on foot after repeated mistakes without padding a fresh run',()=>{
+  const orders=new Set();
+  for(const draws of shuffleDraws(6)){
+    const s=createShift(true,true,()=>draws.shift()??.5);
+    const order=s.jobs.map(([type])=>type).join('/');
+    if(orders.has(order))continue;
+    orders.add(order);
+    assert.equal(relief(s),false);
+    for(let i=0;i<6;i++){
+      respond(s,'dispatch');
+      if(reservePlan(s,'foot').margin<0)assert.ok(relief(s));
+      respond(s,'foot');
+      arrive(s);
+      const job=incident(s);
+      if(reservePlan(s).margin<2)assert.ok(relief(s));
+      respond(s,job.choices.find(c=>c!==job.solution));
+      for(let n=0;n<2;n++){
+        respond(s,incident(s).solution);
+        arrive(s);
+      }
+      respond(s,'next');
+    }
+    assert.equal(s.phase,'done');
+    assert.ok(s.borrowed>0);
+    assert.equal(s.errors,6);
+  }
+  assert.equal(orders.size,180);
+});
 
 for(const calibrated of [false,true]) test(`saving the cart for heavy kits wins all 180 orders ${calibrated?'with':'without'} precision marks`,()=>{
   const orders=new Set();

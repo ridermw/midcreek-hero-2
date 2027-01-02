@@ -2,7 +2,9 @@
 
 [Play Cel Shift](https://ridermw.github.io/midcreek-hero-2/) · [Field guide](game/README.md) · [Illustrated version](https://ridermw.github.io/midcreek-hero-2/?classic)
 
-Dispatch Jo or Max through a data hall, walk the aisles or switch to the technician's helmet camera. Repair four systems in Practice, budget two cart charges across six Challenge calls, or hunt for a hidden fault with an infrared probe. The shift menu also includes Black start, Grid drill and Storm watch.
+**The Long Aisle** opens in Explore. Click to look, walk past B07 or give your coworker the job with `Y`. Roll the wheel into the technician's Visor. Open `M` for the service faces, stockroom and cart. In **The Shortest Shift**, work in parallel, combine returns, and meet at the shared tray. The six calls can be finished in any order.
+
+The shift menu also retains the original timed Practice and Energy Challenge, Heat hunt, Echo, Cascade, Relay, Black start, Grid drill and Storm watch. Use `?legacy` for the original 3D launch or `?classic` for the illustrated game.
 
 ![The B07 coolant call before and after the 3D rebuild, followed by the live helmet camera and Storm watch](artwork/after-hours.webp)
 
@@ -17,7 +19,9 @@ The reproducible CLI sequence is:
 ```sh
 npm ci
 npm run bake:light
+git diff --exit-code -- game/hall-light.bin game/floor-light.bin
 npm test
+node --test .github/scripts/copilot-verdict.test.mjs
 npm run build:preview
 npm run build
 npm run build:offline
@@ -25,9 +29,13 @@ npx playwright install --with-deps chromium
 npm run test:browser
 ```
 
-`npm run test:browser` serves the production-path build and plays all four Practice calls using touch taps in Chromium at 390×844 portrait and 844×390 landscape. It tests the WebGL2 hall under SwiftShader software rendering and the illustrated `?classic` Canvas variant, follows both foot and cart routes, repairs the systems, wins, retries and starts a fresh shift. It also opens the single-file offline build and completes a touch-only run. CI captures each variant and records browser, renderer, startup, JavaScript transfer, viewport and touch-mode details under `artifacts/captures/`. Captures distinguish SwiftShader/emulated touch from real hardware; WebKit, physical-device and live Pages checks remain separate evidence.
+`npm run test:browser` serves the production build at `/midcreek-hero-2/` and uses only touch taps in Chromium at 390×844 portrait and 844×390 landscape. WebGL2 runs start in Explore, enter Long Aisle Practice, walk to B07 from the map, turn the valve and seat the seal. Both WebGL2 and illustrated `?classic` Canvas then complete all four Classic Practice calls, win, retry and start fresh. Portrait takes the foot route; landscape starts by cart. The offline portrait run repeats the WebGL2 sequence from `file://` with networking disabled.
 
-The **Validate Cel Shift** workflow uploads the offline HTML as the playable `cel-shift-offline` artifact and uploads browser captures separately, each retained for seven days. The repository owner can also dispatch it with `enable_preview` checked to run the same full cloud validation on a selected branch and produce the separate renderer-preview artifact. The manual owner-gated Pages workflow remains an opt-in publish path; CI validation does not deploy or change Pages settings.
+CI uses pinned Playwright. For sim-lab, `SIM_LAB_PLAYWRIGHT_PATH` can point to its Playwright Core module and `CHROME_CHANNEL` selects an installed browser channel. Screenshots and metrics are written to `artifacts/captures/`. SwiftShader and emulated touch are not hardware, WebKit or live Pages evidence. JavaScript transfer sizes apply only to HTTP runs.
+
+**Validate Cel Shift** uploads `cel-shift-offline` and `cel-shift-mobile-captures` for seven days. The owner can dispatch it with `enable_preview` checked to run full validation and produce the separate renderer-preview artifact. Only successful validation on a push to `main` can trigger automatic Pages deployment.
+
+## Local development
 
 ```sh
 npm ci
@@ -79,31 +87,50 @@ not bundle the PNG files.
 
 ## Contributing to `main`
 
-The `Protect main` ruleset blocks direct pushes, force pushes, and deletion of
-`main`. Nobody can bypass it. To merge a change:
+The `Protect main` ruleset requires pull requests and blocks force pushes and
+deletion of `main`. To merge a change:
 
 1. Open a pull request into `main`.
 2. Wait for Copilot. GitHub requests a Copilot review after each push.
-3. Wait for the required `copilot-verdict` status to pass. It passes only when
-   the latest Copilot review of the current head commit is a formal approval or
-   an "Approval recommended" overview. A new push resets it.
+3. Wait for `copilot-verdict`. Only the latest Copilot review of the exact head
+   commit counts. An approval, "Approval recommended", or an explicit "No open
+   issues" or "No new issues" verdict passes. A new push needs a new review.
 4. Resolve all review conversations and update the branch if it is behind `main`.
 5. Merge with **Squash and merge**. This is the only enabled merge method.
 
-The **Copilot verdict** workflow sets this status. It runs from `main` after each
-push and every 5 minutes for all open PRs. To recheck at once, open **Actions**,
-select **Copilot verdict**, and select **Run workflow**.
+A blue "Needs a closer look" or "Requires a closer look" review passes only
+with an explicit clean summary. Open findings, requests for changes, dismissed
+reviews and unrecognized verdicts still block. Human comments do not override
+the check. The workflow links each clean advisory in a separate follow-up
+issue. Closing the issue is respected. Issue filing failures do not block a PR.
+The workflow retries on later runs, including for recently closed PRs.
+
+**Copilot review events** watches for the head review for up to ten minutes
+after a PR opens or changes. It has read-only access and never checks out code.
+**Copilot verdict** runs from `main` when that watch starts and finishes, and
+reads the current reviews for every open PR. A five-minute schedule catches
+late, edited or dismissed reviews; GitHub can delay scheduled runs.
+To refresh manually, select **Actions → Copilot verdict → Run workflow**
+on `main`. Run the policy tests with `node --test .github/scripts/copilot-verdict.test.mjs`.
 
 ## GitHub Pages
 
-To publish the regular site, run **Publish GitHub Pages from gh-pages**
-(`.github/workflows/pages-release.yml`) by hand. Pushes do not publish.
+After a merge to `main`, **Validate Cel Shift** automatically publishes the
+production game to [GitHub Pages](https://ridermw.github.io/midcreek-hero-2/).
+It captures the production build before creating the separate offline file
+and deploys only after validation succeeds. Pull requests and preview builds
+do not trigger this deployment. Automatic and manual releases share a queue
+so a late validation cannot displace a waiting release. When its turn comes,
+an automatic release skips deployment if `main` has moved.
 
-1. Run `npm run build` and commit the resulting `dist/index.html` and `dist/assets/` at the root of `gh-pages`. Include the worker and 3D scene chunks, not the opt-in shootout.
-2. Open **Actions**, select **Publish GitHub Pages from gh-pages**, and select
-   **Run workflow**.
+Check the **deploy** job in [Validate Cel Shift](https://github.com/ridermw/midcreek-hero-2/actions/workflows/validate.yml).
+It compares the live `index.html` with the build's SHA-256 digest. This checks
+the release, not gameplay. Refresh an existing tab to pick up the new version.
 
-The workflow stops without deploying if `gh-pages` has no `index.html`.
+**Manual recovery:** Automatic releases do not update the `gh-pages` branch.
+To restore a known snapshot, check its `index.html` and `assets/` first,
+then run **Publish GitHub Pages from gh-pages** (`.github/workflows/pages-release.yml`).
+This replaces the live game until the next deployment.
 
 To publish the experimental shootout instead, the repository owner can run
 **Publish Cel Shift preview to Pages** (`.github/workflows/pages.yml`) with

@@ -1,4 +1,15 @@
-import { CylinderGeometry, DoubleSide, Mesh, ShaderMaterial, Vector2 } from 'three';
+import { CylinderGeometry, DoubleSide, InstancedMesh, ShaderMaterial, Vector2 } from 'three';
+import { nominalFlow } from './instruments.mjs';
+import { fittingHeight, tubeRange } from './lighting-layout.mjs';
+
+// Q = A v. Convert the metered flow to m³/s before solving the section
+// of the falling stream. The capsule sweep and surface use the same core.
+const volume=nominalFlow/(60000*Math.PI);
+const horizontal=Math.hypot(.35,1.7);
+export function streamRadius(fraction,age) {
+  const speed=Math.hypot(horizontal*fraction,.44*fraction-9.81*age);
+  return Math.sqrt(volume*fraction/Math.max(.08,speed));
+}
 
 // Fifty 1/120 s sections cover the longest flight from the coupling.
 // Pressure at *launch* controls each parcel, including the tail that falls
@@ -60,7 +71,7 @@ export function createFlow() {
 const shape=`
   uniform float head[${count}],clock;
   varying vec3 site,n;
-  varying float age,fraction;
+  varying float age,fraction,spray;
   vec3 path(int i) {
     float t=float(i)/${hz}.;
     float travel=t*head[i];
@@ -73,65 +84,81 @@ const shape=`
     vec3 tangent=normalize(path(min(${count-1},i+1))-path(max(0,i-1)));
     vec3 across=normalize(cross(tangent,vec3(.98,0.,.2)));
     vec3 normalDir=position.x*across+position.z*cross(across,tangent);
-    float speed=length(vec2(1.736*fraction,.44*fraction-9.81*age));
-    // Q = A v. Constriction and the moving surface waves are independent
-    // of the segment count and the display frame rate.
+    float speed=length(vec2(${horizontal}*fraction,.44*fraction-9.81*age));
     float phase=clock-age;
-    float wave=sin(98.*phase+2.*normalDir.x)+.54*cos(161.*phase+normalDir.y);
-    float radius=.012*sqrt(1.79*fraction/max(.08,speed))*(1.+(.05+.29*age)*wave);
+    float wave=sin(98.*phase+2.*normalDir.x)+.54*cos(161.*phase+normalDir.y+sin(45.*phase));
+    float neck=smoothstep(.05,.34,age);
+    float radius=sqrt(${volume}*fraction/max(.08,speed))*(1.+(.059+.26*neck)*wave);
+    // The outer sleeve is entrained air. The inner stream still carries
+    // the metered volume and shares the collision solver's cross-section.
+    spray=float(gl_InstanceID);
+    radius*=1.+spray*(.32+1.54*neck+.19*wave);
     site=(modelMatrix*vec4(path(i)+radius*normalDir,1.)).xyz;
-    n=normalDir+tangent*(.14+.26*age)*wave;
+    n=normalDir+tangent*(.11+.27*neck)*wave;
     gl_Position=projectionMatrix*viewMatrix*vec4(site,1.);
   }
 `;
 
 const liquid=`
-  uniform sampler2D sceneColor,solid;
+  uniform sampler2D sceneColor,solid,field,tubes;
+  uniform float stopAge,clock;
   uniform vec2 pixel;
   uniform bool composite;
   varying vec3 site,n;
-  varying float age,fraction;
+  varying float age,fraction,spray;
   void main() {
-    if(site.y<.009||fraction<.028)discard;
-    vec3 normal=normalize(n);
+    if(site.y<.009||fraction<.028||age>stopAge)discard;
+    if(composite&&gl_FragCoord.z>texture2D(solid,gl_FragCoord.xy*pixel).r)discard;
+    vec3 eddy=texture2D(field,vec2(.78*(clock-age),.11*n.x+.08*n.y)).rgb-.5;
+    vec3 normal=normalize(n+eddy*(.24+age));
     vec3 eye=normalize(cameraPosition-site);
-    float cosine=dot(normal,eye);
+    float cosine=min(1.,dot(normal,eye));
     if(cosine<=.0)discard;
     vec2 uv=gl_FragCoord.xy*pixel;
     vec3 through=vec3(.09,.24,.27);
     if(composite) {
-      if(gl_FragCoord.z>texture2D(solid,uv).r)discard;
       vec3 ray=refract(-eye,normal,1./1.333);
       vec2 bend=(mat3(viewMatrix)*(ray+eye)).xy;
       vec2 to=clamp(uv+bend*.042,.001,.999);
       if(texture2D(solid,to).r<gl_FragCoord.z)to=uv;
-      through=texture2D(sceneColor,to).rgb*vec3(.8,.94,.99);
+      through=texture2D(sceneColor,to).rgb*vec3(.52,.93,.94);
     }
     vec3 r=reflect(-eye,normal);
     float f=.02+.98*pow(1.-cosine,5.);
-    float top=site.z+r.z*(3.934-site.y)/max(.025,r.y);
-    float strip=abs(mod(top+1.16,2.32)-1.16);
-    float lum=smoothstep(.12,.4,r.y)*(1.-smoothstep(.07,.225,strip));
-    vec3 reflected=vec3(.18,.26,.3)+vec3(2.5,3.21,3.64)*lum;
-    vec3 c=mix(through,reflected,.18+.76*f);
-    c+=vec3(.11,.21,.25)*(.34+age+f);
-    gl_FragColor=vec4(c,composite?.93:.59);
+    vec2 hit=site.xz+r.xz*(${fittingHeight}-site.y)/max(.025,r.y);
+    vec2 cell=clamp(vec2(floor((hit.x+9.6)/3.28),round(hit.y/2.32)),vec2(0.,-2.),vec2(5.,2.));
+    vec2 offset=abs(hit-vec2(cell.x*3.28-8.07,cell.y*2.32));
+    float lum=smoothstep(.13,.39,r.y)*(1.-smoothstep(.065,.24,offset.y))*(1.-smoothstep(1.47,1.6,offset.x));
+    vec3 lamp=texture2D(tubes,(cell+vec2(.5,2.5))/vec2(6.,5.)).rgb*${tubeRange.toFixed(1)};
+    vec3 reflected=vec3(.11,.16,.21)+.72*lamp*lum;
+    float air=smoothstep(.075,.31,eddy.b+.2*eddy.g+.25*age);
+    vec3 c=mix(through,reflected,.12+.84*f);
+    c+=vec3(.009,.225,.196)*cosine*fraction;
+    c+=vec3(.69,.91,.96)*(.052+.12*f+air*(.21+age)*fraction);
+    float cover=composite?.93:.59;
+    if(spray>.5) {
+      float foam=smoothstep(.015,.345,eddy.b+.63*eddy.g+.28*age);
+      c=mix(vec3(.014,.42,.49),vec3(.72,1.04,1.12),foam)+reflected*.21;
+      cover=(.06+.58*foam+.38*f)*smoothstep(.025,.62,fraction);
+    }
+    gl_FragColor=vec4(c,cover);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
 `;
 
-export function createJet(parent,clock,separate) {
+export function createJet(parent,clock,separate,field,tubes) {
   const flow=createFlow();
   const uniforms={
-    clock,head:{value:flow.head},composite:{value:false},
+    clock,field:{value:field},tubes:{value:tubes},
+    head:{value:flow.head},composite:{value:false},stopAge:{value:1},
     sceneColor:{value:null},solid:{value:null},pixel:{value:new Vector2()},
   };
   const material=new ShaderMaterial({
     uniforms,vertexShader:shape,fragmentShader:liquid,side:DoubleSide,
     depthWrite:false,transparent:true,forceSinglePass:true,
   });
-  const jet=new Mesh(new CylinderGeometry(1,1,1,12,count-1,true),material);
+  const jet=new InstancedMesh(new CylinderGeometry(1,1,1,12,count-1,true),material,2);
   jet.frustumCulled=false;
   jet.renderOrder=4;
   if(separate)jet.layers.set(6);
@@ -139,6 +166,7 @@ export function createJet(parent,clock,separate) {
   function update(t,pressure,state,bay) {
     const landing=flow.update(t,pressure,state.reduced,state,bay);
     uniforms.head.value=flow.head;
+    uniforms.stopAge.value=1;
     jet.visible=pressure>.02||landing.speed>.02;
     return landing;
   }
@@ -161,5 +189,7 @@ export function createJet(parent,clock,separate) {
       uniforms.sceneColor.value=uniforms.solid.value=null;
     }
   }
-  return {update,composite,at:flow.at};
+  return {update,composite,at:flow.at,
+    interrupt(age=1){uniforms.stopAge.value=age},
+    get stop(){return uniforms.stopAge.value}};
 }
